@@ -105,6 +105,7 @@ import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitC
 import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
 import { VisitSummarySheet } from './VisitSummarySheet';
 import { TranscriptHistory } from './TranscriptHistory';
+import { PendingAnswerNotice } from './PendingAnswerNotice';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -442,10 +443,15 @@ export function AphanFieldStudio({
             itemId: p.itemId,
             question: formatConciseQuestion(itemsBeforeTurn.get(p.itemId)!),
             answer: expandTradeAbbreviations(p.shortValue || p.proposedValue),
-            previousAnswer:
-              itemsBeforeTurn.get(p.itemId)!.status === 'filled'
-                ? itemsBeforeTurn.get(p.itemId)!.shortValue
-                : undefined,
+            previousAnswer: (() => {
+              const before = itemsBeforeTurn.get(p.itemId)!;
+              if (before.status === 'filled') return before.shortValue;
+              // e.g. "200 A" flagged for review, then corrected to "60 A" in the same visit
+              if (before.status !== 'missing' && before.value.length > 0) {
+                return before.value.join(', ');
+              }
+              return undefined;
+            })(),
             proposedValue: expandTradeAbbreviations(p.proposedValue),
             transcriptProposal: p.transcriptProposal,
             quote: p.verbatimQuote,
@@ -637,6 +643,10 @@ export function AphanFieldStudio({
 
   // The card looks "live" while the microphone runs and during the demo conversation.
   const cardIsLive = voiceCopilot.isListening || simulatingVoice;
+
+  const selectedPendingAnswer = selectedItem
+    ? visitPendingAnswers.find((p) => p.itemId === selectedItem.id)
+    : undefined;
 
   function confirmPendingAnswer(proposal: PendingAnswer) {
     const nextItems = itemsRef.current.map((it) =>
@@ -2231,25 +2241,37 @@ export function AphanFieldStudio({
                 <div className="ap-detail-card">
                   <div className="ap-detail-meta">
                     <span className="ap-eyebrow">
-                      {selectedItem.status === 'conflict'
-                        ? 'Widerspruch'
-                        : isSignatureItem(selectedItem) && selectedItem.status !== 'filled'
-                          ? 'Unterschrift (manuell)'
-                          : selectedItem.status === 'needs_human'
-                            ? 'Fachprüfung vor Angebot'
-                            : selectedItem.status === 'missing'
-                              ? isPhotoChecklistItem(selectedItem)
-                                ? 'Pflichtbeleg fehlt'
-                                : 'Angabe fehlt'
-                              : selectedItem.humanEdited
-                                ? 'Vom Planer bestätigt'
-                                : 'Mit Originalquelle belegt'}
+                      {selectedPendingAnswer
+                        ? 'Neue Antwort wartet auf OK'
+                        : selectedItem.status === 'conflict'
+                          ? 'Widerspruch'
+                          : isSignatureItem(selectedItem) && selectedItem.status !== 'filled'
+                            ? 'Unterschrift (manuell)'
+                            : selectedItem.status === 'needs_human'
+                              ? 'Fachprüfung vor Angebot'
+                              : selectedItem.status === 'missing'
+                                ? isPhotoChecklistItem(selectedItem)
+                                  ? 'Pflichtbeleg fehlt'
+                                  : 'Angabe fehlt'
+                                : selectedItem.humanEdited
+                                  ? 'Vom Planer bestätigt'
+                                  : 'Mit Originalquelle belegt'}
                     </span>
                     <span className="ap-demo-tag">{dataSourceLabel}</span>
                   </div>
 
                   <h3>{selectedItem.label}</h3>
-                  <p className="ap-detail-desc">{selectedItem.note}</p>
+                  {selectedPendingAnswer && (
+                    <PendingAnswerNotice
+                      proposal={selectedPendingAnswer}
+                      onConfirm={() => confirmPendingAnswer(selectedPendingAnswer)}
+                      onAskAgain={() => askAgainForPendingAnswer(selectedPendingAnswer)}
+                    />
+                  )}
+                  <p className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}>
+                    {selectedPendingAnswer && selectedItem.note ? 'Vorher: ' : ''}
+                    {selectedItem.note}
+                  </p>
 
                   {/* Filled Value Pill */}
                   {selectedItem.status === 'filled' && (
