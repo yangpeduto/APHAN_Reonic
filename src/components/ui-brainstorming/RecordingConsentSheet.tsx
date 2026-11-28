@@ -20,8 +20,8 @@ export function RecordingConsentModeLine({
   consent?: RecordingConsent;
   onChangeClick: () => void;
 }) {
-  if (!consent) return null;
-  const currentLabel = consent.mode === 'solo_notes' ? 'Nur eigene Notizen' : 'Kunde einverstanden';
+  if (!consent || consent.mode === 'conversation') return null;
+  const currentLabel = 'Nur eigene Notizen';
 
   return (
     <div className="ap-consent-mode-row">
