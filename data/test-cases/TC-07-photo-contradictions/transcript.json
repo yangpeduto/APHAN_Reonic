@@ -1,0 +1,45 @@
+{
+  "meetingName": "TC-07 Site Visit - Photo-vs-Photo Contradictions (Mixed Roof, East vs South Scaffolding, Subpanel vs Old Main Panel)",
+  "segments": [
+    {
+      "timeSeconds": 2.0,
+      "speaker": "Speaker 1",
+      "text": "Hello! Let's capture the roof surfaces, facades and electrical distribution of your 1982 single-family house."
+    },
+    {
+      "timeSeconds": 10.0,
+      "speaker": "Speaker 2",
+      "text": "Sure! We want ten to fifteen kilowatt peak on the house and attached garage together."
+    },
+    {
+      "timeSeconds": 18.0,
+      "speaker": "Speaker 1",
+      "text": "Got it. Smart energy management, timeline, and competing offers?"
+    },
+    {
+      "timeSeconds": 25.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, smart energy management, in four to six months, and no competing offer."
+    },
+    {
+      "timeSeconds": 34.0,
+      "speaker": "Speaker 1",
+      "text": "Heritage protection and ownership?"
+    },
+    {
+      "timeSeconds": 40.0,
+      "speaker": "Speaker 2",
+      "text": "No heritage protection, it's a single-family house, and we are the owners and primary residence."
+    },
+    {
+      "timeSeconds": 50.0,
+      "speaker": "Speaker 1",
+      "text": "I'm taking photos of both the main house roof and the attached garage annex roof, both the east and south facades for scaffolding, and both electrical panels — the ground-floor panel and the basement panel. The main roof pitch is thirty degrees."
+    },
+    {
+      "timeSeconds": 68.0,
+      "speaker": "Speaker 2",
+      "text": "Sounds great, let your planning team check all six photos carefully."
+    }
+  ]
+}

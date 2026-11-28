@@ -1,0 +1,70 @@
+{
+  "meetingName": "TC-09 Site Visit - Sealed Unlabeled HAK, Pitch-Dark Cellar Photo & Honest Uncertainty",
+  "segments": [
+    {
+      "timeSeconds": 2.0,
+      "speaker": "Speaker 1",
+      "text": "Hello! Let's capture what we can today — I know the basement light is out."
+    },
+    {
+      "timeSeconds": 9.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, sorry about the broken basement bulb! For PV we want five to seven kilowatt peak, and yes to smart energy management."
+    },
+    {
+      "timeSeconds": 19.0,
+      "speaker": "Speaker 1",
+      "text": "When would you like to install, and do you have competing offers?"
+    },
+    {
+      "timeSeconds": 26.0,
+      "speaker": "Speaker 2",
+      "text": "In six to twelve months, and no competing offer."
+    },
+    {
+      "timeSeconds": 34.0,
+      "speaker": "Speaker 1",
+      "text": "Heritage protection, ownership, and scaffolding?"
+    },
+    {
+      "timeSeconds": 40.0,
+      "speaker": "Speaker 2",
+      "text": "No heritage protection on our single-family house, owner and primary residence, and yes, scaffolding can be set up easily."
+    },
+    {
+      "timeSeconds": 51.0,
+      "speaker": "Speaker 1",
+      "text": "I photographed the Frankfurt pan tiles on the south roof. Do you happen to know the exact roof pitch?"
+    },
+    {
+      "timeSeconds": 59.0,
+      "speaker": "Speaker 2",
+      "text": "Honestly, I don't know the exact roof pitch and we haven't measured it yet."
+    },
+    {
+      "timeSeconds": 68.0,
+      "speaker": "Speaker 1",
+      "text": "No problem, we'll leave roof pitch open instead of guessing. Now down in the dark cellar: do you know whether the meter cabinet needs replacement or what the meter number is?"
+    },
+    {
+      "timeSeconds": 80.0,
+      "speaker": "Speaker 2",
+      "text": "I'm honestly not sure whether it needs replacing, and I don't know the meter number — it's too dark to read anything down here."
+    },
+    {
+      "timeSeconds": 92.0,
+      "speaker": "Speaker 1",
+      "text": "My meter cabinet photo came out pitch dark too, so we definitely need a retake with flash. At least I got a sharp photo of the closed house service connection box, though it is sealed with a utility seal and has no amperage label on the outside — we must not break the seal."
+    },
+    {
+      "timeSeconds": 110.0,
+      "speaker": "Speaker 2",
+      "text": "And outside, we haven't measured the distance to the neighbour's house yet either."
+    },
+    {
+      "timeSeconds": 118.0,
+      "speaker": "Speaker 1",
+      "text": "   "
+    }
+  ]
+}

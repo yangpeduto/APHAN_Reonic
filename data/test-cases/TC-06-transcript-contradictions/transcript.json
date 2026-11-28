@@ -1,0 +1,100 @@
+{
+  "meetingName": "TC-06 Site Visit - Transcript-vs-Transcript Contradictions (Heritage, kWp, Ownership, Meter Serial)",
+  "segments": [
+    {
+      "timeSeconds": 2.0,
+      "speaker": "Speaker 1",
+      "text": "Good afternoon! Thanks for having me at your 1936 townhouse. Let's walk through your goals for solar."
+    },
+    {
+      "timeSeconds": 9.5,
+      "speaker": "Speaker 2",
+      "text": "Glad you're here. Let's get started right away."
+    },
+    {
+      "timeSeconds": 16.0,
+      "speaker": "Speaker 1",
+      "text": "What desired system size in kWp do you have in mind for the roof?"
+    },
+    {
+      "timeSeconds": 24.0,
+      "speaker": "Speaker 2",
+      "text": "We want ten to fifteen kilowatt peak on the roof to cover our full annual demand."
+    },
+    {
+      "timeSeconds": 32.0,
+      "speaker": "Speaker 1",
+      "text": "Do you want smart energy management, and when should the project be carried out?"
+    },
+    {
+      "timeSeconds": 39.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, please include smart energy management, and in two to three months works well for us."
+    },
+    {
+      "timeSeconds": 46.0,
+      "speaker": "Speaker 1",
+      "text": "Have you received a competing offer, and is the building listed under heritage protection?"
+    },
+    {
+      "timeSeconds": 53.0,
+      "speaker": "Speaker 2",
+      "text": "No competing offer yet, and no, there is no heritage protection on this house."
+    },
+    {
+      "timeSeconds": 62.0,
+      "speaker": "Speaker 1",
+      "text": "Are you the owner and is this your primary residence?"
+    },
+    {
+      "timeSeconds": 68.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, we are the owners and this is our primary residence."
+    },
+    {
+      "timeSeconds": 76.0,
+      "speaker": "Speaker 1",
+      "text": "Can scaffolding be put up on the south side, and do you know the roof pitch?"
+    },
+    {
+      "timeSeconds": 84.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, scaffolding can be set up along the courtyard, and the roof pitch is thirty-five degrees."
+    },
+    {
+      "timeSeconds": 95.0,
+      "speaker": "Speaker 1",
+      "text": "Great, I photographed the dark grey flat tiles on the south roof. Do you have your meter number handy before we check the cellar?"
+    },
+    {
+      "timeSeconds": 106.0,
+      "speaker": "Speaker 2",
+      "text": "Looking at my utility bill here, the meter number is 1EMH0055112233."
+    },
+    {
+      "timeSeconds": 118.0,
+      "speaker": "Speaker 1",
+      "text": "Now down in the cellar: the Hager meter cabinet is modern with SLS and surge protection, so no replacement needed, and the HAK is labeled 3x 63A. Wait — the meter number printed on the meter itself is 1EMH0055119988, not what was on the bill."
+    },
+    {
+      "timeSeconds": 136.0,
+      "speaker": "Speaker 2",
+      "text": "Oh, that bill might be from before they swapped the meter! Also, wait — I just remembered our neighbour's letter: our street facade is actually listed under heritage protection as part of the historic ensemble protection, so yes, it is a listed building."
+    },
+    {
+      "timeSeconds": 156.0,
+      "speaker": "Speaker 2",
+      "text": "And on second thought about the budget, let's not go big — five to seven kilowatt peak is actually all we want."
+    },
+    {
+      "timeSeconds": 172.0,
+      "speaker": "Speaker 2",
+      "text": "One more thing before you draft the contract: technically the land registry deed is still in my father's name, so legally I am not the owner yet."
+    },
+    {
+      "timeSeconds": 186.0,
+      "speaker": "Speaker 1",
+      "text": "Thanks for flagging all of those — we will mark every conflicting point so we clarify heritage approval, system size, ownership signature, and the exact meter serial before issuing the final offer."
+    }
+  ]
+}

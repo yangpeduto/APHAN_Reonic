@@ -444,7 +444,11 @@ export function createApiServer(): http.Server {
         const report = await runBenchmarkSuite({
           cases: groundTruthCases.length > 0 ? groundTruthCases : undefined,
           dataset:
-            groundTruthCases.length > 0 ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures',
+            groundTruthCases.length > 5
+              ? 'reonic-ground-truth-tc01-tc09'
+              : groundTruthCases.length > 0
+                ? 'reonic-ground-truth-tc01-tc05'
+                : 'synthetic-fixtures',
           extraSchemas,
           hooks,
           logToClickHouse: logEvalReportToClickHouse,
