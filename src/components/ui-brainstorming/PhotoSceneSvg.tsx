@@ -6,6 +6,7 @@ import {
 } from 'react-zoom-pan-pinch';
 import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
+import { localizePhotoObservation } from './visitCaseHelpers';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
 
@@ -429,8 +430,9 @@ export function SceneThumbnail({
 
 function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = false): string {
   if (isRealImage && boxLabel) {
-    const cleaned = boxLabel.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
-    return cleaned.length > 42 ? `${cleaned.slice(0, 41)}…` : cleaned;
+    const localized = localizePhotoObservation(boxLabel) ?? boxLabel;
+    const cleaned = localized.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
+    return cleaned.length > 36 ? `${cleaned.slice(0, 35)}…` : cleaned;
   }
   if (kind === 'tank') return '300 l Speicher';
   if (kind === 'nameplate') return 'Vitocal 200-A';
@@ -439,7 +441,7 @@ function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = 
   if (kind === 'roof') {
     return boxLabel?.toLowerCase().includes('pfanne') ? 'Frankfurter Pfanne' : 'Wellplatten prüfen';
   }
-  return boxLabel ?? 'Erkannt';
+  return localizePhotoObservation(boxLabel) ?? 'Markiert';
 }
 
 export function ZoomablePhotoStage({
@@ -529,9 +531,9 @@ export function ZoomablePhotoStage({
                         y={box2d[0]}
                         width={box2d[3] - box2d[1]}
                         height={box2d[2] - box2d[0]}
-                        rx={24}
-                        fill="rgba(255, 255, 255, 0.06)"
-                        stroke="rgba(255, 255, 255, 0.92)"
+                        rx={18}
+                        fill="rgba(255, 255, 255, 0.08)"
+                        stroke="rgba(255, 255, 255, 0.95)"
                         strokeWidth={2}
                         strokeDasharray="8 6"
                         vectorEffect="non-scaling-stroke"
@@ -541,17 +543,19 @@ export function ZoomablePhotoStage({
                       aria-hidden="true"
                       style={{
                         position: 'absolute',
-                        top: `calc(${box2d[0] / 10}% + 8px)`,
-                        left: `calc(${box2d[1] / 10}% + 8px)`,
-                        maxWidth: `calc(${(box2d[3] - box2d[1]) / 10}% - 16px)`,
+                        ...(box2d[0] >= 150
+                          ? { bottom: `calc(${100 - box2d[0] / 10}% + 6px)` }
+                          : { top: `calc(${Math.min(88, box2d[2] / 10)}% + 6px)` }),
+                        left: `clamp(8px, ${box2d[1] / 10}%, calc(100% - 220px))`,
+                        maxWidth: 'calc(100% - 16px)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 6,
                         padding: '4px 10px',
                         borderRadius: 999,
-                        background: 'rgba(17, 17, 19, 0.86)',
+                        background: 'rgba(17, 17, 19, 0.88)',
                         color: '#ffffff',
-                        border: '1px solid rgba(255, 255, 255, 0.24)',
+                        border: '1px solid rgba(255, 255, 255, 0.28)',
                         backdropFilter: 'blur(8px)',
                         WebkitBackdropFilter: 'blur(8px)',
                         fontSize: 11.5,
@@ -586,8 +590,8 @@ export function ZoomablePhotoStage({
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
                 {usingRealImage
-                  ? (boxLabel ?? 'Originalaufnahme')
-                  : `${boxLabel ?? 'Beispielbeleg'} · Demo-Illustration`}
+                  ? (localizePhotoObservation(boxLabel) ?? 'Originalaufnahme')
+                  : `${localizePhotoObservation(boxLabel) ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">
                 {box2d && (

@@ -326,6 +326,60 @@ export function resolveConflictSources(
   };
 }
 
+const PHOTO_TOPIC_TRANSLATIONS: [RegExp, string][] = [
+  [
+    /hp[\s_-]*outdoor|heat[\s_-]*pump[\s_-]*(?:base|location|outdoor)|narrow[\s_-]*passage/i,
+    'Aufstellort Außen',
+  ],
+  [/gas[\s_-]*boiler.*tank|hot[\s_-]*water[\s_-]*tank|storage[\s_-]*tank/i, 'Heizung & Speicher'],
+  [/nameplate|type[\s_-]*plate/i, 'Typenschild'],
+  [/service[\s_-]*connection|hak\b/i, 'Hausanschluss (HAK)'],
+  [/meter[\s_-]*(?:cabinet|main|subpanel)|diazed|hager|ehz/i, 'Zählerschrank'],
+  [/roof[\s_-]*tile|closeup.*tile/i, 'Dachziegel'],
+  [/scaffolding/i, 'Gerüstfläche'],
+  [/roof|annex|corrugated/i, 'Dachansicht'],
+  [/wall[\s_-]*penetration/i, 'Wanddurchführung'],
+  [/radiator|underfloor/i, 'Heizfläche'],
+];
+
+export function localizePhotoObservation(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
+  if (!cleaned) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (lower.includes('heat pump base') && lower.includes('narrow')) {
+    return 'Aufstellort im engen Durchgang zum Nachbarn (< 5 m)';
+  }
+  if (lower.includes('heat pump') && lower.includes('outdoor')) {
+    return 'Geplanter Aufstellort im Außenbereich';
+  }
+  if (lower.includes('storage tank') || (lower.includes('boiler') && lower.includes('tank'))) {
+    return 'Heizkessel mit Warmwasserspeicher';
+  }
+  if (lower.includes('nameplate')) {
+    return 'Typenschild Wärmeerzeuger';
+  }
+  if (lower.includes('service connection') || lower.includes('sealed hak')) {
+    return 'Hausanschlusskasten (verplombt)';
+  }
+  if (lower.includes('diazed') || lower.includes('old meter')) {
+    return 'Zählerschrank (Schraubsicherungen)';
+  }
+  if (lower.includes('meter cabinet')) {
+    return 'Zählerschrank-Übersicht';
+  }
+  if (lower.includes('corrugated') || lower.includes('asbestos')) {
+    return 'Wellplatten auf Nebendach (Prüfung)';
+  }
+  if (lower.includes('roof tile') || lower.includes('frankfurt') || lower.includes('pantile')) {
+    return 'Dacheindeckung / Ziegelprofil';
+  }
+  if (lower.includes('scaffolding')) {
+    return 'Zugang & Gerüststellfläche';
+  }
+  return cleaned;
+}
+
 export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
   if (ev.type === 'transcript') {
     const time = ev.timestamp || ev.slotLabel.replace(/^Ton\s*·?\s*/i, '');
@@ -335,7 +389,12 @@ export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
   const photoNum = slotMatch ? `Foto ${slotMatch[1]}` : 'Foto';
   const rawName = (ev.title.split('—')[0] ?? '').trim().replace(/\.(jpe?g|png|webp)$/i, '');
   const shortName = rawName.replace(/^\d+_/, '').replace(/_/g, ' ').trim();
-  if (!shortName) return ev.slotLabel;
+  if (!shortName) return photoNum;
+  for (const [pattern, germanLabel] of PHOTO_TOPIC_TRANSLATIONS) {
+    if (pattern.test(shortName) || pattern.test(ev.title)) {
+      return `${photoNum} · ${germanLabel}`;
+    }
+  }
   const compact = shortName.length > 18 ? `${shortName.slice(0, 17)}…` : shortName;
   return `${photoNum} · ${compact}`;
 }

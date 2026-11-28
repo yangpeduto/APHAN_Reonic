@@ -251,12 +251,7 @@
   color: #09090b;
 }
 
-.ap-app.ap-mono-dark .ap-stage-img,
-.ap-app.ap-mono-light .ap-stage-img,
-.ap-app.ap-mono-dark .ap-thumb,
-.ap-app.ap-mono-light .ap-thumb {
-  filter: grayscale(100%);
-}
+/* Real site-visit photos stay in natural color: roof tiles, labels and warning stickers must stay readable. */
 
 /* ---------- Top Design & Viewport Switcher Toolbar ---------- */
 .ap-design-toolbar {
@@ -1939,6 +1934,8 @@
 
 .ap-confirmed-box strong {
   display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 15.5px;
   font-weight: 600;
   letter-spacing: -0.016em;

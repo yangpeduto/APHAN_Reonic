@@ -41,16 +41,52 @@ function resolveExampleRequirement(item: BrainstormChecklistItem, key: ExamplePh
   }).requirement;
 }
 
+/**
+ * Example photo with a one-line instruction. Shown above the camera button so the
+ * consultant sees how the photo should look before shooting. Never counts as evidence.
+ */
+export function ExamplePhotoGuide({
+  item,
+  exampleKey,
+}: {
+  item: BrainstormChecklistItem;
+  exampleKey: ExamplePhotoKey;
+}) {
+  const requirement = resolveExampleRequirement(item, exampleKey);
+  return (
+    <div className="ap-example-photo" aria-label={`Beispielfoto für ${item.label}`}>
+      <div className="ap-example-thumb">
+        <img
+          src={EXAMPLE_PHOTO_URL_BY_KEY[exampleKey]}
+          alt={`Beispielfoto: ${item.label} (kein Beleg)`}
+          loading="lazy"
+          decoding="async"
+        />
+        <span className="ap-example-badge">Beispiel · kein Beleg</span>
+      </div>
+      <div className="ap-example-copy">
+        <p className="ap-example-caption">Beispiel · so fotografieren</p>
+        <p className="ap-example-req" title={requirement}>
+          {requirement}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function DetailItemManualAndExample({
   item,
   evidenceMap,
   strictPhotoOnlyHint,
+  hideExamplePhoto = false,
   onSaveItem,
   onOpenCamera,
 }: {
   item: BrainstormChecklistItem;
   evidenceMap: Record<string, BrainstormEvidence>;
   strictPhotoOnlyHint: boolean;
+  /** True when the parent already shows the example above its camera button. */
+  hideExamplePhoto?: boolean;
   onSaveItem: (updated: BrainstormChecklistItem) => void;
   onOpenCamera: (itemId: string) => void;
 }) {
@@ -93,7 +129,7 @@ export function DetailItemManualAndExample({
   const showPhotoOnlyAction = isPhotoOnly && item.status !== 'filled';
   const showManualAnswerAction = !isPhotoOnly && !isSignature;
 
-  if (!exampleKey && !showPhotoOnlyAction && !showManualAnswerAction) {
+  if ((!exampleKey || hideExamplePhoto) && !showPhotoOnlyAction && !showManualAnswerAction) {
     return null;
   }
 
@@ -102,23 +138,7 @@ export function DetailItemManualAndExample({
 
   return (
     <div className="ap-detail-assist">
-      {exampleKey && (
-        <div className="ap-example-photo" aria-label={`Beispielfoto für ${item.label}`}>
-          <div className="ap-example-thumb">
-            <img
-              src={EXAMPLE_PHOTO_URL_BY_KEY[exampleKey]}
-              alt={`Beispielfoto: ${item.label} (kein Beleg)`}
-              loading="lazy"
-              decoding="async"
-            />
-            <span className="ap-example-badge">Beispiel · kein Beleg</span>
-          </div>
-          <div className="ap-example-copy">
-            <p className="ap-example-caption">Beispiel · so sollte das Foto aussehen</p>
-            <p className="ap-example-req">{resolveExampleRequirement(item, exampleKey)}</p>
-          </div>
-        </div>
-      )}
+      {exampleKey && !hideExamplePhoto && <ExamplePhotoGuide item={item} exampleKey={exampleKey} />}
 
       {photoOnlyDeferred && !isEditing && (
         <div className="ap-detail-manual-deferred-note">

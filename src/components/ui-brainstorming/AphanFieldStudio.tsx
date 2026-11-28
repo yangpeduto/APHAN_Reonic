@@ -74,8 +74,8 @@ import {
   type PendingAnswer,
 } from './AnswerProposal';
 import { shouldHoldSpokenPatchForConfirmation } from './spokenAnswerPolicy';
-import { DetailItemManualAndExample } from './DetailItemManualAndExample';
-import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
+import { DetailItemManualAndExample, ExamplePhotoGuide } from './DetailItemManualAndExample';
+import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
   RecordingConsentSheet,
@@ -1540,6 +1540,15 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
+  // A missing photo shows its example right above the camera button (not below the actions).
+  const selectedExamplePhotoKey =
+    selectedItem &&
+    selectedItem.status === 'missing' &&
+    !isSignatureItem(selectedItem) &&
+    isPhotoChecklistItem(selectedItem)
+      ? shouldShowExamplePhoto(selectedItem, evidenceMap)
+      : null;
+  const exampleShownAboveCamera = selectedExamplePhotoKey !== null;
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -2410,20 +2419,13 @@ export function AphanFieldStudio({
                     {selectedItem.note}
                   </p>
 
-                  {/* Filled Value Pill */}
+                  {/* Filled value: one clean line (the eyebrow already says who confirmed it) */}
                   {selectedItem.status === 'filled' && (
                     <div className="ap-confirmed-box">
                       <span className="ap-check filled">
                         <Check size={14} strokeWidth={2.5} />
                       </span>
-                      <div>
-                        <strong>{selectedItem.value.join(' · ')}</strong>
-                        <span>
-                          {selectedItem.humanEdited
-                            ? 'Menschliche Klärung gespeichert (geschützt bei Neu-Analyse)'
-                            : 'Direkt aus Beleg übernommen'}
-                        </span>
-                      </div>
+                      <strong>{selectedItem.value.join(' · ')}</strong>
                     </div>
                   )}
 
@@ -2453,6 +2455,12 @@ export function AphanFieldStudio({
                     <div className="ap-action-stack">
                       {/* Points without a photo slot are filled by hand further down
                           (DetailItemManualAndExample). */}
+                      {selectedExamplePhotoKey && (
+                        <ExamplePhotoGuide
+                          item={selectedItem}
+                          exampleKey={selectedExamplePhotoKey}
+                        />
+                      )}
                       {isPhotoChecklistItem(selectedItem) && (
                         <button
                           type="button"
@@ -2499,6 +2507,7 @@ export function AphanFieldStudio({
                     item={selectedItem}
                     evidenceMap={evidenceMap}
                     strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
+                    hideExamplePhoto={exampleShownAboveCamera}
                     onSaveItem={applyManualItemUpdate}
                     onOpenCamera={openGuidedCamera}
                   />
