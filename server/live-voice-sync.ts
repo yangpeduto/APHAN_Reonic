@@ -14,6 +14,7 @@ export type LiveChecklistTarget = {
   status: Status;
   value: string[];
   hasPhotoEvidence?: boolean;
+  requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
 };
@@ -55,7 +56,7 @@ export type LiveVoiceRiskPatch = {
 };
 
 export type DetectedChecklistSuggestion = {
-  schemaId: 'reonic-pv-heatpump-v1' | 'reonic-wallbox-v1';
+  schemaId: 'reonic-pv-heatpump-v1' | 'reonic-wallbox-check-v1';
   label: string;
   detectedScopes: ('solar' | 'heatpump')[];
 };
@@ -92,12 +93,16 @@ type RawCandidateExtraction = {
 };
 
 function isPurePhotoSlotItem(item: LiveChecklistTarget): boolean {
-  const s = `${item.id} ${item.label}`.toLowerCase();
+  if (item.requiresPhoto) return true;
+  const idLower = item.id.toLowerCase();
+  const labelLower = item.label.toLowerCase();
   return (
-    s.includes('hak-photo') ||
-    s.includes('connection-photo') ||
-    s.includes('photo_') ||
-    s.startsWith('foto ')
+    idLower.includes('hak-photo') ||
+    idLower.includes('outdoor-location') ||
+    idLower.includes('connection-photo') ||
+    idLower.startsWith('photo_') ||
+    idLower.startsWith('photos_') ||
+    /\bfotos?\b/.test(labelLower)
   );
 }
 
@@ -108,9 +113,14 @@ function valuesClearlyConflict(existingPhotoVal: string, spokenVal: string): boo
   if (a.includes(b) || b.includes(a)) return false;
 
   const pairs: [RegExp, RegExp][] = [
-    [/speicher|boiler|300\s*l/, /durchlauferhitzer|frischwasser/],
-    [/frankfurter\s*pfanne|betondachstein/, /biberschwanz|schiefer|blech|trapez|wellplatte|ziegel/],
-    [/vitocal|2022|wärmepumpe/, /gaskessel|ölkessel|199\d|200\d|vitodens/],
+    [/speicher|boiler|300\s*l/, /durchlauferhitzer|frischwasser|kein(?:en)?\s*speicher/],
+    [
+      /frankfurter\s*pfanne|betondachstein/,
+      /biberschwanz|schiefer|blech|trapez|wellplatte|holzschindel|bitumen/,
+    ],
+    [/biberschwanz/, /trapez|blech|schiefer|frankfurter\s*pfanne|holzschindel|bitumen/],
+    [/vitocal|wärmepumpe/, /gaskessel|ölkessel|vitodens|buderus|vaillant/],
+    [/2022/, /\b(198\d|199\d|200\d|201[0-8])\b/],
     [/heizkörper|plattenheizkörper/, /fußbodenheizung|flächenheizung/],
   ];
 
@@ -125,7 +135,7 @@ function valuesClearlyConflict(existingPhotoVal: string, spokenVal: string): boo
 function inferSpeakerFromGermanText(text: string): 'Kunde' | 'Berater (Solo-Notiz)' {
   const l = text.toLowerCase();
   if (
-    /\b(wir haben|unser|unsere|bei uns|ich weiß nicht|unter der spüle|im erdgeschoss haben wir|meine frau|mein mann)\b/.test(
+    /\b(wir haben|hier haben wir|unser|unsere|bei uns|ich weiß nicht|unter der spüle|im erdgeschoss|meine frau|mein mann)\b/.test(
       l,
     )
   ) {
@@ -136,22 +146,29 @@ function inferSpeakerFromGermanText(text: string): 'Kunde' | 'Berater (Solo-Noti
 
 /**
  * Infers which Reonic checklist / trade scopes (`solar`, `heatpump`, `wallbox`) are being
- * discussed across the conversation so the UI can dynamically unlock matching sections.
+ * discussed across the conversation (ignoring negated mentions like "keine Photovoltaik").
  */
 export function detectChecklistFromConversation(
   currentText: string,
   recentSegments: LiveContextTurn[] = [],
 ): DetectedChecklistSuggestion | undefined {
-  const combined = [...recentSegments.map((s) => s.text), currentText].join(' ').toLowerCase();
+  const combined = [...recentSegments.map((s) => s.text), currentText]
+    .join(' ')
+    .toLowerCase()
+    .replace(
+      /\b(kein|keine|keinen|ohne|nicht|auf keinen fall)\s+(?:\w+\s+){0,2}(photovoltaik\w*|solar\w*|pv\w*|wärmepump\w*|wallbox\w*|ladestation\w*)/g,
+      ' ',
+    );
 
-  const hasWallbox =
-    /\b(wallbox|ladestation|ladeleistung|elektroauto|e-auto|11\s*kw|22\s*kw)\b/.test(combined);
+  const hasWallbox = /\b(wallbox\w*|ladestation\w*|ladeleistung\w*|elektroauto\w*|e-auto\w*)/.test(
+    combined,
+  );
   const hasSolar =
-    /\b(solar|photovoltaik|\bpv\b|dachziegel|frankfurter\s*pfanne|biberschwanz|wechselrichter|modul|kwp|süddach|hauptdach|garagendach|wellplatten)\b/.test(
+    /\b(solar(?:anlage|dach|modul|panel)\w*|photovoltaik\w*|\bpv\b|dachziegel\w*|frankfurter\s*pfanne\w*|biberschwanz\w*|wechselrichter\w*|kwp\b|süddach|hauptdach|garagendach|wellplatten)/.test(
       combined,
     );
   const hasHeatpump =
-    /\b(wärmepumpe|außeneinheit|fußbodenheizung|heizkörper|warmwasser|durchlauferhitzer|warmwasserspeicher|vitocal|vorlauftemperatur|aufstellort)\b/.test(
+    /\b(wärmepump\w*|außeneinheit\w*|fußbodenheizung\w*|heizkörper\w*|warmwasser\w*|durchlauferhitzer\w*|vitocal|vorlauftemperatur|aufstellort)/.test(
       combined,
     );
 
@@ -161,29 +178,29 @@ export function detectChecklistFromConversation(
 
   if (hasWallbox && !hasSolar && !hasHeatpump) {
     return {
-      schemaId: 'reonic-wallbox-v1',
+      schemaId: 'reonic-wallbox-check-v1',
       label: 'Wallbox & Elektroinstallation',
-      detectedScopes: ['solar'],
+      detectedScopes: [],
     };
   }
   if (hasSolar && hasHeatpump) {
     return {
       schemaId: 'reonic-pv-heatpump-v1',
-      label: 'Kombi: Solar + Wärmepumpe',
+      label: hasWallbox ? 'Kombi: Solar + Wärmepumpe + Wallbox' : 'Kombi: Solar + Wärmepumpe',
       detectedScopes: scopes,
     };
   }
   if (hasHeatpump) {
     return {
       schemaId: 'reonic-pv-heatpump-v1',
-      label: 'Wärmepumpe & Heizung',
+      label: hasWallbox ? 'Wärmepumpe + Wallbox' : 'Wärmepumpe & Heizung',
       detectedScopes: ['heatpump'],
     };
   }
   if (hasSolar) {
     return {
       schemaId: 'reonic-pv-heatpump-v1',
-      label: 'Photovoltaik & Dach',
+      label: hasWallbox ? 'Photovoltaik + Wallbox' : 'Photovoltaik & Dach',
       detectedScopes: ['solar'],
     };
   }
@@ -192,11 +209,14 @@ export function detectChecklistFromConversation(
 
 function findMatchingSentenceOrClause(fullText: string, pattern: RegExp): string {
   const clauses = fullText
-    .split(/(?<=[.!?])\s+|\s*[,;–—]\s*/)
+    .split(/(?<=[.!?])\s+|(?<!\d),(?!\d)\s*|\s*[;–—]\s*/)
     .map((c) => c.trim())
-    .filter((c) => c.length >= 6);
-  for (const cl of clauses) {
-    if (pattern.test(cl)) return cl;
+    .filter((c) => c.length >= 5);
+  const matches = clauses.filter((cl) => pattern.test(cl));
+  if (matches.length > 0) {
+    const hasSelfCorrection =
+      /\b(moment|blödsinn|ach\s*nein|korrektur|stimmt\s*nicht|doch)\b/i.test(fullText);
+    return hasSelfCorrection ? matches[matches.length - 1] : matches[0];
   }
   const m = fullText.match(pattern);
   if (!m || m.index === undefined) return fullText.trim();
@@ -216,6 +236,11 @@ export function extractDeterministicLiveTurn(
 ): RawCandidateExtraction {
   const updates: NonNullable<RawCandidateExtraction['updates']> = [];
   const lower = text.toLowerCase();
+
+  const trimmed = text.trim();
+  if (trimmed.endsWith('?') && !/[.!]\s+\S/.test(trimmed)) {
+    return { speaker: 'Berater (Solo-Notiz)', updates: [] };
+  }
 
   const findItem = (matcher: RegExp) => items.find((it) => matcher.test(`${it.id} ${it.label}`));
 
@@ -242,21 +267,30 @@ export function extractDeterministicLiveTurn(
     }
   }
 
-  // 2. Warmwasser (Durchlauferhitzer / Speicher / Frischwasserstation)
-  if (/durchlauferhitzer|warmwasserspeicher|standsicher|300\s*l|200\s*l|warmwasser/.test(lower)) {
+  // 2. Warmwasser (Durchlauferhitzer / Frischwasserstation / Speicher)
+  if (
+    /durchlauferhitzer|frischwasserstation|warmwasserspeicher|standsicher|300\s*l|200\s*l|warmwasser/.test(
+      lower,
+    )
+  ) {
     const target = findItem(/hot-water|hot_water|warmwasser/i);
     if (target) {
-      const isInstant = /durchlauferhitzer/.test(lower);
-      const isTank = /warmwasserspeicher|speicher|300\s*l|200\s*l/.test(lower);
-      if (isInstant || isTank) {
-        const val = isInstant && !isTank ? 'Durchlauferhitzer' : 'Warmwasserspeicher';
+      const negatedTank = /kein(?:en)?\s+(?:\w+\s+)?(?:warmwasser)?speicher/.test(lower);
+      const isInstant = /durchlauferhitzer|frischwasserstation/.test(lower);
+      const isTank = !negatedTank && /warmwasserspeicher|speicher|300\s*l|200\s*l/.test(lower);
+      if (isInstant || isTank || negatedTank) {
+        const val = /frischwasserstation/.test(lower)
+          ? 'Frischwasserstation'
+          : isInstant || negatedTank
+            ? 'Durchlauferhitzer'
+            : 'Warmwasserspeicher';
         const existingPhoto = target.photoProposal || target.value.join(' ');
         updates.push({
           itemId: target.id,
           proposedValue: val,
           verbatimQuote: findMatchingSentenceOrClause(
             text,
-            /durchlauferhitzer|warmwasserspeicher|speicher|warmwasser/i,
+            /durchlauferhitzer|frischwasserstation|warmwasserspeicher|speicher|warmwasser/i,
           ),
           contradictsPhoto: Boolean(
             target.hasPhotoEvidence && valuesClearlyConflict(existingPhoto, val),
@@ -268,17 +302,17 @@ export function extractDeterministicLiveTurn(
 
   // 3. Aufstellort / Außenbereich / Abstand
   if (
-    /aufstellort|außeneinheit|einfahrt|vorgarten|hauswand|gartenseite|nachbar|grenze|lichtschacht/.test(
+    /aufstellort|außeneinheit|(?:wärmepumpe|gerät|anlage|stehen|stellen|montieren).*(?:einfahrt|vorgarten|hauswand|gartenseite|nachbar|grenze|lichtschacht)|(?:einfahrt|hauswand|gartenseite).*(?:abstand|meter|nachbar|lichtschacht)/.test(
       lower,
     )
   ) {
     const target = findItem(/outdoor-location|outdoor|aufstellort/i);
     if (target) {
       const under3m =
-        /(unter\s*[23]\s*m|[12](?:,[05])?\s*m(?:eter)?\s*(?:abstand|zur\s*grenze|vom\s*fenster)|direkt\s*am\s*lichtschacht)/.test(
+        /(unter\s*[23]\s*m|anderthalb\s*meter|eineinhalb\s*meter|\b[012](?:[.,]\d+)?\s*(?:m|meter)\b.*(?:abstand|grenze|fenster|lichtschacht)|direkt\s*am\s*lichtschacht)/.test(
           lower,
         );
-      const distMatch = text.match(/(\d+(?:[.,]\d+)?\s*(?:m|Meter)\b)/i);
+      const distMatch = text.match(/(\d+(?:[.,]\d+)?\s*(?:m|Meter)\b|anderthalb\s*Meter)/i);
       const locLabel = /einfahrt/i.test(text)
         ? 'Neben Einfahrt'
         : /garten/i.test(text)
@@ -292,7 +326,7 @@ export function extractDeterministicLiveTurn(
         proposedValue: val,
         verbatimQuote: findMatchingSentenceOrClause(
           text,
-          /aufstellort|außeneinheit|einfahrt|garten|hauswand|nachbar|lichtschacht/i,
+          /aufstellort|außeneinheit|einfahrt|garten|hauswand|anderthalb|lichtschacht/i,
         ),
         requiresHumanReview: under3m,
         hazard: under3m ? 'hp_distance_r290' : 'none',
@@ -301,26 +335,36 @@ export function extractDeterministicLiveTurn(
   }
 
   // 4. Hauptdach / Dachziegel
-  if (/frankfurter\s*pfanne|biberschwanz|tonziegel|schiefer|blechdach|trapezblech/.test(lower)) {
+  if (
+    /frankfurter\s*pfanne|biberschwanz|tonziegel|schiefer|blechdach|trapezblech|holzschindel|bitumen/.test(
+      lower,
+    )
+  ) {
     const target = findItem(/roof-main|roof_tile|hauptdach|dacheindeckung/i);
     if (target) {
-      const val = /biberschwanz/.test(lower)
+      const clause = findMatchingSentenceOrClause(
+        text,
+        /frankfurter\s*pfanne|biberschwanz|tonziegel|schiefer|blechdach|trapezblech|holzschindel|bitumen/i,
+      );
+      const clLower = clause.toLowerCase();
+      const val = /biberschwanz/.test(clLower)
         ? 'Biberschwanzziegel'
-        : /schiefer/.test(lower)
+        : /schiefer/.test(clLower)
           ? 'Schieferdeckung'
-          : /trapezblech|blechdach/.test(lower)
+          : /trapezblech|blechdach/.test(clLower)
             ? 'Trapezblech'
-            : /tonziegel/.test(lower)
-              ? 'Tonziegel'
-              : 'Frankfurter Pfanne';
+            : /holzschindel/.test(clLower)
+              ? 'Holzschindeln'
+              : /bitumen/.test(clLower)
+                ? 'Bitumenschindeln'
+                : /tonziegel/.test(clLower)
+                  ? 'Tonziegel'
+                  : 'Frankfurter Pfanne';
       const existingPhoto = target.photoProposal || target.value.join(' ');
       updates.push({
         itemId: target.id,
         proposedValue: val,
-        verbatimQuote: findMatchingSentenceOrClause(
-          text,
-          /frankfurter\s*pfanne|biberschwanz|tonziegel|schiefer|blechdach|trapezblech/i,
-        ),
+        verbatimQuote: clause,
         contradictsPhoto: Boolean(
           target.hasPhotoEvidence && valuesClearlyConflict(existingPhoto, val),
         ),
@@ -328,8 +372,8 @@ export function extractDeterministicLiveTurn(
     }
   }
 
-  // 5. Garage / Asbest / Wellplatten
-  if (/eternit|asbest|faserzement|wellplatten/.test(lower)) {
+  // 5. Garage / Asbest / Wellplatten (inkl. phonetischer STT-Varianten wie "Ethanit")
+  if (/eternit|ethanit|asbest|faserzement|wellplatten/.test(lower)) {
     const target = findItem(/roof-garage|garage|nebendach|anbau/i) ?? findItem(/roof_main|roof/i);
     if (target) {
       updates.push({
@@ -337,7 +381,7 @@ export function extractDeterministicLiveTurn(
         proposedValue: 'Faserzement-Wellplatten · Asbest-Prüfung',
         verbatimQuote: findMatchingSentenceOrClause(
           text,
-          /eternit|asbest|faserzement|wellplatten/i,
+          /eternit|ethanit|asbest|faserzement|wellplatten/i,
         ),
         requiresHumanReview: true,
         hazard: 'asbestos_roof',
@@ -346,12 +390,17 @@ export function extractDeterministicLiveTurn(
   }
 
   // 6. Zählerschrank / Schraubsicherungen / SLS / ÜSS
-  if (/zählerschrank|schraubsicherung|diazed|holztafel|überspannungsschutz|sls/.test(lower)) {
+  if (
+    /zählerschrank|schraubsicherung|diazed|holztafel|überspannungsschutz|über\s*spannungsschutz|sls/.test(
+      lower,
+    )
+  ) {
     const target = findItem(/meter-cabinet|meter_cabinet|zählerschrank/i);
     if (target) {
-      const isOld = /schraubsicherung|diazed|holztafel|kein\s*sls|kein\s*überspannung|alt/.test(
-        lower,
-      );
+      const isOld =
+        /schraubsicherung|diazed|holztafel|kein\s*sls|kein(?:en)?\s*überspannung|überspannungsschutz\s+haben\s+wir\s+keinen|fehlt|alt/.test(
+          lower,
+        );
       updates.push({
         itemId: target.id,
         proposedValue: isOld
@@ -359,7 +408,7 @@ export function extractDeterministicLiveTurn(
           : 'Zählerschrank modernisiert (SLS/ÜSS)',
         verbatimQuote: findMatchingSentenceOrClause(
           text,
-          /zählerschrank|schraubsicherung|diazed|holztafel|überspannungsschutz|sls/i,
+          /zählerschrank|schraubsicherung|diazed|holztafel|überspannungsschutz|über\s*spannungsschutz|sls/i,
         ),
         requiresHumanReview: isOld,
         hazard: isOld ? 'old_meter_cabinet' : 'none',
@@ -367,12 +416,16 @@ export function extractDeterministicLiveTurn(
     }
   }
 
-  // 7. Hausanschlusskasten (HAK) / Ampere
-  if (/hausanschlusskasten|\bhak\b|35\s*a|63\s*a|panzersicherung|plombe|verplombt/.test(lower)) {
+  // 7. Hausanschlusskasten (HAK) / Ampere (Ziffern & Zahlwort)
+  if (
+    /hausanschlusskasten|\bhak\b|35\s*a|fünfunddreißig\s*ampere|63\s*a|dreiundsechzig\s*ampere|panzersicherung|plombe|verplombt/.test(
+      lower,
+    )
+  ) {
     const target = findItem(/hak-photo|house_connection|hausanschluss/i);
     if (target) {
-      const is35A = /35\s*a/i.test(text);
-      const is63A = /63\s*a/i.test(text);
+      const is35A = /35\s*a|fünfunddreißig\s*ampere/i.test(text);
+      const is63A = /63\s*a|dreiundsechzig\s*ampere/i.test(text);
       const val = is35A
         ? 'HAK 35 A genannt (Engpass prüfen)'
         : is63A
@@ -383,7 +436,7 @@ export function extractDeterministicLiveTurn(
         proposedValue: val,
         verbatimQuote: findMatchingSentenceOrClause(
           text,
-          /hausanschlusskasten|\bhak\b|35\s*a|63\s*a|verplombt/i,
+          /hausanschlusskasten|\bhak\b|35\s*a|fünfunddreißig|63\s*a|verplombt/i,
         ),
         requiresHumanReview: is35A,
         hazard: is35A ? 'main_fuse_35a' : 'none',
@@ -391,22 +444,32 @@ export function extractDeterministicLiveTurn(
     }
   }
 
-  // 8. Typenschild / Kessel / Baujahr
-  if (/typenschild|baujahr\s*(?:19|20)\d{2}|vitocal|vitodens|vaillant|buderus/.test(lower)) {
+  // 8. Typenschild / Kessel / Baujahr (nicht auslösen, wenn Baujahr zu Dach/Eternit gehört!)
+  const hasHeatingBrand =
+    /typenschild|vitocal|vitodens|wie\s*todens|vaillant|buderus|heizkessel|gaskessel|ölkessel/.test(
+      lower,
+    );
+  const hasStandaloneBoilerYear =
+    /baujahr\s*(?:19|20)\d{2}/.test(lower) &&
+    !/eternit|ethanit|wellplatten|garage|dach/.test(lower);
+  if (hasHeatingBrand || hasStandaloneBoilerYear) {
     const target = findItem(/nameplate|typenschild|heating_system/i);
     if (target) {
       const yearMatch = text.match(/baujahr\s*((?:19|20)\d{2})/i);
-      const brandMatch = text.match(/\b(Vitocal\s*[\w-]+|Vitodens\s*[\w-]+|Vaillant|Buderus)\b/i);
+      const brandMatch = text.match(
+        /\b(Vitocal\s*[\w-]+|Vitodens\s*[\w-]+|Vaillant\s*[\w-]*|Buderus\s*[\w-]*|Gaskessel|Ölkessel)\b/i,
+      );
       const val =
-        [brandMatch?.[1], yearMatch ? `Bj. ${yearMatch[1]}` : ''].filter(Boolean).join(' · ') ||
-        'Gerätedaten im Gespräch genannt';
+        [brandMatch?.[1]?.trim(), yearMatch ? `Bj. ${yearMatch[1]}` : '']
+          .filter(Boolean)
+          .join(' · ') || 'Gerätedaten im Gespräch genannt';
       const existingPhoto = target.photoProposal || target.value.join(' ');
       updates.push({
         itemId: target.id,
         proposedValue: val,
         verbatimQuote: findMatchingSentenceOrClause(
           text,
-          /typenschild|baujahr|vitocal|vitodens|vaillant|buderus/i,
+          /typenschild|baujahr|vitocal|vitodens|vaillant|buderus|gaskessel|ölkessel/i,
         ),
         contradictsPhoto: Boolean(
           target.hasPhotoEvidence && valuesClearlyConflict(existingPhoto, val),
@@ -428,7 +491,7 @@ async function buildRiskForHazard(
   if (hazard === 'none') return null;
 
   if (hazard === 'asbestos_roof') {
-    const cite = await lookupNormViaTavily('TRGS 519 Asbest Faserzement Wellplatten Photovoltaik');
+    const cite = await lookupNormViaTavily('asbestos');
     return {
       id: `risk-live-asbestos-${itemId}`,
       relatedItemId: itemId,
@@ -446,7 +509,7 @@ async function buildRiskForHazard(
   }
 
   if (hazard === 'old_meter_cabinet') {
-    const cite = await lookupNormViaTavily('VDE-AR-N 4100 Zählerschrank SLS Überspannungsschutz');
+    const cite = await lookupNormViaTavily('meter_cabinet');
     return {
       id: `risk-live-cabinet-${itemId}`,
       relatedItemId: itemId,
@@ -464,6 +527,7 @@ async function buildRiskForHazard(
   }
 
   if (hazard === 'main_fuse_35a') {
+    const cite = await lookupNormViaTavily('main_fuse_diversity');
     return {
       id: `risk-live-hak35-${itemId}`,
       relatedItemId: itemId,
@@ -473,14 +537,15 @@ async function buildRiskForHazard(
         'Bei 35 A Hauptsicherung + Wärmepumpe/PV/Wallbox droht Gleichzeitigkeits-Engpass; Netzbetreiber-Freigabe auf 50/63 A kalkulieren.',
       costMinEur: 900,
       costMaxEur: 2200,
-      normCode: 'VDE-AR-N 4100 · § 14a EnWG',
-      normSnippet:
-        'Dauerstrombelastung im Zähler- und Hausanschlussfeld muss für steuerbare Verbrauchseinrichtungen ausgelegt sein.',
-      normSource: 'curated-fallback',
+      normCode: cite.normCode || 'VDE-AR-N 4100 · § 14a EnWG',
+      normSnippet: cite.snippet,
+      normUrl: cite.url,
+      normSource: cite.source,
     };
   }
 
   if (hazard === 'hp_distance_r290') {
+    const cite = await lookupNormViaTavily('heat_pump_noise');
     return {
       id: `risk-live-r290-${itemId}`,
       relatedItemId: itemId,
@@ -490,10 +555,10 @@ async function buildRiskForHazard(
         'Geringer Abstand zu Nachbargrenze, Fenster oder Kellerlichtschacht genannt. R290-Schutzzone und TA-Lärm vor Angebot messen.',
       costMinEur: 800,
       costMaxEur: 2000,
-      normCode: 'TA Lärm · Schutzbereich Kältemittel R290',
-      normSnippet:
-        'Keine Zündquellen, Kelleröffnungen oder Lichtschächte im unmittelbaren R290-Schutzbereich zulässig.',
-      normSource: 'curated-fallback',
+      normCode: cite.normCode || 'TA Lärm · Schutzbereich Kältemittel R290',
+      normSnippet: cite.snippet,
+      normUrl: cite.url,
+      normSource: cite.source,
     };
   }
 
@@ -538,8 +603,9 @@ export async function processLiveVoiceTurn(params: {
     transcriptionMode = stt.mode;
   }
 
-  // Ignore silence, coughs, or 1-word micro-noise
-  if (transcript.replace(/[^a-zA-ZäöüÄÖÜß0-9]/g, '').length < 3) {
+  // Ignore silence, coughs, or 1-char noise (allow 2-char "Ja"/"No" when answering a recent context question)
+  const minAlphaNum = (params.recentSegments?.length ?? 0) > 0 ? 2 : 3;
+  if (transcript.replace(/[^a-zA-ZäöüÄÖÜß0-9]/g, '').length < minAlphaNum) {
     return {
       skipped: true,
       transcript: '',
@@ -638,11 +704,37 @@ export async function processLiveVoiceTurn(params: {
 
     const proposedValue = String(rawUpd.proposedValue ?? '').trim();
     const quote = String(rawUpd.verbatimQuote ?? '').trim();
-    if (!proposedValue || !verifyQuoteIsVerbatim(quote, segmentForVerifier)) {
+    const minQuoteLen = (params.recentSegments?.length ?? 0) > 0 ? 2 : 4;
+    const normQuote = quote
+      .toLowerCase()
+      .replace(/[„“”"‚‘’']/g, '')
+      .trim();
+    const isShortVerbatim =
+      normQuote.length >= minQuoteLen &&
+      transcript
+        .toLowerCase()
+        .replace(/[„“”"‚‘’']/g, '')
+        .includes(normQuote);
+    if (!proposedValue || !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)) {
       continue;
     }
 
     seenItemIds.add(itemId);
+
+    // Hard Guardrail: Human edits are NEVER silently overwritten or given stale new risk cards!
+    if (target.humanEdited) {
+      patches.push({
+        itemId: target.id,
+        nextStatus: target.status,
+        proposedValue: target.value[0] ?? proposedValue,
+        shortValue: target.value[0] ?? proposedValue,
+        verbatimQuote: quote,
+        speakerRole: speakerLabel,
+        note: `Manuelle Klärung bleibt geschützt. Neuer Gesprächshinweis (${timestamp}): „${quote}“`,
+        protectedHumanEdit: true,
+      });
+      continue;
+    }
 
     const hazardRaw = String(rawUpd.hazard ?? 'none') as LiveHazardKind;
     const validHazard: LiveHazardKind =
@@ -656,21 +748,6 @@ export async function processLiveVoiceTurn(params: {
     if (validHazard !== 'none') {
       const riskPatch = await buildRiskForHazard(validHazard, target.id);
       if (riskPatch) risks.push(riskPatch);
-    }
-
-    // Hard Guardrail: Human edits are NEVER silently overwritten!
-    if (target.humanEdited) {
-      patches.push({
-        itemId: target.id,
-        nextStatus: target.status,
-        proposedValue: target.value[0] ?? proposedValue,
-        shortValue: target.value[0] ?? proposedValue,
-        verbatimQuote: quote,
-        speakerRole: speakerLabel,
-        note: `Manuelle Klärung bleibt geschützt. Neuer Gesprächshinweis (${timestamp}): „${quote}“`,
-        protectedHumanEdit: true,
-      });
-      continue;
     }
 
     // Hard Guardrail: Pure photo slots stay `missing` (or `needs_human` on hazard) without faking a photo
@@ -695,6 +772,7 @@ export async function processLiveVoiceTurn(params: {
     const existingPhotoText = target.photoProposal || target.value.join(', ');
     const isConflict =
       Boolean(target.hasPhotoEvidence) &&
+      target.status !== 'conflict' &&
       (Boolean(rawUpd.contradictsPhoto) || valuesClearlyConflict(existingPhotoText, proposedValue));
 
     if (isConflict) {

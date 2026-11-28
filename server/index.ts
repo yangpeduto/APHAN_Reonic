@@ -7,6 +7,11 @@ import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { getServerConfig } from './env.ts';
 import { createLiveServerHooks } from './gemini-hooks.ts';
+import {
+  LIVE_FRAME_MAX_BODY_BYTES,
+  checkLiveFrame,
+  validateLiveFrameBody,
+} from './live-frame-check.ts';
 import { processLiveVoiceTurn } from './live-voice-sync.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
@@ -337,6 +342,13 @@ export function createApiServer(): http.Server {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
         const body = validateVoiceLiveTurnBody(rawBody);
         const out = await processLiveVoiceTurn(body);
+        sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/live-frame') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, LIVE_FRAME_MAX_BODY_BYTES);
+        const out = await checkLiveFrame(validateLiveFrameBody(rawBody));
         sendJson(res, 200, out);
         return;
       }

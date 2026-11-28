@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import {
+  detectChecklistFromConversation,
+  processLiveVoiceTurn,
+  type LiveChecklistTarget,
+} from '../../server/live-voice-sync.ts';
 import { parseWavPcm } from '../../server/media.ts';
-import { processLiveVoiceTurn, type LiveChecklistTarget } from '../../server/live-voice-sync.ts';
 import {
   downsampleFloat32ToInt16,
   encodePcm16ToWavBytes,
@@ -111,14 +115,14 @@ test('processLiveVoiceTurn fills open fields with verbatim quote, flags photo co
 
     const outdoorPatch = t1.patches.find((p) => p.itemId === 'outdoor-location');
     assert.ok(outdoorPatch);
-    assert.equal(outdoorPatch.nextStatus, 'filled');
-    assert.match(outdoorPatch.proposedValue, /Einfahrt/);
+    assert.equal(outdoorPatch.photoStillRequired, true);
+    assert.equal(outdoorPatch.nextStatus, 'missing');
 
     // Turn 2: Contradicting roof statement vs existing photo + asbestos mention + human-edited hot-water + HAK without photo
     const t2 = await processLiveVoiceTurn({
       visitId: 'visit-live-test',
       segmentText:
-        'Auf dem Hauptdach liegen rote Biberschwanzziegel, auf der Garage alte Eternit-Wellplatten, Warmwasser macht der Durchlauferhitzer und der Hausanschlusskasten hängt links im Keller.',
+        'Auf dem Hauptdach liegen rote Biberschwanzziegel, auf der Garage alte Eternit-Wellplatten von Baujahr 1978, Warmwasser macht der Durchlauferhitzer und der Hausanschlusskasten hängt links im Keller.',
       startSeconds: 42,
       checklistItems: items,
     });
@@ -131,20 +135,37 @@ test('processLiveVoiceTurn fills open fields with verbatim quote, flags photo co
     const garagePatch = t2.patches.find((p) => p.itemId === 'roof-garage');
     assert.ok(garagePatch);
     assert.equal(garagePatch.nextStatus, 'needs_human');
-    assert.ok(t2.risks.some((r) => r.relatedItemId === 'roof-garage' && r.costMinEur >= 1500));
+    const asbestosRisk = t2.risks.find((r) => r.relatedItemId === 'roof-garage');
+    assert.ok(asbestosRisk);
+    assert.match(asbestosRisk.normCode, /TRGS 519/i);
 
-    // humanEdited item MUST NOT be overwritten to conflict or changed value!
+    // humanEdited item MUST NOT be overwritten to conflict or spawn stale risk cards!
     const hwPatch = t2.patches.find((p) => p.itemId === 'hot-water');
     assert.ok(hwPatch);
     assert.equal(hwPatch.protectedHumanEdit, true);
     assert.equal(hwPatch.nextStatus, 'filled');
     assert.equal(hwPatch.proposedValue, 'Warmwasserspeicher (300 l)');
+    assert.equal(
+      t2.risks.some((r) => r.relatedItemId === 'hot-water'),
+      false,
+    );
 
     // Pure photo slot without photo MUST remain missing (never fake a photo!)
     const hakPatch = t2.patches.find((p) => p.itemId === 'hak-photo');
     assert.ok(hakPatch);
     assert.equal(hakPatch.photoStillRequired, true);
     assert.equal(hakPatch.nextStatus, 'missing');
+
+    // Background checklist/scope detection handles German compounds & ignores negated trades
+    const pvCompound = detectChecklistFromConversation(
+      'Wir planen eine Photovoltaikanlage mit Solarmodulen, aber auf keinen Fall eine Wärmepumpe.',
+    );
+    assert.deepEqual(pvCompound?.detectedScopes, ['solar']);
+    const wallboxOnly = detectChecklistFromConversation(
+      'Wir möchten nur eine 11 kW Wallbox fürs Elektroauto.',
+    );
+    assert.equal(wallboxOnly?.schemaId, 'reonic-wallbox-check-v1');
+    assert.deepEqual(wallboxOnly?.detectedScopes, []);
   } finally {
     process.env.DEMO_FORCE_MOCK = prevMock;
   }
