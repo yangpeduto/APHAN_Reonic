@@ -84,7 +84,7 @@ test('question ordering puts spoken questions strictly before photo-only slots a
   );
 });
 
-test('photo-only open items produce "Noch N Fotos offen" instead of asking a fake spoken question', () => {
+test('photo-only open items say all questions are clarified instead of asking for photos', () => {
   const hakPhoto = makeItem({
     id: 'hak-photo',
     label: 'Hausanschlusskasten',
@@ -104,11 +104,12 @@ test('photo-only open items produce "Noch N Fotos offen" instead of asking a fak
 
   const twoPhotosState = getQuestionCardState([hakPhoto, roofPhotos, filledQuestion], 'all');
   assert.equal(twoPhotosState.kind, 'photos_only');
-  assert.equal(twoPhotosState.headline, 'Noch 2 Fotos offen');
+  assert.equal(twoPhotosState.headline, 'Alle Fragen geklärt');
+  assert.equal(twoPhotosState.subline, undefined);
 
   const onePhotoState = getQuestionCardState([hakPhoto, filledQuestion], 'all');
   assert.equal(onePhotoState.kind, 'photos_only');
-  assert.equal(onePhotoState.headline, 'Noch 1 Foto offen');
+  assert.equal(onePhotoState.headline, 'Alle Fragen geklärt');
 });
 
 test('conflict points ask to clarify with both values when available and fall back cleanly otherwise', () => {

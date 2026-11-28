@@ -76,7 +76,6 @@ import { DetailItemManualAndExample } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
-  RecordingConsentModeLine,
   RecordingConsentSheet,
   formatActiveConsentMode,
   type RecordingConsent,
@@ -190,6 +189,9 @@ export function AphanFieldStudio({
   const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
   const [consentSheetOpen, setConsentSheetOpen] = useState(false);
+  // The recording choice is asked once per opening of a visit; to change it, go back to the
+  // appointments and open the visit again (no extra control in the card).
+  const [consentAskedForVisitId, setConsentAskedForVisitId] = useState<string | null>(null);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>('');
   const [caseLoading, setCaseLoading] = useState<boolean>(false);
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
@@ -687,7 +689,7 @@ export function AphanFieldStudio({
       voiceCopilot.stopListening();
       return;
     }
-    if (!activeConsent) {
+    if (!activeConsent || consentAskedForVisitId !== activeAppointment.id) {
       setConsentSheetOpen(true);
       return;
     }
@@ -703,6 +705,7 @@ export function AphanFieldStudio({
       },
     }));
     setConsentSheetOpen(false);
+    setConsentAskedForVisitId(activeAppointment.id);
     if (!voiceCopilot.isListening) {
       void voiceCopilot.startListening();
     }
@@ -1068,6 +1071,7 @@ export function AphanFieldStudio({
 
   function openAppointment(appointment: FieldAppointment) {
     voiceCopilot.stopListening();
+    setConsentAskedForVisitId(null);
     if (screenView === 'visit') {
       saveCurrentAppointmentSnapshot();
     }
@@ -1830,10 +1834,6 @@ export function AphanFieldStudio({
                     offlineQueued={isOffline ? voiceCopilot.queuedOfflineCount : 0}
                   />
                 </div>
-                <RecordingConsentModeLine
-                  consent={activeConsent}
-                  onChangeClick={() => setConsentSheetOpen(true)}
-                />
                 <RecordingConsentSheet
                   open={consentSheetOpen}
                   currentMode={activeConsent?.mode}
