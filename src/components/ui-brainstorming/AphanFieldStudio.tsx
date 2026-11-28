@@ -63,6 +63,8 @@ import {
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
 import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
 import { AnswerProposalPanel, type PendingAnswer } from './AnswerProposal';
+import { DetailItemManualAndExample } from './DetailItemManualAndExample';
+import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
 import {
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
@@ -980,6 +982,21 @@ export function AphanFieldStudio({
     notify(`Geklärt & geschützt: ${choiceLabel}`);
   }
 
+  function applyManualItemUpdate(updated: BrainstormChecklistItem) {
+    const nextItems = itemsRef.current.map((item) => (item.id === updated.id ? updated : item));
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    setPendingAnswers((prev) =>
+      removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
+    );
+    setAskAgainItemId((id) => (id === updated.id ? null : id));
+    notify(
+      updated.status === 'needs_human'
+        ? `Vermerk gespeichert: ${updated.label}`
+        : `Antwort gespeichert: ${updated.shortValue}`,
+    );
+  }
+
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
     try {
       const res = await fetch('/api/customer-request', {
@@ -1880,6 +1897,14 @@ export function AphanFieldStudio({
                       )}
                     </div>
                   )}
+
+                  <DetailItemManualAndExample
+                    item={selectedItem}
+                    evidenceMap={evidenceMap}
+                    strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
+                    onSaveItem={applyManualItemUpdate}
+                    onOpenCamera={openGuidedCamera}
+                  />
 
                   {/* Euro Risk Radar (Connected with Yang's Tavily / Curated Norm Citations) */}
                   {relatedRisk && (
