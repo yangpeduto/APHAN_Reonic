@@ -13,6 +13,8 @@ export const LIMITS = {
   maxPhotoBase64Chars: 8 * 1024 * 1024, // ~6 MB per image
   maxTotalPhotoBase64Chars: 24 * 1024 * 1024, // ~18 MB total inline base64
   maxAudioBase64Chars: 6 * 1024 * 1024, // ~4.5 MB audio note
+  maxVideoBytes: 96 * 1024 * 1024, // raw upload (Content-Type: video/*), streamed to a temp file
+  maxVideoBase64Chars: 44 * 1024 * 1024, // ~32 MB video inside JSON
   maxTranscriptSegments: 600,
   maxSegmentChars: 4000,
   maxNoteChars: 2000,
@@ -21,6 +23,8 @@ export const LIMITS = {
   maxIdChars: 120,
   allowedImageMime: /^image\/(jpeg|png|webp|heic|heif)$/i,
   allowedAudioMime: /^audio\/(webm|wav|x-wav|ogg|mp4|mpeg|mp3)$/i,
+  allowedVideoMime: /^video\/(mp4|quicktime|webm)$/i,
+  allowedSttLanguages: ['de', 'en', 'fr', 'es', 'pt', 'any'] as const,
 };
 
 const MAX_BUCKETS = 4096;
@@ -69,6 +73,7 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
   '/api/customer-request/verify': [30, 10 * 60_000],
   '/api/customer-request/upload': [20, 10 * 60_000],
   '/api/voice-note': [30, 10 * 60_000],
+  '/api/video-ingest': [10, 10 * 60_000],
   '/api/voice-warning': [30, 10 * 60_000],
 };
 
@@ -137,22 +142,91 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
   for (const s of transcript as Record<string, unknown>[]) {
     if (!s || typeof s !== 'object') throw new InputError('Ungültiges Transkript-Segment.');
     shortString(s.id, LIMITS.maxIdChars, 'segment.id');
-    requiredString(s.text, LIMITS.maxSegmentChars, 'segment.text');
+    // Empty text is allowed here and dropped by `dropEmptyTranscriptSegments` (e.g. silent voice note).
+    if (typeof s.text !== 'string') throw new InputError('segment.text muss Text sein.');
+    if (s.text.length > LIMITS.maxSegmentChars) throw new InputError('segment.text ist zu lang.');
   }
+}
+
+/** A segment without words is not evidence: it never reaches the analysis. */
+export function dropEmptyTranscriptSegments<T extends { text: string }>(segments: T[]): T[] {
+  return segments.filter((s) => typeof s.text === 'string' && s.text.trim().length > 0);
+}
+
+/** `audio/webm;codecs=opus` (what MediaRecorder reports) → `audio/webm`. */
+export function baseMimeType(raw: string): string {
+  return raw.split(';')[0].trim().toLowerCase();
+}
+
+export type SttLanguageCode = (typeof LIMITS.allowedSttLanguages)[number];
+
+function sttLanguage(v: unknown): SttLanguageCode | undefined {
+  const raw = shortString(v, 8, 'language');
+  if (!raw) return undefined;
+  const lang = raw.trim().toLowerCase() as SttLanguageCode;
+  if (!LIMITS.allowedSttLanguages.includes(lang)) {
+    throw new InputError('language muss de, en, fr, es, pt oder any sein.');
+  }
+  return lang;
 }
 
 export function validateVoiceNoteBody(body: Record<string, unknown>): {
   audioBase64?: string;
   mimeType?: string;
   fallbackText?: string;
+  language?: SttLanguageCode;
 } {
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
-  const mimeType = shortString(body.mimeType, 64, 'mimeType');
+  const rawMime = shortString(body.mimeType, 64, 'mimeType');
+  const mimeType = rawMime ? baseMimeType(rawMime) : undefined;
   if (mimeType && !LIMITS.allowedAudioMime.test(mimeType)) {
     throw new InputError('Nicht unterstütztes Audioformat.');
   }
   const fallbackText = shortString(body.fallbackText, LIMITS.maxNoteChars, 'fallbackText');
-  return { audioBase64, mimeType, fallbackText };
+  return { audioBase64, mimeType, fallbackText, language: sttLanguage(body.language) };
+}
+
+/** Validates MIME type of a video upload (JSON or raw body). Returns the base type. */
+export function validateVideoMime(raw: unknown): string {
+  const mimeType = baseMimeType(requiredString(raw, 64, 'mimeType'));
+  if (!LIMITS.allowedVideoMime.test(mimeType)) {
+    throw new InputError('Nur MP4, MOV oder WebM erlaubt.');
+  }
+  return mimeType;
+}
+
+/** Validates the text fields of a video upload (JSON body or query string of a raw upload). */
+export function validateVideoMeta(meta: Record<string, unknown>): {
+  id?: string;
+  fileName?: string;
+  language?: SttLanguageCode;
+} {
+  return {
+    id: shortString(meta.id, LIMITS.maxIdChars, 'id'),
+    fileName: shortString(meta.fileName, LIMITS.maxIdChars, 'fileName'),
+    language: sttLanguage(meta.language),
+  };
+}
+
+/** Validates the JSON variant of `/api/video-ingest`: `{ mimeType, base64Data, id?, fileName?, language? }`. */
+export function validateVideoIngestBody(body: Record<string, unknown>): {
+  mimeType: string;
+  base64Data: string;
+  id?: string;
+  fileName?: string;
+  language?: SttLanguageCode;
+} {
+  const mimeType = validateVideoMime(body.mimeType);
+  if (typeof body.base64Data !== 'string' || !body.base64Data) {
+    throw new InputError('base64Data ist erforderlich.');
+  }
+  if (body.base64Data.length > LIMITS.maxVideoBase64Chars) {
+    throw new InputError('Video zu groß (max. ca. 32 MB als base64, sonst Roh-Upload nutzen).');
+  }
+  if (!/^[A-Za-z0-9+/=]+$/.test(body.base64Data.slice(0, 4096))) {
+    throw new InputError('base64Data ist kein gültiges base64.');
+  }
+  return { mimeType, base64Data: body.base64Data, ...validateVideoMeta(body) };
 }
 
 export function validateVoiceWarningBody(body: Record<string, unknown>): { text?: string } {

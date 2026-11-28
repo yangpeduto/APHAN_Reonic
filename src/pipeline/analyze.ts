@@ -1002,6 +1002,14 @@ export async function runSiteVisitPipeline(params: {
   transcript: InputTranscriptSegment[];
   hooks?: LlmProviderHooks;
 }): Promise<SiteVisitPipelineResult> {
+  // A transcript segment without words (e.g. silent voice note or video) is not evidence:
+  // it must never reach fact extraction or the result.
+  params = {
+    ...params,
+    transcript: params.transcript.filter(
+      (s) => typeof s.text === 'string' && s.text.trim().length > 0,
+    ),
+  };
   const pipelineStart = Date.now();
   const schema = params.schema ?? getSchemaById(params.schemaId);
   const allItems = flattenChecklistItems(schema);

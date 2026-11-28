@@ -8,7 +8,7 @@
     "server": "node --experimental-strip-types server/index.ts",
     "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --experimental-strip-types --test tests/domain.test.ts tests/pipeline/pipeline.test.ts tests/pipeline/security.test.ts",
+    "test": "node --experimental-strip-types --test tests/domain.test.ts tests/pipeline/pipeline.test.ts tests/pipeline/security.test.ts tests/pipeline/voice-video.test.ts",
     "check": "npm run test && npm run build",
     "check:partners": "node --experimental-strip-types scripts/check-partners.mjs",
     "eval": "node --experimental-strip-types scripts/run-eval.mjs",

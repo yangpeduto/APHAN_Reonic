@@ -1,14 +1,15 @@
 import { probeClickHouseLive } from '../server/partners/clickhouse.ts';
 import { probeGeminiLive } from '../server/partners/gemini.ts';
-import { probeGradiumLive } from '../server/partners/gradium.ts';
+import { probeGradiumLive, probeGradiumSttLive } from '../server/partners/gradium.ts';
 import { lookupNormViaTavily } from '../server/partners/tavily.ts';
 import { probeVonageLive } from '../server/partners/vonage.ts';
 
 console.log('=== APHAN Reonic — Live Partner Connectivity Check ===');
 
-const [gemini, gradium, tavilyNorm, clickhouse, vonage] = await Promise.all([
+const [gemini, gradium, gradiumStt, tavilyNorm, clickhouse, vonage] = await Promise.all([
   probeGeminiLive(),
   probeGradiumLive(),
+  probeGradiumSttLive(),
   lookupNormViaTavily('asbestos'),
   probeClickHouseLive(),
   probeVonageLive(),
@@ -16,7 +17,11 @@ const [gemini, gradium, tavilyNorm, clickhouse, vonage] = await Promise.all([
 
 const results = [
   { name: '1. Google DeepMind Gemini', ok: gemini.ok, detail: gemini.detail },
-  { name: '2. Gradium Voice AI', ok: gradium.ok, detail: gradium.detail },
+  {
+    name: '2. Gradium Voice AI (TTS + STT)',
+    ok: gradium.ok && gradiumStt.ok,
+    detail: `TTS: ${gradium.detail} | STT: ${gradiumStt.detail}`,
+  },
   {
     name: '3. Tavily Norm Search',
     ok: tavilyNorm.source === 'tavily-live',
