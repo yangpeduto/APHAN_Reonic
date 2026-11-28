@@ -3,6 +3,8 @@
 Stand: **Sa. 28.11.2026, 14:55 CET** · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
 Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat** · Standardbranch: **`team`**)
 
+> **Bausteine und Design:** UI-Bibliotheken [`UI-STACK.md`](UI-STACK.md) (Sascha), Pipeline-Bibliotheken [`PIPELINE-STACK.md`](PIPELINE-STACK.md) (Yang), Design-Tokens, Wireframes und Detail-Regeln [`UI-DESIGN.md`](UI-DESIGN.md) (Sascha).
+>
 > **Produktumfang und USP (Recherche, Sa 16:00):** siehe [`docs/RECHERCHE-USP.md`](RECHERCHE-USP.md). Zuordnung der Kern-Features zu den Paketen:
 > F1 Pipeline mit Beleg-Prüfung → **P1 + P2** (Yang) · F2 Prüfansicht + Konflikt-Karte → **U2** (Sascha) · F3 Risiko-Radar in Euro → **P2 + P3 Tavily** (Yang) · F4 Lücken schließen → **P3 Gradium/Vonage** (Yang) + **U1 + Knöpfe Sprachnotiz/„Beim Kunden anfragen“** (Sascha) · F5 Testfälle + Eval → **P4 + ClickHouse** (Yang) + **Eval-Tab** (Sascha). Nicht bauen: 3D, Angebots-PDF, Live-Mithören des Gesprächs, Formular-Editor.
 
