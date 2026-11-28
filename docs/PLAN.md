@@ -8,6 +8,8 @@ Der Handwerker geht durch das Haus, nimmt auf und spricht. Die Aufnahmen gehen a
 
 **Erster Meilenstein:** Ein vollständiger Besuch aus Fotos und Transkript → drei bis fünf belegte Antworten → eine fehlende Information → eine Korrektur.
 
+**USP und Kern-Features aus der Recherche:** [`RECHERCHE-USP.md`](RECHERCHE-USP.md). Aktuelle Pakete, Branches und Zeitplan: [`BRANCHES-UND-AUFGABEN.md`](BRANCHES-UND-AUFGABEN.md).
+
 ## Aufteilung ohne Dateikonflikte
 
 | Person | Aufgabe                                                                                         | Dateien                                                                              |
