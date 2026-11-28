@@ -68,6 +68,7 @@ import {
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
 } from './studioPipelineBridge';
+import { VisitSummarySheet } from './VisitSummarySheet';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -1072,7 +1073,15 @@ export function AphanFieldStudio({
 
   const conflictPhotoChoice = selectedItem?.photoProposal || 'Warmwasserspeicher (300 l)';
   const conflictTranscriptChoice = selectedItem?.transcriptProposal || 'Durchlauferhitzer';
-  const openScopedItems = scopedItems.filter((i) => i.status !== 'filled');
+  const scopedRisks = useMemo(
+    () =>
+      risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),
+    [risks, scopedItems],
+  );
+  const localFileNamesByUrl = useMemo(
+    () => Object.fromEntries(localCaptures.map((c) => [c.url, c.name])),
+    [localCaptures],
+  );
 
   function completeCurrentVisit() {
     voiceCopilot.stopListening();
@@ -1080,18 +1089,13 @@ export function AphanFieldStudio({
     setCompletedAppointmentIds((prev) =>
       prev.includes(activeAppointment.id) ? prev : [...prev, activeAppointment.id],
     );
-    setFinishWarningOpen(false);
     setMobileDrawerOpen(false);
     setScreenView('appointments');
     notify(`Hausbesuch „${activeAppointment.customerName}“ abgeschlossen`);
   }
 
   function handleFinishVisitClick() {
-    if (openCount > 0) {
-      setFinishWarningOpen(true);
-      return;
-    }
-    completeCurrentVisit();
+    setFinishWarningOpen(true);
   }
 
   return (
@@ -2018,76 +2022,29 @@ export function AphanFieldStudio({
         </div>
       )}
 
-      {finishWarningOpen && (
-        <div
-          className="ap-eval-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Offene Punkte vor Abschluss"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFinishWarningOpen(false);
-          }}
-        >
-          <div className="ap-finish-modal">
-            <div className="ap-finish-modal-head">
-              <span className="ap-finish-warn-icon" aria-hidden="true">
-                !
-              </span>
-              <button
-                type="button"
-                className="ap-eval-close-btn"
-                onClick={() => setFinishWarningOpen(false)}
-                aria-label="Hinweis schließen"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <h3>Es sind noch ein paar Sachen offen.</h3>
-            <p className="ap-finish-desc">
-              {openCount === 1
-                ? '1 Punkt hat noch keinen vollständigen Beleg.'
-                : `${openCount} Punkte haben noch keinen vollständigen Beleg.`}
-            </p>
-            <div className="ap-finish-open-list">
-              {openScopedItems.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="ap-finish-open-row"
-                  onClick={() => {
-                    setFinishWarningOpen(false);
-                    setActiveZone('all');
-                    setListFilter('open');
-                    openItem(item, true);
-                  }}
-                >
-                  <span>{item.label}</span>
-                  <ChevronRight size={14} strokeWidth={2.2} />
-                </button>
-              ))}
-            </div>
-            <div className="ap-action-stack">
-              <button
-                type="button"
-                className="ap-dark-action"
-                onClick={() => {
-                  setFinishWarningOpen(false);
-                  setActiveZone('all');
-                  setListFilter('open');
-                  if (openScopedItems[0]) {
-                    openItem(openScopedItems[0], deviceView === 'handy');
-                  }
-                }}
-              >
-                <span>Offene Punkte prüfen</span>
-              </button>
-              <button type="button" className="ap-light-action" onClick={completeCurrentVisit}>
-                <span>Trotzdem abschließen</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <VisitSummarySheet
+        open={finishWarningOpen}
+        visit={{
+          id: activeAppointment.id,
+          customerName: activeAppointment.customerName,
+          address: activeAppointment.address,
+          visitReason: activeAppointment.visitReason,
+          scopes: activeScopes,
+        }}
+        sourceLabel={dataSourceLabel}
+        items={scopedItems}
+        evidenceMap={evidenceMap}
+        risks={scopedRisks}
+        localFileNamesByUrl={localFileNamesByUrl}
+        onClose={() => setFinishWarningOpen(false)}
+        onSelectOpenItem={(item) => {
+          setFinishWarningOpen(false);
+          setActiveZone('all');
+          setListFilter('open');
+          openItem(item, true);
+        }}
+        onCompleteVisit={() => completeCurrentVisit()}
+      />
 
       <CameraViewfinderModal
         open={cameraOpen}
