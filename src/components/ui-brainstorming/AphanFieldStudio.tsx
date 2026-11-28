@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  FlaskConical,
+  Mic,
   Monitor,
   Moon,
   Send,
@@ -29,12 +32,32 @@ import {
   formatEurRange,
   type BrainstormChecklistItem,
   type BrainstormEvidence,
+  type BrainstormRisk,
+  type VisitScopeTag,
   type ZoneId,
 } from './brainstormingData';
 import { SceneThumbnail, ZoomablePhotoStage } from './PhotoSceneSvg';
-import { CameraViewfinderModal } from './CameraViewfinderModal';
-import { runEvalViaServer } from '../../pipeline/client';
-import type { EvalBenchmarkReport } from '../../pipeline/types';
+import {
+  CameraViewfinderModal,
+  inferCameraGuideForItem,
+  type CameraTargetSlot,
+} from './CameraViewfinderModal';
+import { useLiveMicWaveform } from './useLiveMicWaveform';
+import {
+  AppointmentsHome,
+  DEFAULT_APPOINTMENT,
+  DEFAULT_DAY_ID,
+  WEEK_DAYS,
+  splitVisitReason,
+  type FieldAppointment,
+} from './AppointmentsHome';
+import {
+  runEvalViaServer,
+  transcribeVoiceNoteViaServer,
+  verifyCustomer2FAViaServer,
+} from '../../pipeline/client';
+import type { EvalBenchmarkReport, InputTranscriptSegment } from '../../pipeline/types';
+import { analyzeLocalCapturesForUi, checkBackendHealth } from './studioPipelineBridge';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -43,11 +66,31 @@ type DeviceView = 'handy' | 'tablet' | 'pc';
 type LocalCaptureItem = {
   id: string;
   name: string;
+  file: File;
   url: string;
+  targetItemId?: string;
   report: PhotoQualityReport;
 };
 
-const WAVE_HEIGHTS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
+type PendingSmsTicket = {
+  token: string;
+  itemId: string;
+  targetMasked: string;
+  demoCodeHint?: string;
+};
+
+function buildInitialDemoItems(): BrainstormChecklistItem[] {
+  return [
+    INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
+    INITIAL_ITEMS.find((i) => i.id === 'nameplate')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hot-water')!,
+    INITIAL_ITEMS.find((i) => i.id === 'outdoor-location')!,
+    INITIAL_ITEMS.find((i) => i.id === 'meter-cabinet')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hak-photo')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-main')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-garage')!,
+  ];
+}
 
 export function AphanFieldStudio({
   variant,
@@ -59,21 +102,21 @@ export function AphanFieldStudio({
   const [deviceView, setDeviceView] = useState<DeviceView>(() =>
     window.innerWidth < 768 ? 'handy' : 'pc',
   );
-  // Put proven & familiar items in natural survey order while keeping open questions clear
-  const [items, setItems] = useState<BrainstormChecklistItem[]>(() => [
-    INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
-    INITIAL_ITEMS.find((i) => i.id === 'nameplate')!,
-    INITIAL_ITEMS.find((i) => i.id === 'hot-water')!,
-    INITIAL_ITEMS.find((i) => i.id === 'outdoor-location')!,
-    INITIAL_ITEMS.find((i) => i.id === 'meter-cabinet')!,
-    INITIAL_ITEMS.find((i) => i.id === 'hak-photo')!,
-    INITIAL_ITEMS.find((i) => i.id === 'roof-main')!,
-    INITIAL_ITEMS.find((i) => i.id === 'roof-garage')!,
-  ]);
+  const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
+  const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
+  const [activeAppointment, setActiveAppointment] = useState<FieldAppointment>(DEFAULT_APPOINTMENT);
 
-  const [evidenceMap] = useState<Record<string, BrainstormEvidence>>(INITIAL_EVIDENCE);
+  const [items, setItems] = useState<BrainstormChecklistItem[]>(buildInitialDemoItems);
+  const [evidenceMap, setEvidenceMap] =
+    useState<Record<string, BrainstormEvidence>>(INITIAL_EVIDENCE);
+  const [risks, setRisks] = useState<BrainstormRisk[]>(INITIAL_RISKS);
+  const [dataSourceLabel, setDataSourceLabel] = useState<string>('Beispielfall');
+  const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
+
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
-  const [listFilter, setListFilter] = useState<'all' | 'open' | 'eval'>('all');
+  const [listFilter, setListFilter] = useState<'all' | 'open'>('all');
+  const [evalOpen, setEvalOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string>('nameplate');
   const [activeEvidenceId, setActiveEvidenceId] = useState<string>('ev-photo-plate');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -82,11 +125,19 @@ export function AphanFieldStudio({
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [recordingMemo, setRecordingMemo] = useState(false);
   const [memoSeconds, setMemoSeconds] = useState(0);
+  const liveWaveBars = useLiveMicWaveform(recordingMemo);
+  const [voiceNotes, setVoiceNotes] = useState<InputTranscriptSegment[]>([]);
+  const memoRecorderRef = useRef<MediaRecorder | null>(null);
+  const memoStreamRef = useRef<MediaStream | null>(null);
+  const memoChunksRef = useRef<Blob[]>([]);
+
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraSlotId, setCameraSlotId] = useState<string | undefined>(undefined);
   const [liveEval, setLiveEval] = useState<EvalBenchmarkReport | null>(null);
   const [evalRunning, setEvalRunning] = useState(false);
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
+  const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
   const [toast, setToast] = useState('');
 
   const [listRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
@@ -102,12 +153,17 @@ export function AphanFieldStudio({
   }, []);
 
   useEffect(() => {
+    void checkBackendHealth().then((info) => {
+      setBackendConnected(info.connected);
+    });
+  }, []);
+
+  useEffect(() => {
     if (!recordingMemo) return;
     const t = window.setInterval(() => {
       setMemoSeconds((s) => {
         if (s >= 9) {
-          setRecordingMemo(false);
-          notify('Kurznotiz (00:10) lokal gespeichert · bereit für Transkription');
+          stopVoiceMemoRecording();
           return 0;
         }
         return s + 1;
@@ -128,32 +184,270 @@ export function AphanFieldStudio({
 
   const isOffline = !online || simulatedOffline;
 
+  const activeScopes = useMemo<VisitScopeTag[]>(
+    () => (activeAppointment.scopes.length > 0 ? activeAppointment.scopes : ['solar', 'heatpump']),
+    [activeAppointment.scopes],
+  );
+
+  const scopedZones = useMemo(
+    () => BRAINSTORM_ZONES.filter((zone) => zone.scopes.some((s) => activeScopes.includes(s))),
+    [activeScopes],
+  );
+
+  const scopedItems = useMemo(() => {
+    const filtered = items.filter((item) => item.scopes.some((s) => activeScopes.includes(s)));
+    return filtered.length > 0 ? filtered : items;
+  }, [items, activeScopes]);
+
   const visibleItems = useMemo(() => {
-    return items.filter((item) => {
+    return scopedItems.filter((item) => {
       if (activeZone !== 'all' && item.zoneId !== activeZone) return false;
       if (listFilter === 'open') return item.status !== 'filled';
       return true;
     });
-  }, [items, activeZone, listFilter]);
+  }, [scopedItems, activeZone, listFilter]);
 
-  const selectedItem = items.find((i) => i.id === selectedItemId) ?? visibleItems[0] ?? items[0];
-  const relatedRisk = INITIAL_RISKS.find((r) => r.relatedItemId === selectedItem.id);
-  const activeEvidence: BrainstormEvidence | undefined = selectedItem.evidenceIds.includes(
+  const selectedItem =
+    scopedItems.find((i) => i.id === selectedItemId) ??
+    visibleItems[0] ??
+    scopedItems[0] ??
+    items[0];
+  const relatedRisk = risks.find((r) => r.relatedItemId === selectedItem?.id);
+  const activeEvidence: BrainstormEvidence | undefined = selectedItem?.evidenceIds.includes(
     activeEvidenceId,
   )
     ? evidenceMap[activeEvidenceId]
-    : selectedItem.evidenceIds[0]
+    : selectedItem?.evidenceIds[0]
       ? evidenceMap[selectedItem.evidenceIds[0]]
       : undefined;
 
   const activeCapture = localCaptures.find((c) => c.id === activeCaptureId);
 
   const nextOpenQuestion =
-    items.find((i) => i.status === 'conflict') ??
-    items.find((i) => i.status === 'missing') ??
-    items.find((i) => i.status === 'needs_human');
+    scopedItems.find((i) => i.status === 'conflict') ??
+    scopedItems.find((i) => i.status === 'missing') ??
+    scopedItems.find((i) => i.status === 'needs_human');
 
-  const openCount = items.filter((i) => i.status !== 'filled').length;
+  const openCount = scopedItems.filter((i) => i.status !== 'filled').length;
+
+  // Live open count per appointment, so list chips and preview match the checklist.
+  const openCountByAppointmentId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const day of WEEK_DAYS) {
+      for (const appt of day.appointments) {
+        const scopes: VisitScopeTag[] =
+          appt.scopes.length > 0 ? appt.scopes : ['solar', 'heatpump'];
+        counts[appt.id] = items.filter(
+          (item) => item.status !== 'filled' && item.scopes.some((s) => scopes.includes(s)),
+        ).length;
+      }
+    }
+    return counts;
+  }, [items]);
+  const activeDay = WEEK_DAYS.find((day) => day.id === selectedDayId) ?? WEEK_DAYS[5];
+
+  // Camera slots built directly from the active checklist so the user sees what to photograph inside the viewfinder!
+  const cameraTargetSlots = useMemo<CameraTargetSlot[]>(() => {
+    const zoneTitleById = Object.fromEntries(BRAINSTORM_ZONES.map((z) => [z.id, z.title]));
+    const candidates = scopedItems.filter((it) => {
+      if (it.id === 'heat-distribution') return false;
+      const hasOnlyAudio =
+        it.evidenceIds.length > 0 &&
+        it.evidenceIds.every((evId) => evidenceMap[evId]?.type === 'transcript');
+      return !hasOnlyAudio;
+    });
+
+    // Sort missing/open items first so the guided camera starts right where work is open
+    const sorted = [...candidates].sort((a, b) => {
+      const rank = (s: BrainstormChecklistItem['status']) =>
+        s === 'missing' ? 0 : s === 'needs_human' ? 1 : s === 'conflict' ? 2 : 3;
+      return rank(a.status) - rank(b.status);
+    });
+
+    return sorted.map((it) => {
+      const guide = inferCameraGuideForItem(it);
+      return {
+        id: it.id,
+        label: it.label,
+        zoneLabel: zoneTitleById[it.zoneId] ?? 'Hausbesuch',
+        status: it.status,
+        hint: guide.hint,
+        frameShape: guide.frameShape,
+      };
+    });
+  }, [scopedItems, evidenceMap]);
+
+  function openGuidedCamera(preferredItemId?: string) {
+    const target =
+      (preferredItemId && cameraTargetSlots.find((s) => s.id === preferredItemId)?.id) ||
+      cameraTargetSlots.find((s) => s.status === 'missing')?.id ||
+      cameraTargetSlots.find((s) => s.id === selectedItem?.id)?.id ||
+      cameraTargetSlots[0]?.id;
+    setCameraSlotId(target);
+    setCameraOpen(true);
+  }
+
+  async function runAutoPipelineSync(
+    nextCaptures: LocalCaptureItem[],
+    nextNotes: InputTranscriptSegment[],
+    currentChecklist: BrainstormChecklistItem[],
+  ) {
+    if (isOffline || pipelineBusy) return;
+    if (!nextCaptures.length && !nextNotes.length) return;
+
+    setPipelineBusy(true);
+    try {
+      const goodCaptures = nextCaptures.filter((c) => c.report.status === 'good');
+      const files = goodCaptures.map((c) => c.file);
+      if (!files.length && !nextNotes.length) return;
+      const localUrlsByFileName = Object.fromEntries(nextCaptures.map((c) => [c.name, c.url]));
+
+      const mapped = await analyzeLocalCapturesForUi({
+        files,
+        localUrlsByFileName,
+        transcriptNotes: nextNotes,
+        visitId: activeAppointment.id,
+        currentItems: currentChecklist,
+      });
+
+      setItems(mapped.items);
+      setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
+      setRisks(mapped.risks);
+      setDataSourceLabel(mapped.sourceLabel);
+      setBackendConnected(true);
+    } catch {
+      // Quietly keep local checklist state if backend is unreachable
+    } finally {
+      setPipelineBusy(false);
+    }
+  }
+
+  function startVoiceMemoRecording() {
+    setMemoSeconds(0);
+    setRecordingMemo(true);
+    memoChunksRef.current = [];
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      return;
+    }
+
+    navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        memoStreamRef.current = stream;
+        const rec = new MediaRecorder(stream);
+        rec.ondataavailable = (e) => {
+          if (e.data.size > 0) memoChunksRef.current.push(e.data);
+        };
+        rec.onstop = () => {
+          const blob = new Blob(memoChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+          stream.getTracks().forEach((t) => t.stop());
+          memoStreamRef.current = null;
+          void processRecordedVoiceMemo(blob);
+        };
+        memoRecorderRef.current = rec;
+        rec.start();
+      })
+      .catch(() => {
+        // Fallback timer still handles simulated local memo cleanly
+      });
+  }
+
+  function stopVoiceMemoRecording() {
+    setRecordingMemo(false);
+    if (memoRecorderRef.current && memoRecorderRef.current.state !== 'inactive') {
+      memoRecorderRef.current.stop();
+      memoRecorderRef.current = null;
+      return;
+    }
+    memoStreamRef.current?.getTracks().forEach((t) => t.stop());
+    memoStreamRef.current = null;
+    void processRecordedVoiceMemo();
+  }
+
+  async function processRecordedVoiceMemo(audioBlob?: Blob) {
+    const fallbackHint = `Berater-Notiz zu ${selectedItem?.label ?? 'Hausbesuch'} vor Ort aufgenommen.`;
+    if (isOffline) {
+      const seg: InputTranscriptSegment = {
+        id: `memo-${Date.now()}`,
+        speaker: 'voice_note',
+        startSeconds: voiceNotes.length * 12,
+        timestamp: 'Lokal',
+        text: fallbackHint,
+      };
+      setVoiceNotes((prev) => [...prev, seg]);
+      notify('Sprachnotiz offline gespeichert · Transkription folgt bei Verbindung');
+      return;
+    }
+
+    try {
+      const transcribed = await transcribeVoiceNoteViaServer({
+        audioBlob,
+        fallbackText: fallbackHint,
+      });
+      const text = transcribed.text?.trim() || fallbackHint;
+      const segId = `memo-${Date.now()}`;
+      const evId = `ev-${segId}`;
+      const seg: InputTranscriptSegment = {
+        id: segId,
+        speaker: 'voice_note',
+        startSeconds: voiceNotes.length * 12,
+        timestamp: 'Notiz',
+        text,
+      };
+      const updatedNotes = [...voiceNotes, seg];
+      setVoiceNotes(updatedNotes);
+      setEvidenceMap((prev) => ({
+        ...prev,
+        [evId]: {
+          id: evId,
+          type: 'transcript',
+          title: `Berater-Sprachnotiz (${transcribed.mode})`,
+          slotLabel: 'Ton · Notiz',
+          speaker: 'Berater (Solo-Notiz)',
+          excerpt: `„${text}“`,
+        },
+      }));
+      setBackendConnected(true);
+      notify(`Sprachnotiz übernommen: „${text.slice(0, 44)}…“`);
+      void runAutoPipelineSync(localCaptures, updatedNotes, items);
+    } catch {
+      const seg: InputTranscriptSegment = {
+        id: `memo-${Date.now()}`,
+        speaker: 'voice_note',
+        startSeconds: voiceNotes.length * 12,
+        timestamp: 'Lokal',
+        text: fallbackHint,
+      };
+      setVoiceNotes((prev) => [...prev, seg]);
+      notify('Kurznotiz lokal gespeichert · wird bei Verbindung ausgewertet');
+    }
+  }
+
+  function openAppointment(appointment: FieldAppointment) {
+    const nextScopes: VisitScopeTag[] =
+      appointment.scopes.length > 0 ? appointment.scopes : ['solar', 'heatpump'];
+    const nextScopedItems = items.filter((item) =>
+      item.scopes.some((scopeTag) => nextScopes.includes(scopeTag)),
+    );
+    const preferredItem =
+      nextScopedItems.find((item) => item.id === 'nameplate') ??
+      nextScopedItems.find((item) => item.evidenceIds.length > 0) ??
+      nextScopedItems[0];
+
+    setActiveAppointment(appointment);
+    setActiveZone('all');
+    setListFilter('all');
+    setActiveCaptureId(null);
+    if (preferredItem) {
+      setSelectedItemId(preferredItem.id);
+      if (preferredItem.evidenceIds[0]) {
+        setActiveEvidenceId(preferredItem.evidenceIds[0]);
+      }
+    }
+    setMobileDrawerOpen(false);
+    setScreenView('visit');
+  }
 
   function openItem(item: BrainstormChecklistItem, showMobileSheet = false) {
     setSelectedItemId(item.id);
@@ -166,7 +460,7 @@ export function AphanFieldStudio({
     }
   }
 
-  async function handleFiles(files: FileList | File[] | null) {
+  async function handleFiles(files: FileList | File[] | null, targetSlotId?: string) {
     if (!files || !files.length) return;
     const next: LocalCaptureItem[] = [];
     for (const f of Array.from(files)) {
@@ -175,19 +469,73 @@ export function AphanFieldStudio({
       next.push({
         id: crypto.randomUUID(),
         name: f.name,
+        file: f,
         url: URL.createObjectURL(f),
+        targetItemId: targetSlotId,
         report,
       });
     }
     if (!next.length) return;
-    setLocalCaptures((prev) => [...next, ...prev]);
-    setActiveCaptureId(next[0].id);
-    setMobileDrawerOpen(true);
+    const mergedCaptures = [...next, ...localCaptures];
+    setLocalCaptures(mergedCaptures);
 
-    if (next[0].report.status === 'warn') {
-      notify(`Qualitätscheck (offline): ${next[0].report.summary} — bitte neu aufnehmen`);
+    const first = next[0];
+    if (first.report.status === 'warn') {
+      setActiveCaptureId(first.id);
+      setMobileDrawerOpen(true);
+      notify(`Qualitätscheck (offline): ${first.report.summary} — bitte neu aufnehmen`);
+      return;
+    }
+
+    // Link sharp & well-lit capture directly to the targeted checklist item!
+    const linkedItemId = first.targetItemId || selectedItem?.id;
+    if (linkedItemId) {
+      const evId = `ev-local-${first.id}`;
+      const targetItem = items.find((it) => it.id === linkedItemId);
+      setEvidenceMap((prev) => ({
+        ...prev,
+        [evId]: {
+          id: evId,
+          type: 'photo',
+          title: `Vor-Ort-Foto · ${targetItem?.label ?? first.name}`,
+          slotLabel: 'Kamera · Lokal',
+          customImageUrl: first.url,
+          boxLabel: `${targetItem?.label ?? 'Aufnahme'} · Lokal geprüft (scharf)`,
+          boxTone: 'ok',
+        },
+      }));
+
+      const nextChecklist = items.map((it) => {
+        if (it.id !== linkedItemId) return it;
+        const updatedEvidenceIds = [evId, ...it.evidenceIds];
+        if (it.status === 'missing') {
+          return {
+            ...it,
+            status: 'filled' as const,
+            shortValue: 'Foto aufgenommen (lokal geprüft)',
+            value: [`${it.label} fotografiert`],
+            evidenceIds: updatedEvidenceIds,
+            note: 'Vor-Ort-Aufnahme hat lokalen Helligkeits- & Schärfecheck bestanden.',
+          };
+        }
+        return {
+          ...it,
+          evidenceIds: updatedEvidenceIds,
+        };
+      });
+      setItems(nextChecklist);
+      setSelectedItemId(linkedItemId);
+      setActiveEvidenceId(evId);
+      setActiveCaptureId(null);
+      notify(
+        `Foto für „${targetItem?.label ?? 'Punkt'}“ gespeichert (scharf & hell · 0 KB offline geprüft)`,
+      );
+      void runAutoPipelineSync(mergedCaptures, voiceNotes, nextChecklist);
     } else {
+      setActiveCaptureId(first.id);
+      setMobileDrawerOpen(true);
       notify('Aufnahme lokal geprüft: scharf & gut ausgeleuchtet');
+      void runAutoPipelineSync(mergedCaptures, voiceNotes, items);
     }
   }
 
@@ -211,7 +559,7 @@ export function AphanFieldStudio({
           : item,
       ),
     );
-    notify(`Geklärt: ${choiceLabel}`);
+    notify(`Geklärt & geschützt: ${choiceLabel}`);
   }
 
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
@@ -220,19 +568,46 @@ export function AphanFieldStudio({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          visitId: 'visit-demo',
+          visitId: activeAppointment.id,
           itemId: item.id,
           itemLabel: item.label,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { targetMasked?: string; deliveryMode?: string };
+      const data = (await res.json()) as {
+        token: string;
+        targetMasked?: string;
+        deliveryMode?: string;
+        demoCodeHint?: string;
+      };
+      setPendingSmsTicket({
+        token: data.token,
+        itemId: item.id,
+        targetMasked: data.targetMasked ?? 'Kunde',
+        demoCodeHint: data.demoCodeHint,
+      });
+      setBackendConnected(true);
       notify(
-        `SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+        `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
       notify(`SMS-Anfrage für „${item.label}“ vorbereitet (Server nicht verbunden · Demo)`);
     }
+  }
+
+  async function confirmCustomer2FAAndFill(item: BrainstormChecklistItem) {
+    if (pendingSmsTicket && pendingSmsTicket.itemId === item.id) {
+      try {
+        await verifyCustomer2FAViaServer({
+          token: pendingSmsTicket.token,
+          code: pendingSmsTicket.demoCodeHint || '000000',
+        });
+        setPendingSmsTicket(null);
+      } catch {
+        // Fallback to local demo fill if token expired
+      }
+    }
+    simulateSmsFill(item);
   }
 
   async function triggerLiveEval() {
@@ -240,6 +615,7 @@ export function AphanFieldStudio({
     try {
       const report = await runEvalViaServer();
       setLiveEval(report);
+      setBackendConnected(true);
       notify(`Eval-Lauf abgeschlossen (${report.cases.length} Testfälle · ${report.mode})`);
     } catch {
       notify('Backend-Server nicht aktiv (`npm run server`) · zeige lokale Vorschau');
@@ -249,24 +625,35 @@ export function AphanFieldStudio({
   }
 
   function simulateSmsFill(item: BrainstormChecklistItem) {
+    const fallbackEvId = item.id.includes('hak') ? 'ev-photo-hak' : 'ev-photo-plate';
+    setEvidenceMap((prev) => ({
+      ...INITIAL_EVIDENCE,
+      ...prev,
+    }));
     setItems((prev) =>
       prev.map((x) =>
         x.id === item.id
           ? {
               ...x,
               status: 'filled',
-              shortValue: item.id === 'hak-photo' ? 'HAK 63 A · Foto öffnen' : 'Foto öffnen',
+              shortValue: item.id.includes('hak') ? 'HAK 63 A · Foto öffnen' : 'Kundenfoto geprüft',
               value: [
-                item.id === 'hak-photo' ? 'HAK 63 A dokumentiert' : 'Aufstellort dokumentiert',
+                item.id.includes('hak')
+                  ? 'HAK 63 A dokumentiert'
+                  : `${item.label} per Kunden-Upload dokumentiert`,
               ],
-              evidenceIds: [item.id === 'hak-photo' ? 'ev-photo-hak' : 'ev-photo-plate'],
+              evidenceIds: [fallbackEvId],
+              note: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht.',
             }
           : x,
       ),
     );
-    setActiveEvidenceId(item.id === 'hak-photo' ? 'ev-photo-hak' : 'ev-photo-plate');
+    setActiveEvidenceId(fallbackEvId);
     notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen`);
   }
+
+  const conflictPhotoChoice = selectedItem?.photoProposal || 'Warmwasserspeicher (300 l)';
+  const conflictTranscriptChoice = selectedItem?.transcriptProposal || 'Durchlauferhitzer';
 
   return (
     <div className={`ap-app ap-${variant}`} data-device={deviceView}>
@@ -274,46 +661,92 @@ export function AphanFieldStudio({
       <div className="ap-design-toolbar" role="region" aria-label="Ansicht und Farbmodus">
         <div className="ap-toolbar-brand">
           <span>APHAN</span>
-          <span className="ap-toolbar-badge">Beispielfall · Live-Design</span>
+          <span className="ap-toolbar-badge">
+            {dataSourceLabel === 'Beispielfall'
+              ? backendConnected
+                ? 'Beispielfall · Pipeline bereit'
+                : 'Beispielfall · Demo'
+              : dataSourceLabel}
+          </span>
         </div>
 
-        <div className="ap-segmented" role="group" aria-label="Geräte-Ansicht">
+        <div className="ap-toolbar-center">
+          <div className="ap-segmented" role="group" aria-label="Geräte-Ansicht">
+            <button
+              type="button"
+              aria-pressed={deviceView === 'handy'}
+              onClick={() => {
+                setDeviceView('handy');
+                setMobileDrawerOpen(false);
+              }}
+            >
+              <Smartphone size={14} />
+              <span>Handy</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={deviceView === 'tablet'}
+              onClick={() => {
+                setDeviceView('tablet');
+                setMobileDrawerOpen(false);
+              }}
+            >
+              <Tablet size={14} />
+              <span>Tablet</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={deviceView === 'pc'}
+              onClick={() => {
+                setDeviceView('pc');
+                setMobileDrawerOpen(false);
+              }}
+            >
+              <Monitor size={14} />
+              <span>PC</span>
+            </button>
+          </div>
+
           <button
             type="button"
-            aria-pressed={deviceView === 'handy'}
-            onClick={() => {
-              setDeviceView('handy');
-              setMobileDrawerOpen(false);
-            }}
+            className={`ap-toolbar-eval-btn ${evalOpen ? 'active' : ''}`}
+            aria-pressed={evalOpen}
+            onClick={() => setEvalOpen((v) => !v)}
+            title="KI-Evaluation & Benchmark für die Jury öffnen"
           >
-            <Smartphone size={14} />
-            <span>Handy</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={deviceView === 'tablet'}
-            onClick={() => {
-              setDeviceView('tablet');
-              setMobileDrawerOpen(false);
-            }}
-          >
-            <Tablet size={14} />
-            <span>Tablet</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={deviceView === 'pc'}
-            onClick={() => {
-              setDeviceView('pc');
-              setMobileDrawerOpen(false);
-            }}
-          >
-            <Monitor size={14} />
-            <span>PC</span>
+            <BarChart3 size={14} />
+            <span>Eval</span>
           </button>
         </div>
 
         <div className="ap-toolbar-right">
+          {screenView === 'visit' && (
+            <details className="ap-demo-menu">
+              <summary>
+                <FlaskConical size={14} />
+                <span>Demo-Tests</span>
+              </summary>
+              <div
+                className="ap-demo-menu-pop"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) {
+                    e.currentTarget.closest('details')?.removeAttribute('open');
+                  }
+                }}
+              >
+                <span className="ap-demo-menu-label">Lokaler Qualitätscheck</span>
+                <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
+                  Foto zu dunkel
+                </button>
+                <button type="button" onClick={() => void testOfflinePreset('blurry_plate')}>
+                  Foto unscharf
+                </button>
+                <button type="button" onClick={() => setSimulatedOffline((v) => !v)}>
+                  {isOffline ? 'Wieder online' : 'Offline im Keller'}
+                </button>
+              </div>
+            </details>
+          )}
           <div className="ap-segmented" role="group" aria-label="Schwarz oder Weiß">
             <button
               type="button"
@@ -336,326 +769,261 @@ export function AphanFieldStudio({
       </div>
 
       <div className="ap-container">
-        {/* ================= LEFT COLUMN: Field Capture & Checklist ================= */}
-        <section className="ap-left-pane" aria-label="Hausbesuch">
-          <div className="ap-dark-header">
-            {/* Top Row: A P H A N + Calm Status Pill */}
-            <header className="ap-topbar">
-              <span className="ap-logo">APHAN</span>
-
-              <div className="ap-topbar-right">
-                {isOffline && (
+        {/* ================= LEFT COLUMN: Appointments Home OR Field Capture & Checklist ================= */}
+        <section
+          className="ap-left-pane"
+          aria-label={screenView === 'appointments' ? 'Heutige Termine' : 'Hausbesuch'}
+        >
+          {screenView === 'appointments' ? (
+            <AppointmentsHome
+              openCountByAppointmentId={openCountByAppointmentId}
+              selectedDayId={selectedDayId}
+              onSelectDay={setSelectedDayId}
+              onOpenAppointment={openAppointment}
+              onOpenExampleVisit={() => openAppointment(DEFAULT_APPOINTMENT)}
+            />
+          ) : (
+            <>
+              <div className="ap-dark-header ap-visit-header">
+                {/* iOS-style navigation bar: ‹ Termine + calm status pills */}
+                <header className="ap-topbar">
                   <button
                     type="button"
-                    className="ap-status-pill is-offline"
-                    onClick={() => setSimulatedOffline(false)}
+                    className="ap-nav-back"
+                    onClick={() => {
+                      setMobileDrawerOpen(false);
+                      setScreenView('appointments');
+                    }}
+                    aria-label="Zurück zu Heutige Termine"
                   >
-                    <WifiOff size={13} />
-                    <span>Offline</span>
+                    <ChevronLeft size={22} strokeWidth={2.2} />
+                    <span>Termine</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="ap-status-pill ap-top-cam-pill"
-                  onClick={() => setCameraOpen(true)}
-                >
-                  <Camera size={14} strokeWidth={2} />
-                  <span>Kamera</span>
-                </button>
-                <button
-                  type="button"
-                  className={`ap-status-pill ${recordingMemo ? 'is-recording' : ''}`}
-                  onClick={() => {
-                    setRecordingMemo((r) => !r);
-                    setMemoSeconds(0);
-                  }}
-                  title="Kurze Berater-Sprachnotiz lokal aufnehmen (kein Live-Mithören)"
-                >
-                  <MiniWaveIcon />
-                  <span>{recordingMemo ? `Notiz 00:0${memoSeconds}` : 'Sprachnotiz'}</span>
-                </button>
-              </div>
-            </header>
 
-            {/* Title Row: < | Hausbesuch / Solar + Wärmepumpe */}
-            <div className="ap-title-row">
-              <button
-                type="button"
-                className="ap-back"
-                onClick={() => setActiveZone('all')}
-                aria-label="Alle Bereiche zeigen"
-              >
-                <ChevronLeft size={22} strokeWidth={1.8} />
-              </button>
-              <span className="ap-title-divider" aria-hidden="true" />
-              <div className="ap-title-text">
-                <h1>Hausbesuch</h1>
-                <p>Solar + Wärmepumpe</p>
-              </div>
-            </div>
-
-            {/* Warm Stone Hero Card: "Nächste Frage" + Centered Symmetrical Waveform */}
-            <div
-              className="ap-question-card"
-              role="button"
-              tabIndex={0}
-              onClick={() => {
-                if (nextOpenQuestion) openItem(nextOpenQuestion, true);
-              }}
-              onKeyDown={(e) => {
-                if ((e.key === 'Enter' || e.key === ' ') && nextOpenQuestion) {
-                  e.preventDefault();
-                  openItem(nextOpenQuestion, true);
-                }
-              }}
-            >
-              <span className="ap-eyebrow">
-                {nextOpenQuestion ? 'Nächste Frage' : 'Begehung vollständig'}
-              </span>
-              <h2 className="ap-question-headline">
-                {nextOpenQuestion
-                  ? nextOpenQuestion.id === 'hot-water'
-                    ? 'Wie wird das Warmwasser erzeugt?'
-                    : nextOpenQuestion.id === 'outdoor-location'
-                      ? 'Wo steht die Außeneinheit?'
-                      : `${nextOpenQuestion.label} prüfen`
-                  : 'Alle Punkte mit Originalbeleg verknüpft'}
-              </h2>
-
-              <div className={`ap-waveform ${recordingMemo ? 'active' : ''}`} aria-hidden="true">
-                {WAVE_HEIGHTS.map((h, i) => (
-                  <span key={i} style={{ height: `${h}px` }} />
-                ))}
-              </div>
-            </div>
-
-            {/* Zone Cards (Dach 2/2, Heizung 2/3, Elektro 0/2, Aufstellort 0/1) */}
-            <div className="ap-zones" role="tablist" aria-label="Bereiche im Haus">
-              {BRAINSTORM_ZONES.map((zone) => {
-                const zItems = items.filter((i) => i.zoneId === zone.id);
-                const zDone = zItems.filter((i) => i.status === 'filled').length;
-                const selected = activeZone === zone.id;
-                return (
-                  <button
-                    type="button"
-                    role="tab"
-                    key={zone.id}
-                    aria-selected={selected}
-                    className={`ap-zone-card ${selected ? 'selected' : ''}`}
-                    onClick={() => setActiveZone(selected ? 'all' : zone.id)}
-                  >
-                    <span className="ap-zone-name">{zone.title}</span>
-                    <div className="ap-zone-meta">
-                      <span className="ap-zone-count">
-                        {zDone}/{zItems.length}
-                      </span>
-                      <span className="ap-zone-marks" aria-hidden="true">
-                        {zItems.slice(0, 3).map((zi) => (
-                          <span key={zi.id}>{zi.status === 'filled' ? '✓' : '—'}</span>
-                        ))}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Warm Stone Checklist Sheet */}
-          <div className="ap-sheet">
-            <div className="ap-sheet-grabber" aria-hidden="true" />
-
-            <div className="ap-sheet-head">
-              <h2>Checkliste</h2>
-              <div className="ap-quiet-tabs" role="tablist" aria-label="Ansicht filtern">
-                <button
-                  type="button"
-                  aria-pressed={listFilter === 'all'}
-                  onClick={() => setListFilter('all')}
-                >
-                  Alle
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={listFilter === 'open'}
-                  onClick={() => setListFilter('open')}
-                >
-                  Offen ({openCount})
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={listFilter === 'eval'}
-                  onClick={() => setListFilter('eval')}
-                >
-                  Eval
-                </button>
-              </div>
-            </div>
-
-            {/* Sticky Top Kamera Action Bar (Always on top, never buried below list!) */}
-            <div className="ap-sticky-camera-bar">
-              <button type="button" className="ap-camera-cta" onClick={() => setCameraOpen(true)}>
-                <Camera size={20} strokeWidth={1.9} />
-                <span>Kamera</span>
-              </button>
-            </div>
-
-            {listFilter === 'eval' ? (
-              <div className="ap-eval-sheet">
-                <div className="ap-eval-summary">
-                  <div>
-                    <span>Felder</span>
-                    <strong>
-                      {liveEval
-                        ? `${liveEval.cases.reduce((s, c) => s + c.correctFields, 0)} / ${liveEval.cases.reduce((s, c) => s + c.totalFields, 0)}`
-                        : '21 / 23'}
-                    </strong>
+                  <div className="ap-topbar-right">
+                    {isOffline && (
+                      <button
+                        type="button"
+                        className="ap-status-pill is-offline"
+                        onClick={() => setSimulatedOffline(false)}
+                      >
+                        <WifiOff size={13} />
+                        <span>Offline</span>
+                      </button>
+                    )}
                   </div>
-                  <div>
-                    <span>Konflikte</span>
-                    <strong>
-                      {liveEval
-                        ? `${liveEval.cases.reduce((s, c) => s + c.conflictsDetected, 0)} / ${liveEval.cases.reduce((s, c) => s + c.conflictsExpected, 0)}`
-                        : '1 / 1'}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Geraten</span>
-                    <strong>
-                      {liveEval
-                        ? liveEval.cases.reduce((s, c) => s + c.hallucinatedOnMissing, 0)
-                        : '0'}
-                    </strong>
-                  </div>
-                </div>
-                {liveEval
-                  ? liveEval.cases.map((c) => (
-                      <div key={c.caseId} className="ap-eval-row">
-                        <div>
-                          <strong>{c.title}</strong>
-                          <span>
-                            Konflikte {c.conflictsDetected}/{c.conflictsExpected} · Fehlend geraten:{' '}
-                            {c.hallucinatedOnMissing}
-                          </span>
-                        </div>
-                        <em>
-                          {c.correctFields}/{c.totalFields}
-                        </em>
-                      </div>
-                    ))
-                  : SYNTHETIC_EVAL_PREVIEW.map((c) => (
-                      <div key={c.caseId} className="ap-eval-row">
-                        <div>
-                          <strong>{c.title}</strong>
-                          <span>
-                            {c.knownLimit === '—' ? 'Alle Quellen verifiziert' : c.knownLimit}
-                          </span>
-                        </div>
-                        <em>{c.fieldsMatched}</em>
-                      </div>
-                    ))}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    marginTop: 4,
-                  }}
-                >
-                  <p className="ap-footnote" style={{ margin: 0 }}>
-                    {liveEval
-                      ? `Echter Lauf (${liveEval.mode}) · ${new Date(liveEval.runAt).toLocaleTimeString('de-DE')}`
-                      : 'Vorschau · Verbunden mit Yangs `/api/eval/run`'}
+                </header>
+
+                {/* Large title: customer, then address · visit type (open count lives in the list) */}
+                <div className="ap-visit-title">
+                  <h1>{activeAppointment.customerName}</h1>
+                  <p>
+                    {activeAppointment.address} ·{' '}
+                    {splitVisitReason(activeAppointment.visitReason).kind}
                   </p>
-                  <button
-                    type="button"
-                    className="ap-text-btn"
-                    disabled={evalRunning}
-                    onClick={() => void triggerLiveEval()}
-                  >
-                    {evalRunning ? 'Läuft …' : 'Eval starten →'}
-                  </button>
+                </div>
+
+                {/* Hero Card: Tap directly to start/stop voice note + live symmetrical waveform */}
+                <div
+                  className={`ap-question-card ${recordingMemo ? 'is-recording' : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={recordingMemo}
+                  aria-label={
+                    recordingMemo
+                      ? 'Sprachnotiz beenden'
+                      : 'Tippen, um Sprachnotiz zur Frage aufzunehmen'
+                  }
+                  onClick={() => {
+                    if (recordingMemo) {
+                      stopVoiceMemoRecording();
+                    } else {
+                      startVoiceMemoRecording();
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (recordingMemo) {
+                        stopVoiceMemoRecording();
+                      } else {
+                        startVoiceMemoRecording();
+                      }
+                    }
+                  }}
+                >
+                  <div className="ap-question-top">
+                    <span className="ap-eyebrow">
+                      {recordingMemo ? (
+                        <span className="ap-rec-indicator">
+                          <span className="ap-rec-dot" aria-hidden="true" />
+                          <span>Aufnahme · 00:0{memoSeconds}</span>
+                        </span>
+                      ) : nextOpenQuestion ? (
+                        'Nächste Frage'
+                      ) : (
+                        'Begehung vollständig'
+                      )}
+                    </span>
+                    <span className="ap-question-action-hint">
+                      {recordingMemo
+                        ? 'Tippen zum Stoppen'
+                        : voiceNotes.length > 0
+                          ? `${voiceNotes.length} Notiz${voiceNotes.length > 1 ? 'en' : ''}`
+                          : 'Sprachnotiz'}
+                    </span>
+                  </div>
+                  <h2 className="ap-question-headline">
+                    {nextOpenQuestion
+                      ? nextOpenQuestion.id === 'hot-water'
+                        ? 'Wie wird das Warmwasser erzeugt?'
+                        : nextOpenQuestion.id === 'outdoor-location'
+                          ? 'Wo steht die Außeneinheit?'
+                          : nextOpenQuestion.id === 'hak-photo'
+                            ? 'Wo sitzt der Hausanschlusskasten?'
+                            : `${nextOpenQuestion.label} prüfen`
+                      : 'Alle Punkte mit Originalbeleg verknüpft'}
+                  </h2>
+
+                  <div className={`ap-waveform ${recordingMemo ? 'live' : ''}`} aria-hidden="true">
+                    {liveWaveBars.map((h, i) => (
+                      <span key={i} style={{ height: `${h}px` }} />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
+                <div className="ap-zones" role="tablist" aria-label="Bereiche im Haus">
+                  {scopedZones.map((zone) => {
+                    const zItems = scopedItems.filter((i) => i.zoneId === zone.id);
+                    const zDone = zItems.filter((i) => i.status === 'filled').length;
+                    const selected = activeZone === zone.id;
+                    const progress = zItems.length > 0 ? (zDone / zItems.length) * 100 : 0;
+                    return (
+                      <button
+                        type="button"
+                        role="tab"
+                        key={zone.id}
+                        aria-selected={selected}
+                        aria-label={`${zone.title}: ${zDone} von ${zItems.length} erledigt`}
+                        className={`ap-zone-card ${selected ? 'selected' : ''}`}
+                        onClick={() => setActiveZone(selected ? 'all' : zone.id)}
+                      >
+                        <span className="ap-zone-name">{zone.title}</span>
+                        <span className="ap-zone-count">
+                          {zDone}
+                          <span>/{zItems.length}</span>
+                        </span>
+                        <span className="ap-zone-bar" aria-hidden="true">
+                          <span style={{ width: `${progress}%` }} />
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            ) : (
-              <div className="ap-list" ref={listRef}>
-                {visibleItems.map((item) => {
-                  const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
-                  const risk = INITIAL_RISKS.find((r) => r.relatedItemId === item.id);
-                  const isCurrent = selectedItem.id === item.id && !activeCaptureId;
 
-                  const subtitle =
-                    item.status === 'missing'
-                      ? 'Foto fehlt'
-                      : item.id === 'nameplate' && item.status === 'filled'
-                        ? 'Foto öffnen'
-                        : risk && item.status !== 'filled'
-                          ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
-                          : item.shortValue;
+              {/* Checklist Sheet */}
+              <div className="ap-sheet">
+                <div className="ap-sheet-grabber" aria-hidden="true" />
 
-                  return (
+                <div className="ap-sheet-head">
+                  <h2>Checkliste</h2>
+                  <div className="ap-quiet-tabs" role="tablist" aria-label="Ansicht filtern">
                     <button
                       type="button"
-                      key={item.id}
-                      className={`ap-row ${isCurrent ? 'active' : ''}`}
-                      onClick={() => openItem(item, true)}
+                      aria-pressed={listFilter === 'all'}
+                      onClick={() => setListFilter('all')}
                     >
-                      <span className={`ap-check ${item.status}`} aria-hidden="true">
-                        {item.status === 'filled' ? (
-                          <Check size={15} strokeWidth={2.5} />
-                        ) : item.status === 'conflict' || item.status === 'needs_human' ? (
-                          <span className="ap-bang">!</span>
-                        ) : null}
-                      </span>
-
-                      <span className="ap-row-copy">
-                        <span className="ap-row-title">{item.label}</span>
-                        <span className={`ap-row-sub ${item.status}`}>{subtitle}</span>
-                      </span>
-
-                      <span className="ap-row-right">
-                        {ev?.type === 'transcript' && (
-                          <span className="ap-ton-pill">
-                            <MiniWaveIcon />
-                            <span>{ev.slotLabel}</span>
-                          </span>
-                        )}
-                        {ev?.type === 'photo' && ev.illustrationKind && (
-                          <span className="ap-thumb-wrap">
-                            <SceneThumbnail kind={ev.illustrationKind} />
-                          </span>
-                        )}
-                        <ChevronRight size={18} strokeWidth={1.8} className="ap-chevron" />
-                      </span>
+                      Alle
                     </button>
-                  );
-                })}
-              </div>
-            )}
+                    <button
+                      type="button"
+                      aria-pressed={listFilter === 'open'}
+                      onClick={() => setListFilter('open')}
+                    >
+                      Offen <span className="ap-tab-count">{openCount}</span>
+                    </button>
+                  </div>
+                </div>
 
-            {/* Quiet Offline Quality Simulator Strip */}
-            <div className="ap-cta-area">
-              <div className="ap-subtle-sim">
-                <span>Qualitätscheck testen:</span>
-                <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
-                  Zu dunkel
-                </button>
-                <button type="button" onClick={() => void testOfflinePreset('blurry_plate')}>
-                  Unscharf
-                </button>
-                <button type="button" onClick={() => setSimulatedOffline((v) => !v)}>
-                  {isOffline ? 'Online zeigen' : 'Keller-Offline'}
-                </button>
+                {/* Sticky Top Kamera Action Bar */}
+                <div className="ap-sticky-camera-bar">
+                  <button
+                    type="button"
+                    className="ap-camera-cta"
+                    onClick={() => openGuidedCamera()}
+                  >
+                    <Camera size={20} strokeWidth={1.9} />
+                    <span>Kamera</span>
+                  </button>
+                </div>
+
+                <div className="ap-list" ref={listRef}>
+                  {visibleItems.map((item) => {
+                    const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
+                    const risk = risks.find((r) => r.relatedItemId === item.id);
+                    const isCurrent = selectedItem?.id === item.id && !activeCaptureId;
+
+                    const subtitle =
+                      item.status === 'missing'
+                        ? 'Foto fehlt'
+                        : item.id === 'nameplate' && item.status === 'filled'
+                          ? 'Foto öffnen'
+                          : risk && item.status !== 'filled'
+                            ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
+                            : item.shortValue;
+
+                    return (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`ap-row ${isCurrent ? 'active' : ''}`}
+                        onClick={() => openItem(item, true)}
+                      >
+                        <span className={`ap-check ${item.status}`} aria-hidden="true">
+                          {item.status === 'filled' ? (
+                            <Check size={15} strokeWidth={2.5} />
+                          ) : item.status === 'conflict' || item.status === 'needs_human' ? (
+                            <span className="ap-bang">!</span>
+                          ) : null}
+                        </span>
+
+                        <span className="ap-row-copy">
+                          <span className="ap-row-title">{item.label}</span>
+                          <span className={`ap-row-sub ${item.status}`}>{subtitle}</span>
+                        </span>
+
+                        <span className="ap-row-right">
+                          {ev?.type === 'transcript' && (
+                            <span className="ap-row-audio" title={ev.slotLabel}>
+                              <MiniWaveIcon />
+                              <span>{ev.slotLabel.replace(/^Ton\s*·?\s*/, '')}</span>
+                            </span>
+                          )}
+                          {ev?.type === 'photo' && (ev.customImageUrl || ev.illustrationKind) && (
+                            <span className="ap-thumb-wrap">
+                              <SceneThumbnail
+                                kind={ev.illustrationKind}
+                                customImageUrl={ev.customImageUrl}
+                              />
+                            </span>
+                          )}
+                          <ChevronRight size={16} strokeWidth={2.2} className="ap-chevron" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          </div>
+            </>
+          )}
         </section>
 
         {/* ================= RIGHT COLUMN (iPad & PC Master-Detail / Mobile Slide-Up Sheet) ================= */}
         <aside
           className={`ap-right-pane ${mobileDrawerOpen ? 'open' : ''}`}
-          aria-label="Beleg-Ansicht"
+          aria-label={screenView === 'appointments' ? 'Terminvorschau' : 'Beleg-Ansicht'}
         >
           <div
             className="ap-backdrop"
@@ -676,7 +1044,88 @@ export function AphanFieldStudio({
               </button>
             </div>
 
-            {activeCapture ? (
+            {screenView === 'appointments' ? (
+              <div className="ap-appt-preview-pane">
+                <div className="ap-detail-card">
+                  <div className="ap-detail-meta">
+                    <span className="ap-eyebrow">
+                      {activeDay.appointments.length > 0 ? 'Nächster Termin' : 'Tagesübersicht'}
+                    </span>
+                    <span className="ap-demo-tag">{dataSourceLabel}</span>
+                  </div>
+
+                  {activeDay.appointments.length > 0 ? (
+                    <>
+                      <h3>{activeDay.appointments[0].customerName}</h3>
+                      <p className="ap-detail-desc">
+                        {activeDay.appointments[0].address} ·{' '}
+                        {splitVisitReason(activeDay.appointments[0].visitReason).kind}
+                      </p>
+
+                      <div className="ap-stat-strip">
+                        <div>
+                          <span>Uhrzeit</span>
+                          <strong>{activeDay.appointments[0].time} Uhr</strong>
+                        </div>
+                        <div>
+                          <span>Termine heute</span>
+                          <strong>{activeDay.appointments.length}</strong>
+                        </div>
+                        <div>
+                          <span>Offene Punkte</span>
+                          <strong>
+                            {openCountByAppointmentId[activeDay.appointments[0].id] ?? openCount}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="ap-action-row" style={{ marginTop: 18 }}>
+                        <button
+                          type="button"
+                          className="ap-dark-action"
+                          onClick={() => openAppointment(activeDay.appointments[0])}
+                        >
+                          <span>Hausbesuch öffnen</span>
+                          <ChevronRight size={16} />
+                        </button>
+                        {activeDay.appointments[1] && (
+                          <button
+                            type="button"
+                            className="ap-light-action"
+                            onClick={() => openAppointment(activeDay.appointments[1])}
+                          >
+                            {activeDay.appointments[1].time} ·{' '}
+                            {activeDay.appointments[1].customerName}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <h3>{activeDay.fullDateLabel}</h3>
+                      <p className="ap-detail-desc">Keine Hausbesuche geplant.</p>
+                      <div className="ap-action-row" style={{ marginTop: 18 }}>
+                        <button
+                          type="button"
+                          className="ap-dark-action"
+                          onClick={() => openAppointment(DEFAULT_APPOINTMENT)}
+                        >
+                          <span>Beispielbesuch öffnen</span>
+                          <ChevronRight size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ap-light-action"
+                          onClick={() => setSelectedDayId(DEFAULT_DAY_ID)}
+                        >
+                          Zu Sa 28 wechseln
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : activeCapture ? (
               /* Local Photo Quality Check Result */
               <>
                 <ZoomablePhotoStage
@@ -714,15 +1163,28 @@ export function AphanFieldStudio({
                       <strong>0 KB (lokal)</strong>
                     </div>
                   </div>
+                  {activeCapture.report.status === 'warn' && (
+                    <div className="ap-action-row" style={{ marginTop: 16 }}>
+                      <button
+                        type="button"
+                        className="ap-dark-action"
+                        onClick={() => openGuidedCamera(activeCapture.targetItemId)}
+                      >
+                        <Camera size={15} />
+                        <span>Im Sucher neu aufnehmen</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </>
-            ) : (
-              /* Single Clean Stage + Focused Decision Card (No Duplicate Images!) */
+            ) : selectedItem ? (
+              /* Single Clean Stage + Focused Decision Card */
               <>
                 {/* Top Stage: Either Photo Viewer OR Calm Audio Quote Stage */}
                 {activeEvidence?.type === 'photo' ? (
                   <ZoomablePhotoStage
                     kind={activeEvidence.illustrationKind}
+                    customImageUrl={activeEvidence.customImageUrl}
                     box2d={activeEvidence.box_2d}
                     boxLabel={activeEvidence.boxLabel}
                     evidenceKey={activeEvidence.id}
@@ -740,9 +1202,11 @@ export function AphanFieldStudio({
                   </div>
                 ) : (
                   <div className="ap-empty-stage">
-                    <Camera size={28} strokeWidth={1.6} />
-                    <strong>Noch keine Aufnahme vorhanden</strong>
-                    <span>Kein Wert wird ohne Beleg geschätzt oder geraten.</span>
+                    <span className="ap-empty-stage-icon" aria-hidden="true">
+                      <Camera size={24} strokeWidth={1.7} />
+                    </span>
+                    <strong>Noch kein Foto</strong>
+                    <span>Ohne Beleg wird nichts geschätzt.</span>
                   </div>
                 )}
 
@@ -766,12 +1230,12 @@ export function AphanFieldStudio({
                   </div>
                 )}
 
-                {/* Warm Stone Detail & Decision Card */}
+                {/* Detail & Decision Card */}
                 <div className="ap-detail-card">
                   <div className="ap-detail-meta">
                     <span className="ap-eyebrow">
                       {selectedItem.status === 'conflict'
-                        ? 'Widerspruch zwischen Foto & Aussage'
+                        ? 'Widerspruch'
                         : selectedItem.status === 'needs_human'
                           ? 'Fachprüfung vor Angebot'
                           : selectedItem.status === 'missing'
@@ -780,7 +1244,7 @@ export function AphanFieldStudio({
                               ? 'Vom Planer bestätigt'
                               : 'Mit Originalquelle belegt'}
                     </span>
-                    <span className="ap-demo-tag">Beispielfall</span>
+                    <span className="ap-demo-tag">{dataSourceLabel}</span>
                   </div>
 
                   <h3>{selectedItem.label}</h3>
@@ -796,65 +1260,92 @@ export function AphanFieldStudio({
                         <strong>{selectedItem.value.join(' · ')}</strong>
                         <span>
                           {selectedItem.humanEdited
-                            ? 'Menschliche Klärung gespeichert (geschützt)'
+                            ? 'Menschliche Klärung gespeichert (geschützt bei Neu-Analyse)'
                             : 'Direkt aus Beleg übernommen'}
                         </span>
                       </div>
                     </div>
                   )}
 
-                  {/* Calm Side-by-Side Conflict Resolution (No Clutter!) */}
+                  {/* Dynamic Side-by-Side Conflict Resolution */}
                   {selectedItem.status === 'conflict' && (
                     <div className="ap-conflict-grid">
                       <button
                         type="button"
                         className="ap-choice-card primary"
-                        onClick={() => resolveConflict('Warmwasserspeicher (300 l)')}
+                        onClick={() => resolveConflict(conflictPhotoChoice)}
                       >
-                        <span className="ap-choice-kicker">Foto 05 · Keller</span>
-                        <strong>Standspeicher 300 l</strong>
-                        <span className="ap-choice-cta">Foto bestätigen →</span>
+                        <span className="ap-choice-kicker">
+                          <Camera size={13} strokeWidth={2} />
+                          Foto-Beleg
+                        </span>
+                        <strong>{conflictPhotoChoice}</strong>
+                        <span className="ap-choice-cta">Foto bestätigen</span>
                       </button>
 
                       <button
                         type="button"
                         className="ap-choice-card"
-                        onClick={() => resolveConflict('Durchlauferhitzer')}
+                        onClick={() => resolveConflict(conflictTranscriptChoice)}
                       >
-                        <span className="ap-choice-kicker">Gespräch · 00:42</span>
-                        <strong>Durchlauferhitzer</strong>
-                        <span className="ap-choice-cta">Aussage bestätigen →</span>
+                        <span className="ap-choice-kicker">
+                          <Mic size={13} strokeWidth={2} />
+                          Gesprächs-Zitat
+                        </span>
+                        <strong>{conflictTranscriptChoice}</strong>
+                        <span className="ap-choice-cta">Aussage bestätigen</span>
                       </button>
                     </div>
                   )}
 
-                  {/* Missing Item Follow-Up */}
+                  {/* Missing Item Follow-Up: Direct Guided Camera OR Vonage SMS */}
                   {selectedItem.status === 'missing' && (
-                    <div className="ap-action-row">
+                    <div className="ap-action-stack">
                       <button
                         type="button"
                         className="ap-dark-action"
-                        onClick={() => void requestCustomerViaServer(selectedItem)}
+                        onClick={() => openGuidedCamera(selectedItem.id)}
                       >
-                        <Send size={15} />
-                        <span>Beim Kunden per SMS anfragen</span>
+                        <Camera size={16} />
+                        <span>Foto aufnehmen</span>
                       </button>
-                      <button
-                        type="button"
-                        className="ap-light-action"
-                        onClick={() => simulateSmsFill(selectedItem)}
-                      >
-                        Nachgereichtes Foto testen
-                      </button>
+                      {pendingSmsTicket?.itemId === selectedItem.id ? (
+                        <button
+                          type="button"
+                          className="ap-light-action"
+                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                        >
+                          <Check size={16} />
+                          <span>Code bestätigen & Foto übernehmen</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ap-light-action"
+                          onClick={() => void requestCustomerViaServer(selectedItem)}
+                        >
+                          <Send size={15} />
+                          <span>Kunde per SMS fragen</span>
+                        </button>
+                      )}
+                      {pendingSmsTicket?.itemId !== selectedItem.id && (
+                        <button
+                          type="button"
+                          className="ap-text-btn ap-demo-link"
+                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                        >
+                          Demo: nachgereichtes Foto testen
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {/* Calm Euro Risk Radar (Refined Typography, Zero Garish Red!) */}
+                  {/* Euro Risk Radar (Connected with Yang's Tavily / Curated Norm Citations) */}
                   {relatedRisk && (
                     <div className="ap-risk-box">
                       <div className="ap-risk-top">
                         <div>
-                          <span className="ap-eyebrow">Kalkulations-Risiko</span>
+                          <span className="ap-eyebrow">Kalkulationsrisiko</span>
                           <strong>{relatedRisk.title}</strong>
                         </div>
                         <span className="ap-eur-pill">
@@ -862,42 +1353,138 @@ export function AphanFieldStudio({
                         </span>
                       </div>
                       <p>{relatedRisk.explanation}</p>
-                      <small>{relatedRisk.normCode}</small>
+                      <small>
+                        {relatedRisk.normCode}
+                        {relatedRisk.normUrl ? (
+                          <>
+                            {' · '}
+                            <a
+                              href={relatedRisk.normUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="ap-norm-link"
+                            >
+                              Quelle öffnen
+                            </a>
+                          </>
+                        ) : null}
+                      </small>
                     </div>
                   )}
                 </div>
               </>
-            )}
+            ) : null}
           </div>
         </aside>
       </div>
 
-      {/* Tiny Unobtrusive Variant Pill in Bottom-Right Corner */}
-      <div className="ap-corner-switcher" aria-label="Weitere Varianten">
-        <button
-          type="button"
-          aria-pressed={variant === 'mono-dark'}
-          onClick={() => onSwitchVariant('mono-dark')}
+      {evalOpen && (
+        <div
+          className="ap-eval-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="KI-Evaluation und Benchmark"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEvalOpen(false);
+          }}
         >
-          Schwarz
-        </button>
-        <button
-          type="button"
-          aria-pressed={variant === 'mono-light'}
-          onClick={() => onSwitchVariant('mono-light')}
-        >
-          Weiß
-        </button>
-        <button type="button" onClick={() => onSwitchVariant('classic')}>
-          Basis
-        </button>
-      </div>
+          <div className="ap-eval-modal">
+            <div className="ap-eval-modal-head">
+              <div>
+                <span className="ap-eyebrow">Jury-Prüfstand · Nicht im Endkunden-Produkt</span>
+                <h3>KI-Evaluation (Ground Truth)</h3>
+              </div>
+              <button
+                type="button"
+                className="ap-eval-close-btn"
+                onClick={() => setEvalOpen(false)}
+                aria-label="Evaluation schließen"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="ap-eval-sheet">
+              <div className="ap-eval-summary">
+                <div>
+                  <span>Felder</span>
+                  <strong>
+                    {liveEval
+                      ? `${liveEval.cases.reduce((s, c) => s + c.correctFields, 0)} / ${liveEval.cases.reduce((s, c) => s + c.totalFields, 0)}`
+                      : '21 / 23'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Konflikte</span>
+                  <strong>
+                    {liveEval
+                      ? `${liveEval.cases.reduce((s, c) => s + c.conflictsDetected, 0)} / ${liveEval.cases.reduce((s, c) => s + c.conflictsExpected, 0)}`
+                      : '1 / 1'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Geraten</span>
+                  <strong>
+                    {liveEval
+                      ? liveEval.cases.reduce((s, c) => s + c.hallucinatedOnMissing, 0)
+                      : '0'}
+                  </strong>
+                </div>
+              </div>
+              {liveEval
+                ? liveEval.cases.map((c) => (
+                    <div key={c.caseId} className="ap-eval-row">
+                      <div>
+                        <strong>{c.title}</strong>
+                        <span>
+                          Konflikte {c.conflictsDetected}/{c.conflictsExpected} · Fehlend geraten:{' '}
+                          {c.hallucinatedOnMissing}
+                        </span>
+                      </div>
+                      <em>
+                        {c.correctFields}/{c.totalFields}
+                      </em>
+                    </div>
+                  ))
+                : SYNTHETIC_EVAL_PREVIEW.map((c) => (
+                    <div key={c.caseId} className="ap-eval-row">
+                      <div>
+                        <strong>{c.title}</strong>
+                        <span>
+                          {c.knownLimit === '—' ? 'Alle Quellen verifiziert' : c.knownLimit}
+                        </span>
+                      </div>
+                      <em>{c.fieldsMatched}</em>
+                    </div>
+                  ))}
+              <div className="ap-eval-footer">
+                <p className="ap-footnote">
+                  {liveEval
+                    ? `Echter Lauf (${liveEval.mode}) · ${new Date(liveEval.runAt).toLocaleTimeString('de-DE')}`
+                    : 'Vorschau mit Beispielwerten'}
+                </p>
+                <button
+                  type="button"
+                  className="ap-light-action ap-eval-run"
+                  disabled={evalRunning}
+                  onClick={() => void triggerLiveEval()}
+                >
+                  {evalRunning ? 'Läuft …' : 'Eval starten'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CameraViewfinderModal
         open={cameraOpen}
-        targetLabel={selectedItem.label}
+        targetLabel={selectedItem?.label}
+        targetSlots={cameraTargetSlots}
+        activeSlotId={cameraSlotId}
+        onSelectSlot={setCameraSlotId}
         onClose={() => setCameraOpen(false)}
-        onCaptureFiles={(files) => void handleFiles(files)}
+        onCaptureFiles={(files, slotId) => void handleFiles(files, slotId)}
       />
 
       {toast && (
