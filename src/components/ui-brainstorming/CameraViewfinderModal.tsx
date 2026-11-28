@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, X } from 'lucide-react';
+import { Check, ImagePlus, RotateCcw, X } from 'lucide-react';
 import { analyzeImageBlob, assessRgbaPixels, type QualityIssueCode } from '../photoQuality';
 import type { Status } from '../../domain';
 import {
@@ -8,10 +8,12 @@ import {
   blobToBase64,
   canvasToJpegBlob,
   drawTourFrame,
+  evaluateCapturedPhotoDecision,
   loadTourScenes,
   requestLiveFrameCheck,
   type LiveFrameResponse,
   type LoadedTourScene,
+  type PhotoCheckDecision,
 } from './liveFrameCheck';
 import './cameraViewfinder.css';
 
@@ -208,10 +210,31 @@ type LiveStatus =
 
 type CameraState = 'pending' | 'live' | 'none';
 
-/** Gap between two live checks after an answer arrived. The check itself takes ~3 s. */
+type PhotoReviewState =
+  | { phase: 'checking'; previewUrl: string; slotId?: string; slotLabel: string }
+  | {
+      phase: 'pass';
+      previewUrl: string;
+      slotId?: string;
+      slotLabel: string;
+      decision: PhotoCheckDecision;
+    }
+  | {
+      phase: 'reject';
+      previewUrl: string;
+      file: File;
+      blob: Blob;
+      slotId?: string;
+      slotLabel: string;
+      decision: PhotoCheckDecision;
+    };
+
+/** Gap between two live checks after an answer arrived. The check itself takes ~2–3 s. */
 const LIVE_GAP_MS = 500;
-/** How long a confirmed point stays on screen before the next one is searched. */
-const LIVE_CONFIRM_HOLD_MS = 1700;
+/** How long a confirmed point stays green on screen before the next one is searched. */
+const LIVE_CONFIRM_HOLD_MS = 1650;
+/** How long an accepted photo shows its green e-scooter check before moving on. */
+const PHOTO_PASS_HOLD_MS = 1150;
 /** A steady but soft frame is sent anyway after this time, so the model decides. */
 const LIVE_BLUR_PATIENCE_MS = 2500;
 const LIVE_FRAME_MAX_SIDE = 896;
@@ -249,9 +272,13 @@ export function CameraViewfinderModal({
   const [live, setLive] = useState<LiveStatus>({ kind: 'searching' });
   const [busy, setBusy] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
+  const [greenFlashKey, setGreenFlashKey] = useState(0);
   const [confirmKey, setConfirmKey] = useState(0);
+  const [photoReview, setPhotoReview] = useState<PhotoReviewState | null>(null);
   const [recordingVideo, setRecordingVideo] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+
+  const photoReviewUrlRef = useRef<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -324,12 +351,22 @@ export function CameraViewfinderModal({
   const liveActive =
     open &&
     mode === 'video' &&
-    !recordingVideo &&
+    !photoReview &&
     !isOffline &&
     !tourEnded &&
     live.kind !== 'unavailable' &&
     live.kind !== 'tour-failed' &&
     cameraState !== 'pending';
+
+  function updatePhotoReview(next: PhotoReviewState | null) {
+    const prevUrl = photoReviewUrlRef.current;
+    const nextUrl = next?.previewUrl ?? null;
+    if (prevUrl && prevUrl !== nextUrl) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    photoReviewUrlRef.current = nextUrl;
+    setPhotoReview(next);
+  }
 
   function later(fn: () => void, ms: number) {
     const session = sessionRef.current;
@@ -366,6 +403,7 @@ export function CameraViewfinderModal({
     setNotice(null);
     setLive({ kind: 'searching' });
     setBusy(false);
+    updatePhotoReview(null);
     setRecordingVideo(false);
     setRecordSeconds(0);
     setTourEnded(false);
@@ -485,6 +523,8 @@ export function CameraViewfinderModal({
       streamRef.current = null;
       if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
       thumbUrlRef.current = null;
+      if (photoReviewUrlRef.current) URL.revokeObjectURL(photoReviewUrlRef.current);
+      photoReviewUrlRef.current = null;
     };
   }, [open, tour]);
 
@@ -633,7 +673,8 @@ export function CameraViewfinderModal({
       const next = nextOpenSlot(matched.id, [matched.id]);
       setLive({ kind: 'check', label: matched.label, nextLabel: next?.label });
       setConfirmKey((k) => k + 1);
-      navigator.vibrate?.(30);
+      setGreenFlashKey((k) => k + 1);
+      navigator.vibrate?.([30, 40, 30]);
       holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       if (scene) {
         tourCheckedRef.current += 1;
@@ -667,6 +708,8 @@ export function CameraViewfinderModal({
         imageBase64: await blobToBase64(blob),
         mimeType: 'image/jpeg',
         targets,
+        mode: 'video-scan',
+        focusItemId: latest.current.currentSlot?.id,
       });
       if (session !== sessionRef.current) return;
       await handleLiveAnswer(res, evidence, session);
@@ -831,10 +874,34 @@ export function CameraViewfinderModal({
     later(() => setNotice((current) => (current === text ? null : current)), 2600);
   }
 
+  function acceptCapturedPhoto(file: File, blob: Blob, slotId: string | undefined) {
+    latest.current.onCaptureFiles([file], slotId);
+    rememberCapture(slotId, blob);
+    if (!slotId) {
+      later(() => {
+        updatePhotoReview(null);
+        latest.current.onClose();
+      }, PHOTO_PASS_HOLD_MS);
+      return;
+    }
+    const next = nextOpenSlot(slotId, [slotId]);
+    later(() => {
+      updatePhotoReview(null);
+      if (next) {
+        latest.current.onSelectSlot?.(next.id);
+      } else {
+        latest.current.onClose();
+      }
+    }, PHOTO_PASS_HOLD_MS);
+  }
+
   async function triggerShutter() {
+    if (photoReview) return;
     const frame = grabVisibleFrame(EVIDENCE_MAX_SIDE);
     if (!frame) return;
+    const checkCanvas = grabVisibleFrame(LIVE_FRAME_MAX_SIDE) ?? frame;
     const slot = latest.current.currentSlot;
+    const slotLabel = slot?.label ?? targetLabel ?? 'Aufnahme';
     const session = sessionRef.current;
     setFlashKey((k) => k + 1);
 
@@ -846,36 +913,101 @@ export function CameraViewfinderModal({
         ? (slot?.id ?? 'kamera')
         : 'demo';
     const file = new File([blob], `${safeName(prefix)}-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    const report = await analyzeImageBlob(file);
-    if (session !== sessionRef.current) return;
 
-    // The checklist keeps every original, also the ones the local check complains about.
-    latest.current.onCaptureFiles([file], slot?.id);
-
-    if (report.status === 'warn') {
-      showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
-      return;
-    }
-
-    rememberCapture(slot?.id, blob);
-    navigator.vibrate?.(20);
-    if (!slot) {
-      later(() => latest.current.onClose(), 450);
-      return;
-    }
-    const next = nextOpenSlot(slot.id, [slot.id]);
+    // Video-tour manual shutter keeps the instant QR-green capture behavior
     if (mode === 'video') {
+      const report = await analyzeImageBlob(file);
+      if (session !== sessionRef.current) return;
+      if (report.status === 'warn') {
+        showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
+        return;
+      }
+      latest.current.onCaptureFiles([file], slot?.id);
+      rememberCapture(slot?.id, blob);
+      navigator.vibrate?.([25, 35, 25]);
+      if (!slot) {
+        later(() => latest.current.onClose(), 450);
+        return;
+      }
+      const next = nextOpenSlot(slot.id, [slot.id]);
       setLive({ kind: 'check', label: slot.label, nextLabel: next?.label });
       setConfirmKey((k) => k + 1);
+      setGreenFlashKey((k) => k + 1);
       holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       later(() => {
         if (next) latest.current.onSelectSlot?.(next.id);
         setLive({ kind: 'searching' });
       }, LIVE_CONFIRM_HOLD_MS);
-    } else if (next) {
-      latest.current.onSelectSlot?.(next.id);
+      return;
+    }
+
+    // Photo mode: E-scooter parking-check flow (freeze -> check sharpness + AI completeness -> Green ✓ or Red ✕)
+    const previewUrl = URL.createObjectURL(blob);
+    updatePhotoReview({ phase: 'checking', previewUrl, slotId: slot?.id, slotLabel });
+
+    const localReport = await analyzeImageBlob(file);
+    if (session !== sessionRef.current) {
+      URL.revokeObjectURL(previewUrl);
+      return;
+    }
+
+    let liveResult: LiveFrameResponse | null = null;
+    if (localReport.status === 'good' && !isOffline && latest.current.slots.length > 0) {
+      try {
+        const smallBlob = await canvasToJpegBlob(checkCanvas, 0.74);
+        if (smallBlob && session === sessionRef.current) {
+          liveResult = await requestLiveFrameCheck({
+            imageBase64: await blobToBase64(smallBlob),
+            mimeType: 'image/jpeg',
+            targets: latest.current.slots.map((s) => ({
+              id: s.id,
+              label: s.label,
+              requirement: s.requirement,
+            })),
+            mode: 'photo-verify',
+            focusItemId: slot?.id,
+          });
+        }
+      } catch {
+        // Network/timeout fallback: judge honestly on local sharpness & brightness
+        liveResult = null;
+      }
+    }
+
+    if (session !== sessionRef.current) {
+      URL.revokeObjectURL(previewUrl);
+      return;
+    }
+
+    const decision = evaluateCapturedPhotoDecision({
+      slotLabel,
+      localReport,
+      liveResult,
+      isOffline,
+    });
+
+    if (decision.status === 'pass') {
+      setGreenFlashKey((k) => k + 1);
+      navigator.vibrate?.([25, 35, 25]);
+      updatePhotoReview({
+        phase: 'pass',
+        previewUrl,
+        slotId: slot?.id,
+        slotLabel,
+        decision,
+      });
+      acceptCapturedPhoto(file, blob, slot?.id);
     } else {
-      later(() => latest.current.onClose(), 600);
+      navigator.vibrate?.([60, 40, 60]);
+      updatePhotoReview({
+        phase: 'reject',
+        previewUrl,
+        file,
+        blob,
+        slotId: slot?.id,
+        slotLabel,
+        decision,
+      });
     }
   }
 
@@ -915,40 +1047,43 @@ export function CameraViewfinderModal({
   let title = currentSlot?.label ?? fallbackTitle;
   let line = notice ?? currentSlot?.hint ?? 'Scharf und hell ausrichten';
   let confirmed = false;
+  let retrying = false;
 
   if (mode === 'video' && !notice) {
-    if (recordingVideo) {
-      title = 'Videoaufnahme';
-      line = 'Sprechen & filmen · Tippen zum Stoppen';
-    } else if (isOffline && !tour) {
-      line = 'Rundgang filmen · wird lokal gesichert';
+    if (isOffline && !tour) {
+      line = recordingVideo
+        ? 'Aufnahme läuft · wird offline gesichert'
+        : 'Rundgang filmen · wird lokal gesichert';
     } else {
       switch (live.kind) {
         case 'searching':
-          line = tour
-            ? busy
-              ? 'Prüfe …'
-              : 'Suche …'
-            : busy
-              ? 'Prüft live · Auslöser startet Video'
-              : 'Bereit · Auslöser startet Video';
+          line = recordingVideo
+            ? `Aufnahme läuft · jetzt filmen: ${currentSlot?.hint ?? 'Bauteil scharf zeigen'}`
+            : tour
+              ? busy
+                ? 'Prüfe Schärfe & Infos …'
+                : `Anleitung: ${currentSlot?.hint ?? 'Bauteil ins Bild halten'}`
+              : busy
+                ? `Prüft live · ${currentSlot?.hint ?? 'Ruhig halten'}`
+                : `Jetzt filmen: ${currentSlot?.hint ?? 'Bauteil scharf zeigen'}`;
           break;
         case 'retry':
           title = live.label;
           line = live.text;
+          retrying = true;
           break;
         case 'check':
           title = live.label;
           line = live.nextLabel
-            ? `Erfasst · weiter zu ${live.nextLabel}`
-            : 'Erfasst · alle Punkte fertig';
+            ? `Erfasst ✓ · weiter zu ${live.nextLabel}`
+            : 'Erfasst ✓ · alle Punkte vollständig';
           confirmed = true;
           break;
         case 'known':
           title = live.label;
           line = live.nextLabel
-            ? `Schon erfasst · weiter zu ${live.nextLabel}`
-            : 'Schon erfasst · alle Punkte fertig';
+            ? `Schon erfasst ✓ · weiter zu ${live.nextLabel}`
+            : 'Schon erfasst ✓ · alle Punkte fertig';
           confirmed = true;
           break;
         case 'error':
@@ -964,6 +1099,7 @@ export function CameraViewfinderModal({
         case 'tour-done':
           title = 'Test-Rundgang beendet';
           line = live.count === 1 ? '1 Punkt live erfasst' : `${live.count} Punkte live erfasst`;
+          confirmed = live.count > 0;
           break;
       }
     }
@@ -978,24 +1114,35 @@ export function CameraViewfinderModal({
         : isOffline
           ? 'Offline'
           : liveActive
-            ? 'Live'
+            ? 'Live-Scan'
             : null;
 
   const showDots = slots.length > 1 && slots.length <= 9;
   const doneCount = slots.filter((s) => isSlotDone(s)).length;
+  const currentStepIdx = currentSlot
+    ? Math.max(
+        0,
+        slots.findIndex((s) => s.id === currentSlot.id),
+      ) + 1
+    : 1;
+  const isPhotoPass = photoReview?.phase === 'pass';
+  const isPhotoReject = photoReview?.phase === 'reject';
+  const shellToneClass =
+    confirmed || isPhotoPass ? 'is-confirmed' : retrying || isPhotoReject ? 'is-rejected' : '';
 
   return (
     <div className="apc-overlay" role="dialog" aria-modal="true" aria-label="Geführte Kamera">
       <div
-        className={`apc-shell ${confirmed ? 'is-confirmed' : ''}`}
+        className={`apc-shell ${shellToneClass}`}
         ref={stageRef}
         onPointerDown={(e) => {
+          if (photoReview) return;
           swipeStartRef.current = { x: e.clientX, y: e.clientY };
         }}
         onPointerUp={(e) => {
           const start = swipeStartRef.current;
           swipeStartRef.current = null;
-          if (!start || (e.target as HTMLElement).closest('button, label')) return;
+          if (photoReview || !start || (e.target as HTMLElement).closest('button, label')) return;
           const dx = e.clientX - start.x;
           const dy = e.clientY - start.y;
           if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.5) stepSlot(dx < 0 ? 1 : -1);
@@ -1011,9 +1158,19 @@ export function CameraViewfinderModal({
           ref={canvasRef}
           className={`apc-media ${cameraState === 'none' ? 'is-visible' : ''}`}
         />
+        {photoReview && (
+          <img
+            src={photoReview.previewUrl}
+            alt={photoReview.slotLabel}
+            className="apc-media is-visible apc-frozen"
+          />
+        )}
         <div className="apc-shade apc-shade-top" aria-hidden="true" />
         <div className="apc-shade apc-shade-bottom" aria-hidden="true" />
         {flashKey > 0 && <div key={flashKey} className="apc-flash" aria-hidden="true" />}
+        {greenFlashKey > 0 && (
+          <div key={greenFlashKey} className="apc-green-flash" aria-hidden="true" />
+        )}
 
         <div className="apc-top">
           <button
@@ -1021,6 +1178,7 @@ export function CameraViewfinderModal({
             className="apc-icon-btn"
             onClick={() => {
               if (recordingVideo) stopVideoRecording(false);
+              updatePhotoReview(null);
               onClose();
             }}
             aria-label="Kamera schließen"
@@ -1038,6 +1196,7 @@ export function CameraViewfinderModal({
                   aria-selected={currentSlot?.id === slot.id}
                   aria-label={`${slot.label}${isSlotDone(slot) ? ' (erfasst)' : ''}`}
                   className={`apc-dot ${currentSlot?.id === slot.id ? 'is-active' : ''} ${isSlotDone(slot) ? 'is-done' : ''}`}
+                  disabled={Boolean(photoReview)}
                   onClick={() => {
                     onSelectSlot?.(slot.id);
                     if (mode === 'video') setLive({ kind: 'searching' });
@@ -1056,7 +1215,7 @@ export function CameraViewfinderModal({
           )}
 
           {tag ? (
-            <span className={`apc-tag ${tag === 'Live' || recordingVideo ? 'is-live' : ''}`}>
+            <span className={`apc-tag ${tag === 'Live-Scan' || recordingVideo ? 'is-live' : ''}`}>
               {tag}
             </span>
           ) : (
@@ -1064,131 +1223,230 @@ export function CameraViewfinderModal({
           )}
         </div>
 
-        <div
-          className={`apc-frame shape-${currentSlot?.frameShape ?? 'plate'}`}
-          aria-hidden={!warnWord}
-        >
-          <span className="corner tl" />
-          <span className="corner tr" />
-          <span className="corner bl" />
-          <span className="corner br" />
-          {warnWord && !confirmed && (
-            <span className="apc-quality" role="status">
-              {warnWord}
+        {/* Video-Anleitungs-Banner oben (QR-Scanner-Führung) */}
+        {mode === 'video' && !photoReview && currentSlot && (
+          <div
+            className={`apc-guide-banner ${confirmed ? 'is-confirmed' : retrying ? 'is-retry' : ''}`}
+            role="status"
+          >
+            <span className="apc-guide-step">
+              {confirmed ? '✓ Erfasst' : `Schritt ${currentStepIdx}/${Math.max(1, slots.length)}`}
             </span>
-          )}
-          {confirmKey > 0 && (
-            <span key={confirmKey} className="apc-confirm">
-              <Check size={30} strokeWidth={2.6} />
+            <span className="apc-guide-text">
+              {confirmed
+                ? currentSlot.label
+                : retrying
+                  ? line
+                  : `${currentSlot.label} filmen · ${currentSlot.hint}`}
             </span>
-          )}
-        </div>
-
-        <div className="apc-bottom">
-          <div className="apc-caption" aria-live="polite">
-            <strong>
-              {confirmed && (
-                <span className="apc-caption-check" aria-hidden="true">
-                  <Check size={12} strokeWidth={3.2} />
-                </span>
-              )}
-              <span>{title}</span>
-            </strong>
-            <span className={mode === 'video' && busy && !confirmed ? 'is-busy' : ''}>{line}</span>
           </div>
+        )}
 
-          <div className="apc-modes" role="tablist" aria-label="Aufnahmemodus">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'photo'}
-              disabled={recordingVideo}
-              className={`${mode === 'photo' ? 'is-active' : ''} ${recordingVideo ? 'is-disabled' : ''}`}
-              onClick={() => {
-                setMode('photo');
-                setNotice(null);
-              }}
-            >
-              Foto
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'video'}
-              disabled={recordingVideo}
-              className={mode === 'video' ? 'is-active' : ''}
-              onClick={() => {
-                setNotice(null);
-                setLive((s) => (s.kind === 'unavailable' ? s : { kind: 'searching' }));
-                setMode('video');
-              }}
-            >
-              Video
-            </button>
-          </div>
-
-          <div className="apc-shutter-row">
-            <label
-              className={`apc-side-btn ${recordingVideo ? 'is-disabled' : ''}`}
-              title="Foto oder Video auswählen"
-            >
-              <ImagePlus size={20} strokeWidth={1.9} />
-              <span className="apc-sr">Foto oder Video auswählen</span>
-              <input
-                type="file"
-                accept="image/*,video/*"
-                multiple
-                disabled={recordingVideo}
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    onCaptureFiles(e.target.files, currentSlot?.id);
-                    onClose();
-                  }
-                  e.target.value = '';
-                }}
-              />
-            </label>
-
-            <button
-              type="button"
-              className={`apc-shutter ${mode === 'video' && !tour ? 'is-video' : ''} ${recordingVideo ? 'is-recording' : ''}`}
-              onClick={() => {
-                if (mode === 'video' && !tour) {
-                  if (recordingVideo) stopVideoRecording(true);
-                  else void startVideoRecording();
-                } else {
-                  void triggerShutter();
-                }
-              }}
-              disabled={cameraState === 'pending'}
-              aria-label={
-                mode === 'photo'
-                  ? 'Foto auslösen'
-                  : tour
-                    ? 'Jetzt selbst auslösen'
-                    : recordingVideo
-                      ? 'Videoaufnahme beenden'
-                      : 'Videoaufnahme starten'
-              }
-            >
-              <span />
-            </button>
-
-            {lastThumbUrl ? (
-              <button
-                type="button"
-                className="apc-thumb"
-                onClick={onClose}
-                aria-label={`Fertig, ${captureCount} ${captureCount === 1 ? 'Aufnahme' : 'Aufnahmen'} ansehen`}
-              >
-                <img src={lastThumbUrl} alt="" />
-                <span>{captureCount}</span>
-              </button>
-            ) : (
-              <span className="apc-side-spacer" aria-hidden="true" />
+        {/* Sucher-Rahmen (Foto & Video QR-Scan) */}
+        {!photoReview && (
+          <div
+            className={`apc-frame shape-${currentSlot?.frameShape ?? 'plate'} ${mode === 'video' && liveActive && !confirmed && !retrying ? 'is-scanning' : ''}`}
+            aria-hidden={!warnWord && !retrying}
+          >
+            <span className="corner tl" />
+            <span className="corner tr" />
+            <span className="corner bl" />
+            <span className="corner br" />
+            {mode === 'video' && liveActive && !confirmed && !retrying && (
+              <span className="apc-scan-line" aria-hidden="true" />
+            )}
+            {(retrying || (warnWord && !confirmed)) && (
+              <span className={`apc-quality ${retrying ? 'is-retry' : ''}`} role="status">
+                {retrying ? line : warnWord}
+              </span>
+            )}
+            {confirmKey > 0 && (
+              <span key={confirmKey} className="apc-confirm">
+                <Check size={34} strokeWidth={2.8} />
+              </span>
             )}
           </div>
-        </div>
+        )}
+
+        {/* E-Roller Foto-Prüf-Overlay (Prüfung → Grün ✓ oder Rot ✕ + Neu aufnehmen) */}
+        {photoReview && (
+          <div
+            className={`apc-photo-review phase-${photoReview.phase}`}
+            role="status"
+            aria-live="assertive"
+          >
+            {photoReview.phase === 'checking' && (
+              <div className="apc-review-card is-checking">
+                <span className="apc-spinner" aria-hidden="true" />
+                <strong>Prüfe Schärfe &amp; Infos …</strong>
+                <span>{photoReview.slotLabel}</span>
+              </div>
+            )}
+
+            {photoReview.phase === 'pass' && (
+              <div className="apc-review-card is-pass">
+                <span className="apc-review-badge is-pass" aria-hidden="true">
+                  <Check size={38} strokeWidth={3} />
+                </span>
+                <strong>{photoReview.decision.headline}</strong>
+                <span>{photoReview.decision.detail}</span>
+              </div>
+            )}
+
+            {photoReview.phase === 'reject' && (
+              <div className="apc-review-card is-reject">
+                <span className="apc-review-badge is-reject" aria-hidden="true">
+                  <X size={38} strokeWidth={3} />
+                </span>
+                <strong>{photoReview.decision.headline}</strong>
+                <span>{photoReview.decision.detail}</span>
+                <div className="apc-review-actions">
+                  <button
+                    type="button"
+                    className="apc-retake-btn"
+                    onClick={() => updatePhotoReview(null)}
+                  >
+                    <RotateCcw size={16} strokeWidth={2.2} />
+                    <span>Neu aufnehmen</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="apc-keep-anyway-btn"
+                    onClick={() => {
+                      const kept = photoReview;
+                      updatePhotoReview({
+                        phase: 'pass',
+                        previewUrl: kept.previewUrl,
+                        slotId: kept.slotId,
+                        slotLabel: kept.slotLabel,
+                        decision: {
+                          status: 'pass',
+                          headline: `Übernommen · ${kept.slotLabel}`,
+                          detail: 'Manuell trotz Warnung gespeichert',
+                          source: 'offline-local',
+                          reasons: [],
+                        },
+                      });
+                      acceptCapturedPhoto(kept.file, kept.blob, kept.slotId);
+                    }}
+                  >
+                    Trotzdem behalten
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!photoReview && (
+          <div className="apc-bottom">
+            <div className="apc-caption" aria-live="polite">
+              <strong>
+                {confirmed && (
+                  <span className="apc-caption-check" aria-hidden="true">
+                    <Check size={12} strokeWidth={3.2} />
+                  </span>
+                )}
+                <span>{title}</span>
+              </strong>
+              <span className={mode === 'video' && busy && !confirmed ? 'is-busy' : ''}>
+                {line}
+              </span>
+            </div>
+
+            <div className="apc-modes" role="tablist" aria-label="Aufnahmemodus">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'photo'}
+                disabled={recordingVideo}
+                className={`${mode === 'photo' ? 'is-active' : ''} ${recordingVideo ? 'is-disabled' : ''}`}
+                onClick={() => {
+                  setMode('photo');
+                  setNotice(null);
+                }}
+              >
+                Foto
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'video'}
+                disabled={recordingVideo}
+                className={mode === 'video' ? 'is-active' : ''}
+                onClick={() => {
+                  setNotice(null);
+                  setLive((s) => (s.kind === 'unavailable' ? s : { kind: 'searching' }));
+                  setMode('video');
+                }}
+              >
+                Video
+              </button>
+            </div>
+
+            <div className="apc-shutter-row">
+              <label
+                className={`apc-side-btn ${recordingVideo ? 'is-disabled' : ''}`}
+                title="Foto oder Video auswählen"
+              >
+                <ImagePlus size={20} strokeWidth={1.9} />
+                <span className="apc-sr">Foto oder Video auswählen</span>
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  multiple
+                  disabled={recordingVideo}
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      onCaptureFiles(e.target.files, currentSlot?.id);
+                      onClose();
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              <button
+                type="button"
+                className={`apc-shutter ${mode === 'video' && !tour ? 'is-video' : ''} ${recordingVideo ? 'is-recording' : ''}`}
+                onClick={() => {
+                  if (mode === 'video' && !tour) {
+                    if (recordingVideo) stopVideoRecording(true);
+                    else void startVideoRecording();
+                  } else {
+                    void triggerShutter();
+                  }
+                }}
+                disabled={cameraState === 'pending'}
+                aria-label={
+                  mode === 'photo'
+                    ? 'Foto auslösen'
+                    : tour
+                      ? 'Jetzt selbst auslösen'
+                      : recordingVideo
+                        ? 'Videoaufnahme beenden'
+                        : 'Videoaufnahme starten'
+                }
+              >
+                <span />
+              </button>
+
+              {lastThumbUrl ? (
+                <button
+                  type="button"
+                  className="apc-thumb"
+                  onClick={onClose}
+                  aria-label={`Fertig, ${captureCount} ${captureCount === 1 ? 'Aufnahme' : 'Aufnahmen'} ansehen`}
+                >
+                  <img src={lastThumbUrl} alt="" />
+                  <span>{captureCount}</span>
+                </button>
+              ) : (
+                <span className="apc-side-spacer" aria-hidden="true" />
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
