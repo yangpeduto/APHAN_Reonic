@@ -1,0 +1,110 @@
+/* Verlauf in der Fragen-Karte: zugeklappt eine leise Zeile, aufgeklappt wer was gesagt hat. */
+
+.ap-history {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ap-stone-line);
+  min-width: 0;
+  cursor: default;
+}
+
+.ap-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.ap-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-left: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-history-toggle svg {
+  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-history-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.ap-history-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.ap-history-offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ap-ink-soft);
+  white-space: nowrap;
+}
+
+.ap-history-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ap-history-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ap-history-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ap-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-history-text {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+
+.ap-history-applied {
+  font-size: 12px;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* Dunkle Karte während der Aufnahme */
+.ap-question-card.is-recording .ap-history {
+  border-top-color: rgba(255, 255, 255, 0.16);
+}
+
+.ap-question-card.is-recording .ap-history-toggle,
+.ap-question-card.is-recording .ap-history-offline,
+.ap-question-card.is-recording .ap-history-meta,
+.ap-question-card.is-recording .ap-history-applied {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.ap-question-card.is-recording .ap-history-text {
+  color: #ffffff;
+}

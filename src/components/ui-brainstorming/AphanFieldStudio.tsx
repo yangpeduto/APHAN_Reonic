@@ -104,6 +104,7 @@ import {
 import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
 import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
 import { VisitSummarySheet } from './VisitSummarySheet';
+import { TranscriptHistory } from './TranscriptHistory';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -1822,6 +1823,12 @@ export function AphanFieldStudio({
                       </div>
                     </>
                   )}
+
+                  <TranscriptHistory
+                    key={activeAppointment.id}
+                    entries={voiceCopilot.transcriptHistory}
+                    offlineQueued={isOffline ? voiceCopilot.queuedOfflineCount : 0}
+                  />
                 </div>
                 <RecordingConsentModeLine
                   consent={activeConsent}
