@@ -1,0 +1,58 @@
+name: Auto-Merge (30 Min)
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Testlauf ohne Push nach team (Dry-Run)'
+        required: false
+        default: false
+        type: boolean
+      prefixes:
+        description: 'Branch-Präfixe für den Auto-Merge (Komma-getrennt)'
+        required: false
+        default: 'pipeline/,ui/,pitch/'
+        type: string
+
+concurrency:
+  group: auto-merge-team
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  auto-merge:
+    name: Grüne Branches nach team zusammenführen
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository vollständig auschecken
+        uses: actions/checkout@v4
+        with:
+          ref: team
+          fetch-depth: 0
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Basis-Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Selbsttest des Auto-Merge-Tools ausführen
+        run: node --experimental-strip-types --test tests/auto-merge.test.ts
+
+      - name: Auto-Merge mit Sicherheits- und Qualitätsprüfung ausführen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AUTO_MERGE_BASE: team
+          AUTO_MERGE_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          AUTO_MERGE_PREFIXES: ${{ inputs.prefixes || 'pipeline/,ui/,pitch/' }}
+        run: node scripts/auto-merge.mjs
