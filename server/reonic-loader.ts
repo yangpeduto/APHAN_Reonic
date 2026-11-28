@@ -13,7 +13,8 @@ import type {
 
 /**
  * Converts Reonic's official `checklist.example.en.json` (`checklist.types.ts` contract)
- * into our universal `ChecklistSchema`, preserving `optionParts`, `partId`, and `conditionalAction`!
+ * into our universal `ChecklistSchema`, preserving exact official UUIDs on every item
+ * (including `Image` items with `optionParts`) + `conditionalAction`!
  */
 export function convertOfficialReonicChecklist(
   raw: OfficialChecklist,
@@ -76,32 +77,28 @@ export function convertOfficialReonicChecklist(
 
         if (item.type === 'Image') {
           const parts = item.parts ?? [];
-          if (parts.length <= 1) {
-            const p0 = parts[0];
-            items.push({
-              id: p0 ? `${item.id}::${p0.id}` : item.id,
-              parentItemId: item.id,
-              partId: p0?.id,
-              label: p0?.title ? `${item.title || 'Photo'}: ${p0.title}` : item.title || item.id,
-              type: 'Image',
-              required: Boolean(p0?.required),
-              hint: p0?.description || item.description || undefined,
-              conditionalAction: item.conditionalAction,
-            });
-          } else {
-            for (const p of parts) {
-              items.push({
-                id: `${item.id}::${p.id}`,
-                parentItemId: item.id,
-                partId: p.id,
-                label: `${item.title ? `${item.title} — ` : ''}${p.title || p.id}`,
-                type: 'Image',
-                required: Boolean(p.required),
-                hint: p.description || item.description || undefined,
-                conditionalAction: item.conditionalAction,
-              });
-            }
-          }
+          const partHint = parts
+            .map((p) => p.title)
+            .filter(Boolean)
+            .join('; ');
+          items.push({
+            id: item.id,
+            parentItemId: item.id,
+            partId: parts[0]?.id,
+            label: item.title || parts[0]?.title || item.id,
+            type: 'Image',
+            optionParts: parts.map((p) => ({
+              id: p.id,
+              text: p.title || p.id,
+              required: Boolean(p.required),
+            })),
+            required: parts.some((p) => p.required),
+            hint:
+              [item.description, partHint ? `Parts: ${partHint}` : '']
+                .filter(Boolean)
+                .join(' — ') || undefined,
+            conditionalAction: item.conditionalAction,
+          });
           continue;
         }
 
@@ -176,60 +173,88 @@ export function resolveServerSchema(schemaId?: string, rootDir = process.cwd()):
   return all.find((s) => s.id === schemaId) ?? getSchemaById(schemaId, all);
 }
 
-function formatSeconds(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
+export function formatSeconds(sec: number): string {
+  const safe = Number.isFinite(sec) && sec >= 0 ? sec : 0;
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+const ALLOWED_TRANSCRIPTS = new Map<string, string>([
+  ['transcript-1.json', 'transcript-1.json'],
+  ['transcript-2.json', 'transcript-2.json'],
+  ['transcript-3.json', 'transcript-3.json'],
+]);
 
 export function loadOfficialReonicTranscript(
   fileName = 'transcript-1.json',
   rootDir = process.cwd(),
 ): { meetingName: string; segments: InputTranscriptSegment[] } | null {
-  const safeName = path.basename(fileName);
-  const full = path.join(rootDir, 'data', 'reonic-challenge', safeName);
-  if (!fs.existsSync(full)) return null;
+  const canonicalName = ALLOWED_TRANSCRIPTS.get(fileName);
+  if (!canonicalName) return null;
+  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge');
+  const full = path.resolve(baseDir, canonicalName);
+  if (!full.startsWith(baseDir + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    return null;
+  }
   const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as {
     meetingName?: string;
     segments?: { timeSeconds: number; speaker: string; text: string }[];
   };
   const segments: InputTranscriptSegment[] = (raw.segments ?? []).map((seg, idx) => ({
-    id: `seg-${idx + 1}`,
+    id: `seg-${idx}`,
     speaker: seg.speaker === 'Speaker 1' ? 'consultant' : 'homeowner',
     startSeconds: Number(seg.timeSeconds ?? 0),
     timestamp: formatSeconds(Number(seg.timeSeconds ?? 0)),
     text: String(seg.text ?? ''),
   }));
   return {
-    meetingName: raw.meetingName ?? safeName,
+    meetingName: raw.meetingName ?? canonicalName,
     segments,
   };
 }
 
 export function listOfficialReonicPhotos(rootDir = process.cwd()): string[] {
-  const imgDir = path.join(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
-  if (!fs.existsSync(imgDir)) return [];
+  const imgDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  if (!fs.existsSync(imgDir) || !fs.statSync(imgDir).isDirectory()) return [];
   return fs
     .readdirSync(imgDir)
-    .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('._'))
+    .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('._') && !f.startsWith('.'))
     .sort();
+}
+
+export function resolveSafeOfficialReonicPhotoPath(
+  fileName: string,
+  rootDir = process.cwd(),
+): string | null {
+  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  const target = path.basename(fileName);
+  const diskName = listOfficialReonicPhotos(rootDir).find((f) => f === target);
+  if (!diskName) return null;
+  const full = path.resolve(baseDir, diskName);
+  if (!full.startsWith(baseDir + path.sep) || !fs.statSync(full).isFile()) return null;
+  return full;
 }
 
 export function loadOfficialReonicPhotoSubset(
   fileNames: string[],
   rootDir = process.cwd(),
 ): InputPhoto[] {
-  const imgDir = path.join(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  const requested = new Set(fileNames.map((n) => path.basename(n)));
+  const availableOnDisk = listOfficialReonicPhotos(rootDir);
   const out: InputPhoto[] = [];
-  for (const name of fileNames) {
-    const safeName = path.basename(name);
-    const full = path.join(imgDir, safeName);
-    if (!fs.existsSync(full)) continue;
+  for (const diskName of availableOnDisk) {
+    if (!requested.has(diskName)) continue;
+    const full = path.resolve(baseDir, diskName);
+    if (!full.startsWith(baseDir + path.sep) || !fs.statSync(full).isFile()) continue;
     const buf = fs.readFileSync(full);
+    const ext = path.extname(diskName).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     out.push({
-      id: safeName.replace(/\.[^.]+$/, ''),
-      fileName: safeName,
-      mimeType: 'image/jpeg',
+      id: diskName.replace(/\.[^.]+$/, ''),
+      fileName: diskName,
+      mimeType,
       base64Data: buf.toString('base64'),
     });
   }

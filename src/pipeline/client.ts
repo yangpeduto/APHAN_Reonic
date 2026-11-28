@@ -1,12 +1,74 @@
-import { mergeProposals, type Answer, type Media, type Visit } from '../domain.ts';
+import { mergeProposals, type Answer, type Media, type Status, type Visit } from '../domain.ts';
 import type {
+  BoundingBox2D,
   ChecklistSchema,
   EvalBenchmarkReport,
   InputPhoto,
   InputTranscriptSegment,
+  RiskLevel,
   SiteVisitPipelineResult,
 } from './types.ts';
 import { toDomainAnswers } from './types.ts';
+
+export type StudioZoneId = 'dach' | 'heizung' | 'elektro' | 'aufstellort';
+export type StudioSceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
+
+export type StudioEvidenceItem = {
+  id: string;
+  type: 'photo' | 'transcript';
+  title: string;
+  slotLabel: string;
+  customImageUrl?: string;
+  illustrationKind?: StudioSceneKind;
+  box_2d?: BoundingBox2D;
+  boxLabel?: string;
+  boxTone?: 'ok' | 'warn' | 'conflict';
+  timestamp?: string;
+  speaker?: 'Kunde' | 'Berater (Solo-Notiz)';
+  excerpt?: string;
+  highlightPhrase?: string;
+};
+
+export type StudioChecklistItem = {
+  id: string;
+  zoneId: StudioZoneId;
+  label: string;
+  shortValue: string;
+  value: string[];
+  status: Status;
+  evidenceIds: string[];
+  photoProposal?: string;
+  transcriptProposal?: string;
+  note: string;
+  humanEdited: boolean;
+  required?: boolean;
+};
+
+export type StudioRiskItem = {
+  id: string;
+  code: string;
+  level: RiskLevel;
+  severity: 'high' | 'medium';
+  relatedItemId: string;
+  title: string;
+  explanation: string;
+  costMinEur: number;
+  costMaxEur: number;
+  normCode: string;
+  normSnippet: string;
+  normUrl: string;
+  normSource: 'tavily-live' | 'curated-fallback';
+};
+
+export type ServerTestCaseSummary = {
+  id: string;
+  title: string;
+  schemaId: string;
+  photoCount: number;
+  photos: { id: string; fileName: string; url: string }[];
+  transcriptSegments: number;
+  expectedFlags: string[];
+};
 
 async function blobToBase64(blob: Blob): Promise<string> {
   const buf = await blob.arrayBuffer();
@@ -30,13 +92,196 @@ export async function mediaToInputPhotos(mediaList: Media[]): Promise<InputPhoto
   );
 }
 
+export async function filesToInputPhotos(files: File[]): Promise<InputPhoto[]> {
+  const images = files.filter((f) => f.type.startsWith('image/'));
+  return Promise.all(
+    images.map(async (f, idx) => ({
+      id: `upload-${idx + 1}-${f.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      fileName: f.name,
+      mimeType: f.type || 'image/jpeg',
+      base64Data: await blobToBase64(f),
+    })),
+  );
+}
+
+function classifyZone(id: string, label: string): StudioZoneId {
+  const s = `${id} ${label}`.toLowerCase();
+  if (
+    s.includes('outdoor') ||
+    s.includes('neighbour') ||
+    s.includes('nachbar') ||
+    s.includes('aufstellort')
+  ) {
+    return 'aufstellort';
+  }
+  if (
+    s.includes('meter') ||
+    s.includes('zähler') ||
+    s.includes('service connection') ||
+    s.includes('house_connection') ||
+    s.includes('hausanschluss') ||
+    s.includes('14a enwg') ||
+    s.includes('control box') ||
+    s.includes('steuerbox') ||
+    s.includes('charging') ||
+    s.includes('wallbox') ||
+    s.includes('fuse') ||
+    s.includes('quality check')
+  ) {
+    return 'elektro';
+  }
+  if (
+    s.includes('hot water') ||
+    s.includes('warmwasser') ||
+    s.includes('heating') ||
+    s.includes('heizung') ||
+    s.includes('boiler') ||
+    s.includes('solar thermal') ||
+    s.includes('passage') ||
+    s.includes('indoor unit')
+  ) {
+    return 'heizung';
+  }
+  return 'dach';
+}
+
+function inferIllustrationKind(fileAndLabel: string): StudioSceneKind {
+  const s = fileAndLabel.toLowerCase();
+  if (s.includes('nameplate') || s.includes('typenschild')) return 'nameplate';
+  if (s.includes('hak') || s.includes('service_connection') || s.includes('connection')) {
+    return 'hak';
+  }
+  if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) return 'cabinet';
+  if (
+    s.includes('boiler') ||
+    s.includes('tank') ||
+    s.includes('heating') ||
+    s.includes('speicher')
+  ) {
+    return 'tank';
+  }
+  return 'roof';
+}
+
 /**
- * Frontend integration SDK for Zone 2 (`src/App.tsx`):
+ * Drop-in adapter converting `SiteVisitPipelineResult` (`/api/analyze` or `live-result.json`)
+ * directly into `AphanFieldStudio`'s `items`, `evidenceMap`, and `risks` state!
+ * Maps photo URLs to `/api/test-case-photo/:caseId/:file` so `ZoomablePhotoStage` renders real photos + `box_2d`.
+ */
+export function mapPipelineResultToStudioView(
+  result: SiteVisitPipelineResult,
+  options?: {
+    testCaseId?: string;
+    localPhotoUrlsByFileName?: Record<string, string>;
+  },
+): {
+  items: StudioChecklistItem[];
+  evidenceMap: Record<string, StudioEvidenceItem>;
+  risks: StudioRiskItem[];
+} {
+  const evidenceMap: Record<string, StudioEvidenceItem> = {};
+  const itemStatusById = new Map(result.items.map((i) => [i.id, i.status]));
+
+  result.evidence.forEach((ev, idx) => {
+    if (ev.type === 'photo') {
+      const fileName = ev.file ?? `${ev.photoId ?? 'photo'}.jpg`;
+      const localUrl = options?.localPhotoUrlsByFileName?.[fileName];
+      const serverUrl = options?.testCaseId
+        ? `/api/test-case-photo/${encodeURIComponent(options.testCaseId)}/${encodeURIComponent(fileName)}`
+        : `/api/reonic-photo/${encodeURIComponent(fileName)}`;
+
+      const linkedItem = result.items.find((it) => it.evidenceIds.includes(ev.id));
+      const linkedStatus = linkedItem ? itemStatusById.get(linkedItem.id) : 'filled';
+      const boxTone: StudioEvidenceItem['boxTone'] =
+        linkedStatus === 'conflict' ? 'conflict' : linkedStatus === 'needs_human' ? 'warn' : 'ok';
+
+      evidenceMap[ev.id] = {
+        id: ev.id,
+        type: 'photo',
+        title: ev.label,
+        slotLabel: `Foto ${String(idx + 1).padStart(2, '0')} · ${fileName.slice(0, 22)}`,
+        customImageUrl: localUrl ?? serverUrl,
+        illustrationKind: inferIllustrationKind(`${fileName} ${ev.label}`),
+        box_2d: ev.box_2d,
+        boxLabel: ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName,
+        boxTone,
+      };
+    } else {
+      const isConsultant =
+        ev.label.toLowerCase().includes('berater') || ev.label.toLowerCase().includes('notiz');
+      evidenceMap[ev.id] = {
+        id: ev.id,
+        type: 'transcript',
+        title: ev.label,
+        slotLabel: `Ton ${ev.timestamp ?? '00:00'}`,
+        timestamp: ev.timestamp,
+        speaker: isConsultant ? 'Berater (Solo-Notiz)' : 'Kunde',
+        excerpt: ev.excerpt ? `„${ev.excerpt}“` : '',
+        highlightPhrase: ev.excerpt?.slice(0, 48),
+      };
+    }
+  });
+
+  const items: StudioChecklistItem[] = result.items
+    .filter((i) => i.type !== 'Title' && !i.hiddenByCondition)
+    .map((i) => {
+      const joined = i.value.join(', ');
+      const shortValue =
+        i.status === 'missing'
+          ? i.type === 'Image'
+            ? 'Foto fehlt'
+            : 'Angabe fehlt'
+          : i.status === 'conflict'
+            ? `Widerspruch (${joined || 'prüfen'})`
+            : i.status === 'needs_human'
+              ? joined || 'Manuell prüfen'
+              : joined.length > 42
+                ? `${joined.slice(0, 39)}…`
+                : joined || 'Belegt';
+
+      return {
+        id: i.id,
+        zoneId: classifyZone(i.id, i.label),
+        label: i.label,
+        shortValue,
+        value: i.value,
+        status: i.status,
+        evidenceIds: i.evidenceIds,
+        photoProposal: i.photoValue?.join(', '),
+        transcriptProposal: i.transcriptValue?.join(', '),
+        note: i.note,
+        humanEdited: i.humanEdited,
+        required: i.required,
+      };
+    });
+
+  const risks: StudioRiskItem[] = result.risks.map((r) => ({
+    id: r.id,
+    code: r.code,
+    level: r.level,
+    severity: r.level === 'high' ? 'high' : 'medium',
+    relatedItemId: r.relatedItemId ?? items[0]?.id ?? '',
+    title: r.title,
+    explanation: r.explanation,
+    costMinEur: r.costMinEur,
+    costMaxEur: r.costMaxEur,
+    normCode: r.citation.normCode,
+    normSnippet: r.citation.snippet,
+    normUrl: r.citation.url,
+    normSource: r.citation.source,
+  }));
+
+  return { items, evidenceMap, risks };
+}
+
+/**
+ * Frontend integration SDK for Zone 2 (`src/App.tsx` & `AphanFieldStudio.tsx`):
  * Calls `/api/analyze` and safely merges proposals without overwriting `humanEdited: true` answers!
  */
 export async function analyzeVisitViaServer(params: {
   visit: Visit;
   schemaId?: string;
+  testCaseId?: string;
   transcript?: InputTranscriptSegment[];
 }): Promise<{ result: SiteVisitPipelineResult; mergedAnswers: Answer[] }> {
   const photos = await mediaToInputPhotos(params.visit.media);
@@ -46,6 +291,7 @@ export async function analyzeVisitViaServer(params: {
     body: JSON.stringify({
       visitId: params.visit.id,
       schemaId: params.schemaId,
+      testCaseId: params.testCaseId,
       photos,
       transcript: params.transcript ?? [],
       note: params.visit.note,
@@ -62,6 +308,75 @@ export async function analyzeVisitViaServer(params: {
   const mergedAnswers = mergeProposals(alignedCurrent, proposed);
 
   return { result, mergedAnswers };
+}
+
+export async function fetchTestCasesViaServer(): Promise<ServerTestCaseSummary[]> {
+  const res = await fetch('/api/test-cases');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { cases: ServerTestCaseSummary[] };
+  return data.cases;
+}
+
+export async function analyzeTestCaseViaServer(params: {
+  testCaseId: string;
+  note?: string;
+  useCache?: boolean;
+}): Promise<{
+  result: SiteVisitPipelineResult;
+  studio: ReturnType<typeof mapPipelineResultToStudioView>;
+}> {
+  const res = await fetch('/api/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      testCaseId: params.testCaseId,
+      note: params.note,
+      useCache: params.useCache,
+    }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
+  }
+  const result = (await res.json()) as SiteVisitPipelineResult;
+  return {
+    result,
+    studio: mapPipelineResultToStudioView(result, { testCaseId: result.visitId }),
+  };
+}
+
+export async function transcribeVoiceNoteViaServer(params: {
+  audioBlob?: Blob;
+  fallbackText?: string;
+}): Promise<{ text: string; mode: string }> {
+  const audioBase64 = params.audioBlob ? await blobToBase64(params.audioBlob) : undefined;
+  const res = await fetch('/api/voice-note', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      audioBase64,
+      mimeType: params.audioBlob?.type || 'audio/webm',
+      fallbackText: params.fallbackText,
+    }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as { text: string; mode: string };
+}
+
+export async function verifyCustomer2FAViaServer(params: {
+  token: string;
+  code: string;
+}): Promise<{ ok: boolean; itemId: string; verified: boolean }> {
+  const res = await fetch('/api/customer-request/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return (await res.json()) as { ok: boolean; itemId: string; verified: boolean };
 }
 
 export async function fetchSchemasViaServer(): Promise<ChecklistSchema[]> {
@@ -83,7 +398,11 @@ export async function speakBasementWarningViaServer(text: string): Promise<strin
 }
 
 export async function runEvalViaServer(): Promise<EvalBenchmarkReport> {
-  const res = await fetch('/api/eval/run', { method: 'POST' });
+  const res = await fetch('/api/eval/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as EvalBenchmarkReport;
 }

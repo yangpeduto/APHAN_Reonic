@@ -254,8 +254,10 @@ async function sleep(ms) {
 }
 
 async function resolveWorkingModel(apiKey) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url);
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models';
+  const res = await fetch(url, {
+    headers: { 'x-goog-api-key': apiKey },
+  });
   if (!res.ok) {
     return CANDIDATE_MODELS[0];
   }
@@ -268,7 +270,7 @@ async function resolveWorkingModel(apiKey) {
 }
 
 async function generateImageBytes(apiKey, model, prompt) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const body = JSON.stringify({
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
@@ -279,7 +281,10 @@ async function generateImageBytes(apiKey, model, prompt) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body,
     });
     if (res.ok) {
@@ -382,9 +387,13 @@ function processAndSaveJpeg(rawBuffer, outPath, blur = false) {
       if (blur) {
         execFileSync('sips', ['-Z', '100', outPath], { stdio: 'pipe' });
       }
-      execFileSync('sips', ['-Z', '1280', '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', outPath], {
-        stdio: 'pipe',
-      });
+      execFileSync(
+        'sips',
+        ['-Z', '1280', '-s', 'format', 'jpeg', '-s', 'formatOptions', '78', outPath],
+        {
+          stdio: 'pipe',
+        },
+      );
     } else {
       fs.copyFileSync(tmpIn, outPath);
     }

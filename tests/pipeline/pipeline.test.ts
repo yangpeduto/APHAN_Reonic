@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { loadAllServerSchemas } from '../../server/reonic-loader.ts';
+import { loadGroundTruthTestCases } from '../../server/test-case-loader.ts';
 import { mergeProposals } from '../../src/domain.ts';
 import { runSiteVisitPipeline } from '../../src/pipeline/analyze.ts';
+import { mapPipelineResultToStudioView } from '../../src/pipeline/client.ts';
 import { runBenchmarkSuite } from '../../src/pipeline/eval.ts';
 import { PV_HEATPUMP_SCHEMA, WALLBOX_ELECTRICAL_SCHEMA } from '../../src/pipeline/schema.ts';
 import {
@@ -81,7 +84,7 @@ test('deterministic verifier rejects invalid enum options, protects Signature, a
     },
     evMap,
   );
-  assert.equal(sigChecked.status, 'missing');
+  assert.equal(sigChecked.status, 'needs_human');
   assert.deepEqual(sigChecked.value, []);
   assert.deepEqual(sigChecked.evidence, []);
 });
@@ -277,4 +280,50 @@ test('schema-agnostic 5-case benchmark suite hits 100% accuracy, 100% conflict r
   assert.equal(report.overallAccuracy, 1);
   assert.equal(report.conflictRecall, 1);
   assert.equal(report.hallucinationRateOnMissing, 0);
+});
+
+test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE_BOTTLENECK_DIVERSITY) and always populates risks[].level', async () => {
+  const cases = loadGroundTruthTestCases();
+  assert.equal(cases.length, 5);
+
+  // Verify physical JPEG blur detector flags TC-05/03_meter_cabinet_blurry.jpg without filename inspection
+  const tc05 = cases.find((c) => c.id.startsWith('TC-05'))!;
+  const blurryPhoto = tc05.photos.find((p) => p.fileName.includes('blurry'))!;
+  assert.ok((blurryPhoto.quality?.sharpness ?? 100) < 35);
+
+  const extraSchemas = loadAllServerSchemas();
+  const report = await runBenchmarkSuite({
+    cases,
+    dataset: 'reonic-ground-truth-tc01-tc05',
+    extraSchemas,
+  });
+
+  assert.equal(report.cases.length, 5);
+  assert.equal(report.overallAccuracy, 1);
+  assert.equal(report.flagRecall, 1);
+  assert.equal(report.conflictRecall, 1);
+  assert.equal(report.hallucinationRateOnMissing, 0);
+
+  const tc03Score = report.cases.find((c) => c.caseId.startsWith('TC-03'))!;
+  assert.ok(tc03Score.detectedFlags.includes('MC_FULL_REPLACEMENT_MANDATORY'));
+  assert.ok(tc03Score.detectedFlags.includes('MAIN_FUSE_BOTTLENECK_DIVERSITY'));
+
+  // Verify every emitted RiskRadarItem across all 5 cases has level in {'high','medium','low'}
+  for (const tc of cases) {
+    const res = await runSiteVisitPipeline({
+      visitId: tc.id,
+      schema: extraSchemas[0],
+      photos: tc.photos,
+      transcript: tc.transcript,
+    });
+    for (const r of res.risks) {
+      assert.ok(r.level === 'high' || r.level === 'medium' || r.level === 'low');
+      assert.equal(r.severity, r.level);
+      assert.ok(r.code.length > 0);
+    }
+
+    const studio = mapPipelineResultToStudioView(res, { testCaseId: tc.id });
+    assert.ok(studio.items.length > 10);
+    assert.ok(studio.risks.length >= 1);
+  }
 });
