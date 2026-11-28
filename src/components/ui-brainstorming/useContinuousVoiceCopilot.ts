@@ -889,6 +889,26 @@ export function useContinuousVoiceCopilot(params: {
       return;
     }
 
+    // Safari only lets an AudioContext run when it is created (and resumed) inside the tap.
+    // Created after awaiting the microphone it stays "suspended": no waveform, no segments.
+    const AudioCtxClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    let gestureAudioCtx: AudioContext | null = null;
+    if (AudioCtxClass) {
+      try {
+        gestureAudioCtx = new AudioCtxClass();
+        void gestureAudioCtx.resume().catch(() => {});
+      } catch {
+        gestureAudioCtx = null;
+      }
+    }
+    const discardGestureAudioCtx = () => {
+      if (gestureAudioCtx && audioResourcesRef.current.audioCtx !== gestureAudioCtx) {
+        void gestureAudioCtx.close().catch(() => {});
+      }
+    };
+
     try {
       const [stream, existingSummary] = await Promise.all([
         navigator.mediaDevices.getUserMedia({
@@ -903,6 +923,7 @@ export function useContinuousVoiceCopilot(params: {
 
       if (!isListeningRef.current || paramsRef.current.visitId !== sessionVisitId) {
         stream.getTracks().forEach((t) => t.stop());
+        discardGestureAudioCtx();
         return;
       }
 
@@ -1013,18 +1034,20 @@ export function useContinuousVoiceCopilot(params: {
         }
       }
 
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) {
+      if (!gestureAudioCtx) {
         startAnimatedFallbackWave();
         return;
       }
 
-      const audioCtx = new AudioCtx();
+      const audioCtx = gestureAudioCtx;
       audioResourcesRef.current.audioCtx = audioCtx;
-      if (audioCtx.state === 'suspended') {
+      if (audioCtx.state !== 'running') {
         await audioCtx.resume().catch(() => {});
+      }
+      if (audioCtx.state !== 'running') {
+        paramsRef.current.onNotify?.(
+          'Audio im Browser angehalten — bitte die Karte noch einmal antippen',
+        );
       }
 
       const source = audioCtx.createMediaStreamSource(stream);
@@ -1234,9 +1257,13 @@ export function useContinuousVoiceCopilot(params: {
         }
       };
     } catch {
-      startAnimatedFallbackWave();
+      discardGestureAudioCtx();
+      // Not a fake waveform: with a blocked microphone nothing is heard, so nothing may move.
+      isListeningRef.current = false;
+      setIsListening(false);
+      setWaveBars(IDLE_BARS);
       paramsRef.current.onNotify?.(
-        'Mikrofon im Browser blockiert — nutze „Demo-Tests → Live-Gespräch testen“',
+        'Mikrofon blockiert — in Safari: Einstellungen für 127.0.0.1 → Mikrofon „Erlauben“',
       );
     }
   }, [getCurrentTimelineSec, handleSealedWavChunk, refreshVisitRecordingSummary, setVisitBadge]);
