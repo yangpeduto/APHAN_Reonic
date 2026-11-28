@@ -241,6 +241,141 @@ export const PHOTO_SPECS = [
       STYLE_PREFIX +
       'German basement boiler room showing a floor-standing gas boiler connected to a cylindrical hot water storage tank next to it.',
   },
+
+  // TC-06: Transcript-vs-Transcript Contradictions (4 clean consistent photos)
+  {
+    caseDir: 'TC-06-transcript-contradictions',
+    file: '01_roof_south_flat_tile.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'South-facing 35-degree pitched roof of a renovated 1936 German townhouse covered cleanly in dark anthracite interlocking flat roof tiles (Flachziegel), no solar panels and no solar thermal collectors.',
+  },
+  {
+    caseDir: 'TC-06-transcript-contradictions',
+    file: '02_roof_tile_closeup_flat_tile.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Close-up smartphone photo of dark anthracite grey flat interlocking clay roof tiles (Flachziegel) on a pitched roof.',
+  },
+  {
+    caseDir: 'TC-06-transcript-contradictions',
+    file: '03_meter_cabinet_modern.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Open modern white steel German electrical meter cabinet (Hager VDE-AR-N 4100 compliant) in a clean cellar hallway showing a digital eHZ meter, SLS main breaker, Type 1+2 surge arrester, RCDs and empty reserve rail space.',
+  },
+  {
+    caseDir: 'TC-06-transcript-contradictions',
+    file: '04_service_connection_box_hak_63a.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Closed modern grey plastic German house service connection box (Hausanschlusskasten / HAK) on a cellar wall with intact utility seal and a clear white label reading "NH00 3x 63A".',
+  },
+
+  // TC-07: Photo-vs-Photo Contradictions (6 photos: mixed roof, east vs south scaffolding, subpanel vs old main board)
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '01_roof_main_house_frankfurt_pan.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'South pitched roof of the main 1982 German single-family house covered uniformly in clean red-brown concrete Frankfurt pan roof tiles (Braas Frankfurter Pfanne), flat trough and rounded roll profile, good condition.',
+  },
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '02_roof_garage_annex_corrugated_asbestos.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Attached side garage and annex roof on the same 1982 German property covered in old weathered grey corrugated fibre-cement sheets (vintage 1970s/1980s Eternit Wellplatten, suspected asbestos) with moss and lichen patches and galvanized bolts.',
+  },
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '03_scaffolding_east_open_lawn.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'East exterior facade of a 1982 German house with a wide flat unobstructed green lawn strip directly along the house wall and eaves, completely free ground space for erecting facade scaffolding.',
+  },
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '04_scaffolding_south_conservatory_blocked.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'South exterior facade of the same 1982 German house showing a large glass conservatory (Wintergarten with sloped glass roof and aluminum frame) extending right underneath the roof eaves, completely blocking standard scaffolding placement.',
+  },
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '05_meter_subpanel_modern_upstairs.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Open modern white steel electrical meter and distribution cabinet on the ground floor hallway of a German house, containing a digital eHZ meter, modern SLS breaker, Type 1+2 surge arrester, neat DIN-rail circuit breakers and reserve space.',
+  },
+  {
+    caseDir: 'TC-07-photo-contradictions',
+    file: '06_meter_main_old_diazed_basement.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Open vintage 1960s/1970s German main electrical meter enclosure in a basement on a brown wooden backing board with a black bakelite DIN meter panel, an old black electromechanical Ferraris disc meter, and round white porcelain Diazed screw-in fuses (Schraubsicherungen) above it, no SLS and no surge protection.',
+  },
+
+  // TC-08: Cross-Field Contradictions + Solar Thermal + Undeclared Balcony Solar + Narrow Access (4 photos)
+  {
+    caseDir: 'TC-08-cross-field-and-narrow-access',
+    file: '01_roof_south_pantile_with_solar_thermal.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'South-facing pitched roof of a 1974 German house covered in red S-curved clay pantiles (Ton-Hohlpfanne) with TWO large dark-blue glass flat-plate solar thermal collectors (Solarthermie-Kollektoren) clearly mounted in the center of the roof slope with insulated copper piping entering under the tiles.',
+  },
+  {
+    caseDir: 'TC-08-cross-field-and-narrow-access',
+    file: '02_roof_tile_closeup_pantile.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Close-up smartphone photo of S-curved red clay pantiles (Ton-Hohlpfanne) on a German house roof.',
+  },
+  {
+    caseDir: 'TC-08-cross-field-and-narrow-access',
+    file: '03_meter_cabinet_modern_ehz.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Open modern white metal German meter cabinet in a clean hallway with a digital two-way eHZ electricity meter, SLS main breaker, Type 1+2 surge arrester, RCDs and circuit breakers.',
+  },
+  {
+    caseDir: 'TC-08-cross-field-and-narrow-access',
+    file: '04_gas_boiler_with_storage_tank.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'German basement heating room showing a gas condensing boiler connected to a cylindrical 200-liter hot water storage tank next to it.',
+  },
+
+  // TC-09: Sealed Unlabeled HAK + Pitch-Dark Cellar Photo + Uncertain/Missing Stress Test (4 photos)
+  {
+    caseDir: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    file: '01_roof_south_frankfurt_pan.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'South-facing pitched roof of a German single-family house covered uniformly in red-brown concrete Frankfurt pan tiles (Frankfurter Pfanne), no solar panels.',
+  },
+  {
+    caseDir: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    file: '02_roof_tile_closeup_frankfurt_pan.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Close-up smartphone photo of red-brown concrete Frankfurt pan roof tiles (Frankfurter Pfanne) showing the flat trough and rounded wave roll.',
+  },
+  {
+    caseDir: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    file: '03_meter_cabinet_too_dark.jpg',
+    dark: true,
+    prompt:
+      STYLE_PREFIX +
+      'Extremely dark underexposed smartphone photo taken without flash in an unlit pitch-black German basement hallway showing only barely distinguishable dark shadows of an electrical meter cabinet, completely unreadable.',
+  },
+  {
+    caseDir: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    file: '04_hak_sealed_no_label.jpg',
+    prompt:
+      STYLE_PREFIX +
+      'Sharp close-up smartphone photo of a closed plain grey plastic German house service connection box (Hausanschlusskasten / HAK) mounted on a painted basement wall with an intact metallic lead utility seal (Plombe) wired through the latch, completely blank smooth grey front cover with NO text, NO sticker, and NO amperage numbers printed anywhere.',
+  },
 ];
 
 const CANDIDATE_MODELS = [
@@ -310,7 +445,7 @@ async function generateImageBytes(apiKey, model, prompt) {
  * Resizes image to max 1280px long edge, applies strong defocus blur if blur=true,
  * and saves as JPEG under ~380 KB using built-in OS tools (PowerShell System.Drawing on Windows, sips on macOS).
  */
-function processAndSaveJpeg(rawBuffer, outPath, blur = false) {
+function processAndSaveJpeg(rawBuffer, outPath, { blur = false, dark = false } = {}) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const tmpIn = `${outPath}.raw.tmp`;
   fs.writeFileSync(tmpIn, rawBuffer);
@@ -323,6 +458,7 @@ function processAndSaveJpeg(rawBuffer, outPath, blur = false) {
         $inPath = $env:IMG_IN
         $outPath = $env:IMG_OUT
         $doBlur = ($env:IMG_BLUR -eq 'true')
+        $doDark = ($env:IMG_DARK -eq 'true')
         $maxEdge = 1280
 
         $src = [System.Drawing.Image]::FromFile($inPath)
@@ -350,6 +486,19 @@ function processAndSaveJpeg(rawBuffer, outPath, blur = false) {
             $g2.DrawImage($tiny, 0, 0, $w, $h)
             $g2.Dispose()
             $tiny.Dispose()
+          } elseif ($doDark) {
+            $bmp = New-Object System.Drawing.Bitmap($w, $h)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $cm = New-Object System.Drawing.Imaging.ColorMatrix
+            $cm.Matrix00 = 0.08
+            $cm.Matrix11 = 0.08
+            $cm.Matrix22 = 0.08
+            $ia = New-Object System.Drawing.Imaging.ImageAttributes
+            $ia.SetColorMatrix($cm)
+            $rect = New-Object System.Drawing.Rectangle(0, 0, $w, $h)
+            $g.DrawImage($src, $rect, 0, 0, $src.Width, $src.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+            $ia.Dispose()
+            $g.Dispose()
           } else {
             $bmp = New-Object System.Drawing.Bitmap($w, $h)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -380,6 +529,7 @@ function processAndSaveJpeg(rawBuffer, outPath, blur = false) {
           IMG_IN: tmpIn,
           IMG_OUT: outPath,
           IMG_BLUR: blur ? 'true' : 'false',
+          IMG_DARK: dark ? 'true' : 'false',
         },
       });
     } else if (process.platform === 'darwin') {
@@ -432,7 +582,10 @@ async function main() {
       }
       console.log(`[GEN]  ${current.caseDir}/photos/${current.file} ...`);
       const rawBytes = await generateImageBytes(apiKey, model, current.prompt);
-      processAndSaveJpeg(rawBytes, outPath, Boolean(current.blur));
+      processAndSaveJpeg(rawBytes, outPath, {
+        blur: Boolean(current.blur),
+        dark: Boolean(current.dark),
+      });
       const sizeKb = (fs.statSync(outPath).size / 1024).toFixed(1);
       console.log(`[DONE] ${current.caseDir}/photos/${current.file} (${sizeKb} KB)`);
     }

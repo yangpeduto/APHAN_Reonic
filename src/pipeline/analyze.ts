@@ -5,6 +5,7 @@ import type {
   ChecklistItemSchema,
   ChecklistSchema,
   GroundedEvidence,
+  InconsistencyFinding,
   InputPhoto,
   InputTranscriptSegment,
   PhotoFactObservation,
@@ -15,8 +16,13 @@ import type {
   TranscriptFactObservation,
 } from './types.ts';
 import {
+  detectCrossFieldInconsistencies,
+  detectPhotoInconsistency,
+  detectTranscriptInconsistency,
   enforceItemGuardrails,
+  extractSerialNumbers,
   normalizeComponentBox2d,
+  valuesConflict,
   verifyQuoteIsVerbatim,
 } from './verifier.ts';
 
@@ -68,10 +74,19 @@ function deterministicTriage(
     ) {
       issues.push('blurry');
     }
-    if ((p.quality && p.quality.brightness < 45) || text.includes('too_dark')) {
+    if (
+      (p.quality && p.quality.brightness < 45) ||
+      text.includes('too_dark') ||
+      text.includes('zu dunkel')
+    ) {
       issues.push('too_dark');
     }
-    if (text.includes('closed') || text.includes('verplombt') || text.includes('geschlossen')) {
+    if (
+      text.includes('closed') ||
+      text.includes('verplombt') ||
+      text.includes('geschlossen') ||
+      (text.includes('sealed') && !text.includes('63a') && !text.includes('35a'))
+    ) {
       issues.push('closed_cover');
     }
 
@@ -195,6 +210,12 @@ function deterministicPhotoFacts(
     /a2aa5384-bca5-49f5-8528-3055955fa440|hp_distance_neighbours|distance.*neighbour/i,
   );
   const meterChangeItem = findItem(/c72e7218-9c14-4299-84a9-f85a80aee8dc|meter change needed/i);
+  const solarThermalItem = findItem(
+    /1de0a7b5-efbc-484b-8b99-b7894753754a|solar thermal|solarthermie/i,
+  );
+  const hakImageItem = findItem(
+    /2dd18f63-5bfd-474b-81d0-f7a8f4ebc287|photo_house_connection_box|service connection box/i,
+  );
 
   const pickOption = (item: ChecklistItemSchema | undefined, patterns: RegExp[]): string | null => {
     if (!item?.options) return null;
@@ -304,7 +325,11 @@ function deterministicPhotoFacts(
       }
     }
 
-    if (hint.includes('blocked_conservatory') || hint.includes('wintergarten')) {
+    if (
+      hint.includes('blocked_conservatory') ||
+      hint.includes('conservatory_blocked') ||
+      hint.includes('wintergarten')
+    ) {
       const opt = pickOption(scaffItem, [/^(no|nein)$/i]);
       if (scaffItem && opt) {
         facts.push({
@@ -320,7 +345,8 @@ function deterministicPhotoFacts(
     } else if (
       hint.includes('gerüst frei') ||
       hint.includes('scaffolding clear') ||
-      hint.includes('scaffolding_facade_south')
+      hint.includes('scaffolding_facade_south') ||
+      hint.includes('open_lawn')
     ) {
       const opt = pickOption(scaffItem, [/^(yes|ja)$/i]);
       if (scaffItem && opt) {
@@ -336,10 +362,29 @@ function deterministicPhotoFacts(
     }
 
     if (
+      hint.includes('solar_thermal') ||
+      hint.includes('solar thermal collector') ||
+      hint.includes('solarthermie')
+    ) {
+      const opt = pickOption(solarThermalItem, [/^(yes|ja)$/i]);
+      if (solarThermalItem && opt) {
+        facts.push({
+          itemId: solarThermalItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.93,
+          box_2d: [180, 200, 620, 760],
+          observation: 'Vorhandene Solarthermie-Flachkollektoren auf der Dachfläche sichtbar.',
+          hazardTags: ['solar_thermal_present'],
+        });
+      }
+    }
+
+    if (
       hint.includes('schraubsicherung') ||
       hint.includes('screw fuse') ||
       hint.includes('holztafel') ||
-      hint.includes('old_diazed_wood')
+      hint.includes('old_diazed')
     ) {
       const opt = pickOption(meterReplaceItem, [/^(yes|ja)$/i]);
       if (meterReplaceItem && opt) {
@@ -368,7 +413,8 @@ function deterministicPhotoFacts(
     } else if (
       hint.includes('moderner zählerschrank') ||
       hint.includes('sls vorhanden') ||
-      hint.includes('meter_cabinet_modern')
+      hint.includes('meter_cabinet_modern') ||
+      hint.includes('meter_subpanel_modern')
     ) {
       const opt = pickOption(meterReplaceItem, [/^(no|nein)$/i]);
       if (meterReplaceItem && opt) {
@@ -385,15 +431,19 @@ function deterministicPhotoFacts(
 
     if (hint.includes('35a') || hint.includes('cast_iron_35a')) {
       facts.push({
-        itemId: mainFuseItem?.id ?? '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287',
+        itemId: mainFuseItem?.id ?? hakImageItem?.id ?? '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287',
         photoId: photo.id,
-        proposedValues: mainFuseItem ? ['35 A'] : ['04_hak_old_cast_iron_35a.jpg'],
+        proposedValues: mainFuseItem ? ['35 A'] : [photo.fileName],
         confidence: 0.91,
         box_2d: [300, 260, 700, 740],
         observation: 'Alter Guss-Hausanschlusskasten mit Aufschrift 3x 35A erkannt.',
         hazardTags: ['main_fuse_35a_bottleneck'],
       });
-    } else if (hint.includes('verplombt') || hint.includes('closed cover')) {
+    } else if (
+      hint.includes('verplombt') ||
+      hint.includes('closed cover') ||
+      hint.includes('sealed_no_label')
+    ) {
       if (mainFuseItem) {
         facts.push({
           itemId: mainFuseItem.id,
@@ -403,6 +453,17 @@ function deterministicPhotoFacts(
           box_2d: [300, 280, 720, 720],
           closedOrUnreadable: true,
           observation: 'Hausanschlusskasten geschlossen/verplombt — Nennstrom nicht ablesbar.',
+          hazardTags: ['sealed_hak_unreadable'],
+        });
+      } else if (hakImageItem) {
+        facts.push({
+          itemId: hakImageItem.id,
+          photoId: photo.id,
+          proposedValues: [photo.fileName],
+          confidence: 0.9,
+          box_2d: [280, 280, 720, 720],
+          observation: 'Verplombter Hausanschlusskasten ohne äußere Ampere-Angabe.',
+          hazardTags: ['sealed_hak_unreadable'],
         });
       }
     } else if (hint.includes('nh00 63a') || hint.includes('hauptsicherung 63 a')) {
@@ -523,7 +584,11 @@ function deterministicTranscriptFacts(
           verbatimQuote: seg.text,
           confidence: 0.94,
         });
-      } else if (/as much as possible/.test(lower)) {
+      } else if (
+        /put as much as possible|cover(?:ed)? as much as possible|whole south roof covered/.test(
+          lower,
+        )
+      ) {
         facts.push({
           itemId: kwpItem.id,
           segmentId: seg.id,
@@ -544,6 +609,14 @@ function deterministicTranscriptFacts(
           itemId: kwpItem.id,
           segmentId: seg.id,
           proposedValues: ['5-7 kWp'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      } else if (/under five kilowatt|less than five kilowatt|<\s*5\s*kwp/.test(lower)) {
+        facts.push({
+          itemId: kwpItem.id,
+          segmentId: seg.id,
+          proposedValues: ['< 5 kWp'],
           verbatimQuote: seg.text,
           confidence: 0.94,
         });
@@ -605,6 +678,16 @@ function deterministicTranscriptFacts(
             verbatimQuote: seg.text,
             confidence: 0.93,
           });
+      } else if (/six to twelve months|6-12 months/.test(lower)) {
+        const opt = pickOption(timelineItem, [/6[-–]12/i]);
+        if (opt)
+          facts.push({
+            itemId: timelineItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
       }
     }
 
@@ -650,21 +733,37 @@ function deterministicTranscriptFacts(
 
     // Listed building (DE + EN)
     const listedItem = findItem(/e38f2040-5ad2-462f-8bc6-6a44b1dc9762|listed_building/);
-    if (
-      listedItem &&
-      /kein denkmalschutz|nicht unter denkmalschutz|not listed|no heritage protection|not under heritage protection|not a listed building/.test(
-        lower,
-      )
-    ) {
-      const opt = pickOption(listedItem, [/^(no|nein)$/i]);
-      if (opt)
-        facts.push({
-          itemId: listedItem.id,
-          segmentId: seg.id,
-          proposedValues: [opt],
-          verbatimQuote: seg.text,
-          confidence: 0.95,
-        });
+    if (listedItem) {
+      if (
+        /kein denkmalschutz|nicht unter denkmalschutz|not listed|no heritage protection|not under heritage protection|not a listed building/.test(
+          lower,
+        )
+      ) {
+        const opt = pickOption(listedItem, [/^(no|nein)$/i]);
+        if (opt)
+          facts.push({
+            itemId: listedItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.95,
+          });
+      } else if (
+        seg.speaker !== 'consultant' &&
+        /is a listed building|yes, it is listed|ensemble protection|steht unter denkmalschutz|listed under heritage protection/.test(
+          lower,
+        )
+      ) {
+        const opt = pickOption(listedItem, [/^(yes|ja)$/i]);
+        if (opt)
+          facts.push({
+            itemId: listedItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.94,
+          });
+      }
     }
 
     // Property type
@@ -686,19 +785,45 @@ function deterministicTranscriptFacts(
           verbatimQuote: seg.text,
           confidence: 0.94,
         });
+      } else if (/multi-family house/.test(lower)) {
+        facts.push({
+          itemId: propItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Multi-family house'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
       }
     }
 
     // Ownership
     const ownItem = findItem('f2e029d6-2700-460b-b79b-1c1789c52e39');
-    if (ownItem && /primary residence/.test(lower) && seg.speaker !== 'consultant') {
-      facts.push({
-        itemId: ownItem.id,
-        segmentId: seg.id,
-        proposedValues: ['Owner and primary residence'],
-        verbatimQuote: seg.text,
-        confidence: 0.95,
-      });
+    if (ownItem && seg.speaker !== 'consultant') {
+      if (/not the owner|still in my father's name|we are renting|we rent/.test(lower)) {
+        facts.push({
+          itemId: ownItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Not the owner'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      } else if (/owner only|rented out to tenants/.test(lower)) {
+        facts.push({
+          itemId: ownItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Owner only'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      } else if (/primary residence/.test(lower)) {
+        facts.push({
+          itemId: ownItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Owner and primary residence'],
+          verbatimQuote: seg.text,
+          confidence: 0.95,
+        });
+      }
     }
 
     // Scaffolding
@@ -745,7 +870,7 @@ function deterministicTranscriptFacts(
 
     // Roof pitch
     const pitchItem = findItem('faf31360-166e-49e0-b2e1-0448c2138fc5');
-    if (pitchItem) {
+    if (pitchItem && /pitch|degrees|grad|roof/.test(lower)) {
       if (/thirty-five degrees/.test(lower)) {
         facts.push({
           itemId: pitchItem.id,
@@ -770,13 +895,43 @@ function deterministicTranscriptFacts(
           verbatimQuote: seg.text,
           confidence: 0.93,
         });
+      } else if (/thirty degrees/.test(lower)) {
+        facts.push({
+          itemId: pitchItem.id,
+          segmentId: seg.id,
+          proposedValues: ['30 degrees'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else if (/forty-five degrees/.test(lower)) {
+        facts.push({
+          itemId: pitchItem.id,
+          segmentId: seg.id,
+          proposedValues: ['45 degrees'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else {
+        const degMatch = seg.text.match(/\b(\d{2})\s*(?:degrees|°|grad)\b/i);
+        if (degMatch && /pitch|roof|dachneigung/.test(lower)) {
+          facts.push({
+            itemId: pitchItem.id,
+            segmentId: seg.id,
+            proposedValues: [`${degMatch[1]} degrees`],
+            verbatimQuote: seg.text,
+            confidence: 0.92,
+          });
+        }
       }
     }
 
     // Meter cabinet replacement & meter number
     const meterRepItem = findItem(/9e18fc3f-02f8-4064-bc94-9179ee9393de|meter_cabinet_replacement/);
     if (meterRepItem) {
-      if (/needs a complete replacement/.test(lower)) {
+      if (
+        /needs a complete replacement|needs replacing/.test(lower) &&
+        !/doesn't need replacing|not sure/.test(lower)
+      ) {
         const opt = pickOption(meterRepItem, [/^(yes|ja)$/i]);
         if (opt)
           facts.push({
@@ -786,7 +941,11 @@ function deterministicTranscriptFacts(
             verbatimQuote: seg.text,
             confidence: 0.95,
           });
-      } else if (/no replacement needed|meter cabinet replaced in 2022/.test(lower)) {
+      } else if (
+        /no replacement needed|meter cabinet replaced in 2022|cabinet surely doesn't need replacing/.test(
+          lower,
+        )
+      ) {
         const opt = pickOption(meterRepItem, [/^(no|nein)$/i]);
         if (opt)
           facts.push({
@@ -796,21 +955,83 @@ function deterministicTranscriptFacts(
             verbatimQuote: seg.text,
             confidence: 0.94,
           });
+      } else if (/honestly not sure|not sure whether it needs replacing|nicht sicher/.test(lower)) {
+        const opt = pickOption(meterRepItem, [/^(not sure|nicht sicher)$/i]);
+        if (opt)
+          facts.push({
+            itemId: meterRepItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.85,
+          });
       }
     }
 
     const meterNumItem = findItem('adf45a2f-3f33-4c4f-a737-c1ea25e40034');
-    if (meterNumItem) {
-      const m = seg.text.match(/\b(1ESY1161448201|1EMH0019283746|74829103|1ISK0044918273)\b/);
-      if (m) {
+    if (meterNumItem && /meter|zähler|serial|bill|invoice/.test(lower)) {
+      const serials = extractSerialNumbers(seg.text);
+      if (serials.length > 0) {
         facts.push({
           itemId: meterNumItem.id,
           segmentId: seg.id,
-          proposedValues: [m[1]],
+          proposedValues: [serials[0]],
           verbatimQuote: seg.text,
           confidence: 0.96,
         });
       }
+    }
+
+    // Existing PV system (incl. balcony solar) & details
+    const existingPvItem = findItem(
+      /0c08e347-ba0f-481b-875a-622e45450818|existing pv|bestehende pv/i,
+    );
+    if (existingPvItem && seg.speaker !== 'consultant') {
+      if (
+        /no existing pv|don't have an existing pv|do not have an existing pv|no solar system installed|keine bestehende pv/.test(
+          lower,
+        )
+      ) {
+        const opt = pickOption(existingPvItem, [/^(no|nein)$/i]);
+        if (opt)
+          facts.push({
+            itemId: existingPvItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.94,
+          });
+      } else if (
+        /800-watt balcony solar|balcony solar|balkonkraftwerk|plug-in solar/.test(lower) &&
+        !/no balcony solar|kein balkonkraftwerk/.test(lower)
+      ) {
+        const opt = pickOption(existingPvItem, [/^(yes|ja)$/i]);
+        if (opt)
+          facts.push({
+            itemId: existingPvItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      }
+    }
+    const existingPvDetailsItem = findItem(
+      /f730f804-c238-4e42-aa2e-a58745297225|details of the existing system/i,
+    );
+    if (
+      existingPvDetailsItem &&
+      seg.speaker !== 'consultant' &&
+      /800-watt balcony solar|balcony solar|balkonkraftwerk/.test(lower) &&
+      !/no balcony solar|kein balkonkraftwerk/.test(lower)
+    ) {
+      facts.push({
+        itemId: existingPvDetailsItem.id,
+        segmentId: seg.id,
+        proposedValues: [seg.text.trim()],
+        verbatimQuote: seg.text,
+        confidence: 0.91,
+      });
     }
 
     const meterChangeItem = findItem('c72e7218-9c14-4299-84a9-f85a80aee8dc');
@@ -873,22 +1094,33 @@ function deterministicTranscriptFacts(
     }
 
     // Solar thermal
-    const stItem = findItem('1de0a7b5-efbc-484b-8b99-b7894753754a');
-    if (stItem && /no solar thermal|no, there is no solar thermal/.test(lower)) {
-      facts.push({
-        itemId: stItem.id,
-        segmentId: seg.id,
-        proposedValues: ['No'],
-        verbatimQuote: seg.text,
-        confidence: 0.95,
-      });
+    const stItem = findItem(
+      /1de0a7b5-efbc-484b-8b99-b7894753754a|solar_thermal|solar thermal|solarthermie/i,
+    );
+    if (stItem && /no solar thermal|no, there is no solar thermal|keine solarthermie/.test(lower)) {
+      const opt = pickOption(stItem, [/^(no|nein)$/i]);
+      if (opt)
+        facts.push({
+          itemId: stItem.id,
+          segmentId: seg.id,
+          proposedValues: [opt],
+          verbatimQuote: seg.text,
+          confidence: 0.95,
+        });
     }
 
     // Passage dimensions
-    const dimItem = findItem('4de79312-09c1-4786-af04-56ff91d32a12');
+    const dimItem = findItem(
+      /4de79312-09c1-4786-af04-56ff91d32a12|narrowest and lowest passage|passage_dimensions/i,
+    );
     if (
       dimItem &&
-      /ninety centimetres wide|eighty-two centimetres wide|eighty centimetres wide/.test(lower)
+      (/ninety centimetres wide|eighty-two centimetres wide|eighty centimetres wide|sixty-two centimetres wide/.test(
+        lower,
+      ) ||
+        (/(door|doorway|stairs|passage|kellertür|kellertreppe)/.test(lower) &&
+          /(wide|high|width|height|breit|hoch)/.test(lower) &&
+          /\b\d{2,3}\s*(?:cm|centimetres?)\b/.test(lower)))
     ) {
       facts.push({
         itemId: dimItem.id,
@@ -1288,22 +1520,25 @@ export async function runSiteVisitPipeline(params: {
     );
   });
   if (meterSerialGroup.length > 1) {
-    const meterSource = transcriptFacts.find(
+    const meterSources = transcriptFacts.filter(
       (f) =>
         f.verbatimVerified &&
         f.proposedValues.length > 0 &&
         meterSerialGroup.some((m) => m.id === f.itemId),
     );
-    if (meterSource) {
+    if (meterSources.length > 0) {
       for (const mItem of meterSerialGroup) {
         if (!transcriptFacts.some((f) => f.itemId === mItem.id && f.verbatimVerified)) {
-          transcriptFacts.push({ ...meterSource, itemId: mItem.id });
+          for (const srcFact of meterSources) {
+            transcriptFacts.push({ ...srcFact, itemId: mItem.id });
+          }
         }
       }
     }
   }
 
   const finalItems: PipelineItemResult[] = [];
+  const inconsistencies: InconsistencyFinding[] = [];
   const resultByItemId = new Map<string, PipelineItemResult>();
 
   const isPartFilled = (itemId: string, partId: string): boolean => {
@@ -1594,22 +1829,121 @@ export async function runSiteVisitPipeline(params: {
           continue;
         }
 
+        const photoConflict = detectPhotoInconsistency(item, pFacts);
+        const transcriptConflict = detectTranscriptInconsistency(
+          item,
+          tFacts,
+          segById,
+          segIndexById,
+          pFacts,
+        );
         const pPrimary = pFacts.find((f) => !f.closedOrUnreadable && f.proposedValues.length > 0);
         const tPrimary = selectPrimaryTranscriptFact(tFacts, segById, segIndexById);
 
         let draft: PipelineItemResult;
-        if (pPrimary && tPrimary) {
-          const pNorm = JSON.stringify(
-            [...pPrimary.proposedValues].map((s) => s.toLowerCase().trim()).sort(),
-          );
-          const tNorm = JSON.stringify(
-            [...tPrimary.proposedValues].map((s) => s.toLowerCase().trim()).sort(),
-          );
+        if (photoConflict) {
+          const pA = photoConflict.primary;
+          const pB = photoConflict.secondary;
+          const photoEvIds = photoConflict.allConflicting.map((pf) => registerPhotoEvidence(pf));
+          const tEvId = tPrimary ? registerTranscriptEvidence(tPrimary) : null;
+          const evIds = Array.from(new Set([...photoEvIds, ...(tEvId ? [tEvId] : [])]));
+          const fileA = params.photos.find((p) => p.id === pA.photoId)?.fileName ?? pA.photoId;
+          const fileB = params.photos.find((p) => p.id === pB.photoId)?.fileName ?? pB.photoId;
+          const valA = pA.proposedValues.join(', ');
+          const valB = pB.proposedValues.join(', ');
+
+          draft = {
+            id: item.id,
+            parentItemId: item.parentItemId,
+            partId: item.partId,
+            label: item.label,
+            type: item.type,
+            value: pA.proposedValues,
+            photoValue: pA.proposedValues,
+            ...(tPrimary ? { transcriptValue: tPrimary.proposedValues } : {}),
+            conflictKind: 'photo-vs-photo',
+            conflictingValues: photoConflict.allConflicting.map((f) => f.proposedValues),
+            status: 'conflict',
+            confidence: Math.min(pA.confidence, pB.confidence),
+            evidence: [],
+            evidenceIds: evIds,
+            note: `Widerspruch zwischen Fotos: „${fileA}“ zeigt „${valA}“, während „${fileB}“ „${valB}“ zeigt — bitte klären.`,
+            humanEdited: false,
+          };
+          inconsistencies.push({
+            id: `inc-photo-${item.id}`,
+            kind: 'photo-vs-photo',
+            severity: 'high',
+            itemIds: [item.id],
+            title: `Foto ↔ Foto Widerspruch bei „${item.label}“`,
+            explanation: draft.note,
+            sources: photoConflict.allConflicting.map((pf, idx) => ({
+              kind: 'photo',
+              id: pf.photoId,
+              label: params.photos.find((p) => p.id === pf.photoId)?.fileName ?? pf.photoId,
+              value: pf.proposedValues,
+              evidenceId: photoEvIds[idx],
+            })),
+            evidenceIds: evIds,
+          });
+        } else if (transcriptConflict) {
+          const tA = transcriptConflict.earlier;
+          const tB = transcriptConflict.later;
+          const trEvIds = transcriptConflict.allConflicting
+            .map((tf) => registerTranscriptEvidence(tf))
+            .filter((x): x is string => Boolean(x));
+          const pEvId = pPrimary ? registerPhotoEvidence(pPrimary) : null;
+          const evIds = Array.from(new Set([...(pEvId ? [pEvId] : []), ...trEvIds]));
+          const segA = segById.get(tA.segmentId);
+          const segB = segById.get(tB.segmentId);
+          const tsA = segA?.timestamp ?? tA.segmentId;
+          const tsB = segB?.timestamp ?? tB.segmentId;
+          const valA = tA.proposedValues.join(', ');
+          const valB = tB.proposedValues.join(', ');
+
+          draft = {
+            id: item.id,
+            parentItemId: item.parentItemId,
+            partId: item.partId,
+            label: item.label,
+            type: item.type,
+            value: pPrimary ? pPrimary.proposedValues : tB.proposedValues,
+            ...(pPrimary ? { photoValue: pPrimary.proposedValues } : {}),
+            transcriptValue: tB.proposedValues,
+            conflictKind: 'transcript-vs-transcript',
+            conflictingValues: transcriptConflict.allConflicting.map((f) => f.proposedValues),
+            status: 'conflict',
+            confidence: Math.min(tA.confidence, tB.confidence),
+            evidence: [],
+            evidenceIds: evIds,
+            note: `Widerspruch im Gespräch: bei ${tsA} „${valA}“, später bei ${tsB} jedoch „${valB}“ — bitte mit Kunden klären.`,
+            humanEdited: false,
+          };
+          inconsistencies.push({
+            id: `inc-tr-${item.id}`,
+            kind: 'transcript-vs-transcript',
+            severity: 'high',
+            itemIds: [item.id],
+            title: `Gespräch ↔ Gespräch Widerspruch bei „${item.label}“`,
+            explanation: draft.note,
+            sources: transcriptConflict.allConflicting.map((tf, idx) => {
+              const seg = segById.get(tf.segmentId);
+              return {
+                kind: 'transcript',
+                id: tf.segmentId,
+                label: `${seg?.speaker === 'homeowner' ? 'Hausbesitzer' : 'Berater'} · ${seg?.timestamp ?? tf.segmentId}`,
+                value: tf.proposedValues,
+                evidenceId: trEvIds[idx],
+              };
+            }),
+            evidenceIds: evIds,
+          });
+        } else if (pPrimary && tPrimary) {
           const pEvId = registerPhotoEvidence(pPrimary);
           const tEvId = registerTranscriptEvidence(tPrimary);
           const evIds = [pEvId, ...(tEvId ? [tEvId] : [])];
 
-          if (pNorm !== tNorm && item.type !== 'Freetext') {
+          if (valuesConflict(item, pPrimary.proposedValues, tPrimary.proposedValues)) {
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
@@ -1619,6 +1953,8 @@ export async function runSiteVisitPipeline(params: {
               value: pPrimary.proposedValues,
               photoValue: pPrimary.proposedValues,
               transcriptValue: tPrimary.proposedValues,
+              conflictKind: 'photo-vs-transcript',
+              conflictingValues: [pPrimary.proposedValues, tPrimary.proposedValues],
               status: 'conflict',
               confidence: Math.min(pPrimary.confidence, tPrimary.confidence),
               evidence: [],
@@ -1626,6 +1962,33 @@ export async function runSiteVisitPipeline(params: {
               note: `Widerspruch: Laut Gespräch „${tPrimary.proposedValues.join(', ')}“, auf dem Foto jedoch „${pPrimary.proposedValues.join(', ')}“ sichtbar.`,
               humanEdited: false,
             };
+            inconsistencies.push({
+              id: `inc-pt-${item.id}`,
+              kind: 'photo-vs-transcript',
+              severity: 'high',
+              itemIds: [item.id],
+              title: `Foto ↔ Gespräch Widerspruch bei „${item.label}“`,
+              explanation: draft.note,
+              sources: [
+                {
+                  kind: 'photo',
+                  id: pPrimary.photoId,
+                  label:
+                    params.photos.find((p) => p.id === pPrimary.photoId)?.fileName ??
+                    pPrimary.photoId,
+                  value: pPrimary.proposedValues,
+                  evidenceId: pEvId,
+                },
+                {
+                  kind: 'transcript',
+                  id: tPrimary.segmentId,
+                  label: `${segById.get(tPrimary.segmentId)?.timestamp ?? tPrimary.segmentId}`,
+                  value: tPrimary.proposedValues,
+                  ...(tEvId ? { evidenceId: tEvId } : {}),
+                },
+              ],
+              evidenceIds: evIds,
+            });
           } else {
             const preferredVal =
               item.type === 'Freetext' && tPrimary.proposedValues[0]
@@ -1704,11 +2067,20 @@ export async function runSiteVisitPipeline(params: {
     }
   }
 
+  // Cross-field semantic & technical inconsistency pass (after all items are resolved)
+  const crossFieldInconsistencies = detectCrossFieldInconsistencies({
+    items: finalItems,
+    photoFacts,
+    photoTriage,
+    transcript: params.transcript,
+  });
+  inconsistencies.push(...crossFieldInconsistencies);
+
   steps.push({
     step: '4-crosscheck-verifier',
     mode: 'deterministic',
     durationMs: Date.now() - t4,
-    summary: `${finalItems.filter((i) => i.status === 'filled' && i.type !== 'Title').length} belegt, ${finalItems.filter((i) => i.status === 'conflict').length} Konflikte, ${finalItems.filter((i) => i.status === 'missing').length} offen, ${finalItems.filter((i) => i.status === 'needs_human').length} needs_human`,
+    summary: `${finalItems.filter((i) => i.status === 'filled' && i.type !== 'Title').length} belegt, ${finalItems.filter((i) => i.status === 'conflict').length} Konflikte (${inconsistencies.length} Inkonsistenzen), ${finalItems.filter((i) => i.status === 'missing').length} offen, ${finalItems.filter((i) => i.status === 'needs_human').length} needs_human`,
   });
 
   // --- STEP 5: EURO RISK RADAR + PARALLEL TAVILY ---
@@ -1718,6 +2090,7 @@ export async function runSiteVisitPipeline(params: {
     photoFacts,
     photoTriage,
     transcript: params.transcript,
+    inconsistencies,
     lookupNorm: params.hooks?.lookupNorm,
   });
   const anyLiveTavily = risks.some((r) => r.citation.source === 'tavily-live');
@@ -1739,6 +2112,7 @@ export async function runSiteVisitPipeline(params: {
     photoTriage,
     items: finalItems,
     evidence: evidenceList,
+    inconsistencies,
     risks,
     totalRiskMinEur,
     totalRiskMaxEur,

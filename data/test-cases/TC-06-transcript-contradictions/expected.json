@@ -1,0 +1,282 @@
+{
+  "caseId": "TC-06-transcript-contradictions",
+  "title": "TC-06: Transcript-vs-Transcript Contradictions (Heritage, kWp, Ownership & Meter Serial)",
+  "checklistType": "h360Offer",
+  "items": {
+    "6c27d96c-a094-4a04-a792-66b929c22029": {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "title": "Desired system size in kWp",
+      "type": "Radio",
+      "value": "5-7 kWp",
+      "partIds": ["868861be-1ddf-42f9-94f6-cdf56288e0ba"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 3,
+          "quote": "We want ten to fifteen kilowatt peak on the roof to cover our full annual demand."
+        },
+        {
+          "type": "transcript",
+          "segment": 16,
+          "quote": "And on second thought about the budget, let's not go big — five to seven kilowatt peak is actually all we want."
+        }
+      ],
+      "note": "Transcript-vs-Transcript contradiction: Homeowner first requested 10-15 kWp and later reduced to 5-7 kWp."
+    },
+    "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "title": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["5658cef7-0066-4811-9465-6be36adc046a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "Yes, please include smart energy management, and in two to three months works well for us."
+        }
+      ]
+    },
+    "9e6950c6-70b7-4121-acb7-f4a348826585": {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "title": "When should the project be carried out?",
+      "type": "Radio",
+      "value": "In 2-3 months",
+      "partIds": ["eae19f44-81c0-46d8-8bcd-831f99cff499"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "Yes, please include smart energy management, and in two to three months works well for us."
+        }
+      ]
+    },
+    "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "title": "Competing offer received?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 7,
+          "quote": "No competing offer yet, and no, there is no heritage protection on this house."
+        }
+      ]
+    },
+    "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "title": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["b6059c47-9dd4-471a-9147-57167d690e28"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 7,
+          "quote": "No competing offer yet, and no, there is no heritage protection on this house."
+        },
+        {
+          "type": "transcript",
+          "segment": 15,
+          "quote": "our street facade is actually listed under heritage protection as part of the historic ensemble protection, so yes, it is a listed building."
+        }
+      ],
+      "note": "Transcript-vs-Transcript contradiction: Homeowner initially denied heritage protection and later remembered ensemble protection applies."
+    },
+    "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "title": "Ownership",
+      "type": "Radio",
+      "value": "Not the owner",
+      "partIds": ["a97dc845-42f4-45a1-9a3d-0d02a33f0a4d"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 9,
+          "quote": "Yes, we are the owners and this is our primary residence."
+        },
+        {
+          "type": "transcript",
+          "segment": 17,
+          "quote": "technically the land registry deed is still in my father's name, so legally I am not the owner yet."
+        }
+      ],
+      "note": "Transcript-vs-Transcript contradiction: Homeowner first claimed ownership and primary residence, then disclosed the deed is still in the father's name."
+    },
+    "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "title": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 11,
+          "quote": "Yes, scaffolding can be set up along the courtyard, and the roof pitch is thirty-five degrees."
+        }
+      ]
+    },
+    "1aa2942f-cf3c-4dbc-bd41-354d75390a11": {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "title": "Photos of the roof surfaces",
+      "type": "Image",
+      "value": ["01_roof_south_flat_tile.jpg"],
+      "partValues": {
+        "842e9534-7f80-452a-b4af-4f8159b44e9a": ["01_roof_south_flat_tile.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_south_flat_tile.jpg"
+        }
+      ]
+    },
+    "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+      "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "title": "Roof pitch",
+      "type": "Freetext",
+      "value": "35 degrees",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 11,
+          "quote": "Yes, scaffolding can be set up along the courtyard, and the roof pitch is thirty-five degrees."
+        }
+      ]
+    },
+    "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "title": "Tile type",
+      "type": "Radio",
+      "value": "Flat tile",
+      "partIds": ["ea5661bf-9d8d-4c3f-b413-17b628a47bdf"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_flat_tile.jpg"
+        }
+      ]
+    },
+    "8386b490-4831-4fd2-b8b1-2b2029872d15": {
+      "id": "8386b490-4831-4fd2-b8b1-2b2029872d15",
+      "title": "Photo of a roof tile",
+      "type": "Image",
+      "value": ["02_roof_tile_closeup_flat_tile.jpg"],
+      "partValues": {
+        "a21f5534-2048-4635-9a47-4786677b58da": ["02_roof_tile_closeup_flat_tile.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_flat_tile.jpg"
+        }
+      ]
+    },
+    "9b1143a1-f60c-4c6a-8344-c20a9f6817ee": {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "title": "Photos of the meter cabinet",
+      "type": "Image",
+      "value": ["03_meter_cabinet_modern.jpg"],
+      "partValues": {
+        "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": ["03_meter_cabinet_modern.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_meter_cabinet_modern.jpg"
+        }
+      ]
+    },
+    "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "title": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bdde3552-a080-4c8b-a9b9-3a5f892b9e06"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_meter_cabinet_modern.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 14,
+          "quote": "the Hager meter cabinet is modern with SLS and surge protection, so no replacement needed"
+        }
+      ]
+    },
+    "adf45a2f-3f33-4c4f-a737-c1ea25e40034": {
+      "id": "adf45a2f-3f33-4c4f-a737-c1ea25e40034",
+      "title": "Meter cabinet number",
+      "type": "Freetext",
+      "value": "1EMH0055119988",
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 13,
+          "quote": "Looking at my utility bill here, the meter number is 1EMH0055112233."
+        },
+        {
+          "type": "transcript",
+          "segment": 14,
+          "quote": "the meter number printed on the meter itself is 1EMH0055119988, not what was on the bill."
+        }
+      ],
+      "note": "Freetext serial-number contradiction in transcript: 1EMH0055112233 (old utility bill) vs 1EMH0055119988 (on-site meter)."
+    },
+    "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287": {
+      "id": "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287",
+      "title": "Photo of the service connection box",
+      "type": "Image",
+      "value": ["04_service_connection_box_hak_63a.jpg"],
+      "partValues": {
+        "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": ["04_service_connection_box_hak_63a.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_service_connection_box_hak_63a.jpg"
+        }
+      ]
+    },
+    "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd": {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "title": "Consultant's signature",
+      "type": "Signature",
+      "value": null,
+      "status": "needs_human",
+      "evidence": [],
+      "note": "Signature must remain empty for manual human signing."
+    }
+  },
+  "flags": [
+    {
+      "level": "high",
+      "code": "INCONSISTENCY_TRANSCRIPT_CONTRADICTION",
+      "text": "Four Transcript-vs-Transcript contradictions detected (Desired system size, Heritage protection, Ownership, Meter cabinet number): both original quotes preserved for planner sign-off."
+    },
+    {
+      "level": "high",
+      "code": "HERITAGE_PROTECTION_PERMIT",
+      "text": "Historic ensemble heritage protection mentioned later in conversation: permit required under Landesdenkmalschutzgesetz / § 2 EEG."
+    }
+  ]
+}

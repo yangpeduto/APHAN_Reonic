@@ -1,0 +1,85 @@
+{
+  "meetingName": "TC-08 Site Visit - Solar Thermal Conflict, Undeclared Balcony Solar & Narrow Cellar Passage",
+  "segments": [
+    {
+      "timeSeconds": 2.0,
+      "speaker": "Speaker 1",
+      "text": "Hello! Thanks for inviting me to inspect your 1974 single-family house for solar and a heat pump."
+    },
+    {
+      "timeSeconds": 9.0,
+      "speaker": "Speaker 2",
+      "text": "Welcome! We want seven to ten kilowatt peak on the south roof, and yes, we want smart energy management."
+    },
+    {
+      "timeSeconds": 18.0,
+      "speaker": "Speaker 1",
+      "text": "When should the project be carried out, and do you have a competing offer?"
+    },
+    {
+      "timeSeconds": 25.0,
+      "speaker": "Speaker 2",
+      "text": "In two to three months, and no competing offer."
+    },
+    {
+      "timeSeconds": 33.0,
+      "speaker": "Speaker 1",
+      "text": "Any heritage protection, and are you the owners?"
+    },
+    {
+      "timeSeconds": 39.0,
+      "speaker": "Speaker 2",
+      "text": "No heritage protection on this single-family house, and we are the owners and primary residence."
+    },
+    {
+      "timeSeconds": 48.0,
+      "speaker": "Speaker 1",
+      "text": "Can scaffolding be put up, and do you already have an existing PV system or balcony solar?"
+    },
+    {
+      "timeSeconds": 56.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, scaffolding can be set up along the driveway. And no, we don't have an existing PV system."
+    },
+    {
+      "timeSeconds": 66.0,
+      "speaker": "Speaker 1",
+      "text": "Great, I've photographed the south roof with red clay pantiles and the roof tile close-up. Is there a solar thermal system on the roof?"
+    },
+    {
+      "timeSeconds": 76.0,
+      "speaker": "Speaker 2",
+      "text": "No, there is no solar thermal system on the roof at all, everything comes from the gas boiler."
+    },
+    {
+      "timeSeconds": 87.0,
+      "speaker": "Speaker 1",
+      "text": "Looking at the meter cabinet in the hallway: modern white steel cabinet with digital eHZ meter 1EMH0088442211, SLS and surge protection installed, so no replacement needed."
+    },
+    {
+      "timeSeconds": 100.0,
+      "speaker": "Speaker 2",
+      "text": "By the way, we did plug in an 800-watt balcony solar system on the south terrace railing last summer, and the meter already shows a 2.8.0 feed-in reading, though I figured a plug-in kit doesn't count."
+    },
+    {
+      "timeSeconds": 115.0,
+      "speaker": "Speaker 1",
+      "text": "Good thing you mentioned it — balcony solar counts as an existing PV system for grid registration! Down in the boiler room, I photographed the gas boiler and the 200-litre hot water storage tank."
+    },
+    {
+      "timeSeconds": 127.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, our hot water comes from that hot water storage tank next to the gas boiler."
+    },
+    {
+      "timeSeconds": 136.0,
+      "speaker": "Speaker 1",
+      "text": "Let me measure the narrowest passage into the basement heating room: the cellar doorway is sixty-two centimetres wide and one seventy-eight high, and the winding cellar stairs are sixty-five centimetres wide."
+    },
+    {
+      "timeSeconds": 152.0,
+      "speaker": "Speaker 1",
+      "text": "That 62 cm doorway is very tight for a standard indoor heat pump unit — we'll flag that for our planning team right away."
+    }
+  ]
+}
