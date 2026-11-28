@@ -26,11 +26,11 @@ import { generateGeminiJson } from './gemini.ts';
 
 /**
  * Official German voices from Gradium (`GET /api/voices?include_catalog=true` + `gradium/phonon-voices`).
- * Default: `valerie` (`POGjiVFGry6yTV2R`, rank 1.0 flagship cloud voice).
+ * Selected by Yang after listening test (28.11.): `anton` (`3ZKKapPOvuWFcw9f`) with natural original spelling.
  */
 export const GRADIUM_GERMAN_VOICES: Readonly<Record<string, string>> = {
-  valerie: 'POGjiVFGry6yTV2R',
   anton: '3ZKKapPOvuWFcw9f',
+  valerie: 'POGjiVFGry6yTV2R',
   mats: 'Kf5m22mROozoMWj3',
   carlotta: 'KTGOT2zKx4qk7BbF',
   nele: '2A2fFf8SkDEJ8nzx',
@@ -40,35 +40,19 @@ export const GRADIUM_GERMAN_VOICES: Readonly<Record<string, string>> = {
 export function resolveGradiumVoiceId(configuredVoice: string): string {
   const clean = configuredVoice.trim();
   const mapped = GRADIUM_GERMAN_VOICES[clean.toLowerCase()];
-  return mapped ?? (clean || GRADIUM_GERMAN_VOICES.valerie);
+  return mapped ?? (clean || GRADIUM_GERMAN_VOICES.anton);
 }
 
 /**
  * Pre-TTS German pronunciation table (applied ONLY to the spoken string sent to Gradium TTS;
- * UI text remains untouched). Segments long technical compound nouns at morpheme boundaries
- * so Gradium's German Grapheme-to-Phoneme engine articulates clean glottal/syllable breaks.
+ * UI text remains untouched). With German voice `anton` + `rewrite_rules: "de", temp: 0.25`,
+ * full German compounds ("Zählerschrank", "Hausanschlusskasten", "Schraubsicherungen", "Wärmepumpe")
+ * sound best in natural original spelling — only technical acronyms (HAK, ÜSS, SLS) are expanded!
  */
 export const GERMAN_TTS_PRONUNCIATIONS: readonly [RegExp, string][] = [
-  [/\bZählerschränken\b/g, 'Zähler-Schränken'],
-  [/\bZählerschränke\b/g, 'Zähler-Schränke'],
-  [/\bZählerschranks\b/g, 'Zähler-Schranks'],
-  [/\bZählerschrank\b/g, 'Zähler-Schrank'],
-  [/\bZählertafel\b/g, 'Zähler-Tafel'],
-  [/\bHausanschlusskastens\b/g, 'Haus-Anschluss-Kastens'],
-  [/\bHausanschlusskästen\b/g, 'Haus-Anschluss-Kästen'],
-  [/\bHausanschlusskasten\b/g, 'Haus-Anschluss-Kasten'],
-  [/\bSchraubsicherungen\b/g, 'Schraub-Sicherungen'],
-  [/\bSchraubsicherung\b/g, 'Schraub-Sicherung'],
-  [/\bWärmepumpen\b/g, 'Wärme-Pumpen'],
-  [/\bWärmepumpe\b/g, 'Wärme-Pumpe'],
-  [/\bÜberspannungsschutz\b/g, 'Über-Spannungs-Schutz'],
-  [/\bWarmwasserspeicher\b/g, 'Warm-Wasser-Speicher'],
-  [/\bDurchlauferhitzer\b/g, 'Durchlauf-Erhitzer'],
-  [/\bHauptsicherungen\b/g, 'Haupt-Sicherungen'],
-  [/\bHauptsicherung\b/g, 'Haupt-Sicherung'],
-  [/\bHAK\b/g, 'Haus-Anschluss-Kasten'],
-  [/\bÜSS\b/g, 'Über-Spannungs-Schutz'],
-  [/\bSLS\b/g, 'S L S'],
+  [/(?<![\p{L}\p{N}])HAK(?![\p{L}\p{N}])/gu, 'Hausanschlusskasten'],
+  [/(?<![\p{L}\p{N}])ÜSS(?![\p{L}\p{N}])/gu, 'Überspannungsschutz'],
+  [/(?<![\p{L}\p{N}])SLS(?![\p{L}\p{N}])/gu, 'S L S'],
 ];
 
 export function applyGermanTtsPronunciation(uiText: string): string {

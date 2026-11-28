@@ -350,14 +350,14 @@ test('component box_2d guardrail keeps tight component boxes and marks oversized
   assert.equal(full.wholeImage, true);
 });
 
-test('German TTS pronunciation replacement applies only to spoken text while keeping UI string unchanged', () => {
+test('German TTS pronunciation replacement expands technical acronyms for Anton while keeping natural compound nouns and UI text intact', () => {
   const uiWarning =
-    'Achtung: Foto vom Hausanschlusskasten fehlt, und am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
+    'Achtung: HAK und ÜSS prüfen — am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
   const spoken = applyGermanTtsPronunciation(uiWarning);
-  assert.ok(uiWarning.includes('Zählerschrank'));
-  assert.ok(uiWarning.includes('Hausanschlusskasten'));
-  assert.ok(spoken.includes('Zähler-Schrank'));
-  assert.ok(spoken.includes('Haus-Anschluss-Kasten'));
-  assert.ok(spoken.includes('Schraub-Sicherungen'));
-  assert.ok(spoken.includes('Wärme-Pumpe'));
+  assert.ok(uiWarning.includes('HAK'));
+  assert.ok(spoken.includes('Hausanschlusskasten'));
+  assert.ok(spoken.includes('Überspannungsschutz'));
+  assert.ok(spoken.includes('Zählerschrank'));
+  assert.ok(spoken.includes('Schraubsicherungen'));
+  assert.ok(spoken.includes('Wärmepumpe'));
 });
