@@ -145,6 +145,8 @@ export type PhotoTriageItem = {
   qualityPassed: boolean;
   qualityIssues: ('blurry' | 'too_dark' | 'closed_cover' | 'obstructed')[];
   summary: string;
+  /** Optional tight bounding box [ymin,xmin,ymax,xmax] around the main component in this photo. */
+  focusBox2d?: BoundingBox2D;
 };
 
 export type HazardTag =
@@ -187,6 +189,8 @@ export type FieldEvidence =
       photoId: string;
       file: string;
       box_2d?: BoundingBox2D;
+      /** True when the observation refers to the whole photo (or an oversized >76% box was discarded). */
+      wholeImage?: boolean;
       observation?: string;
     }
   | {
@@ -206,6 +210,7 @@ export type GroundedEvidence = Evidence & {
   segmentId?: string;
   segmentIndex?: number;
   box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
   verbatimVerified?: boolean;
 };
 

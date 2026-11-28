@@ -65,7 +65,7 @@ export function getServerConfig(rootDir = process.cwd()): ServerPartnerConfig {
     geminiKey: forceMock ? null : geminiRaw,
     geminiModels: models,
     gradiumKey: forceMock ? null : process.env.GRADIUM_API_KEY?.trim() || null,
-    gradiumVoiceId: process.env.GRADIUM_VOICE_ID?.trim() || 'MxhgvuHuUER7qjmL',
+    gradiumVoiceId: process.env.GRADIUM_VOICE_ID?.trim() || 'POGjiVFGry6yTV2R',
     tavilyKey: forceMock ? null : process.env.TAVILY_API_KEY?.trim() || null,
     vonageKey: forceMock ? null : process.env.VONAGE_API_KEY?.trim() || null,
     vonageSecret: forceMock ? null : process.env.VONAGE_API_SECRET?.trim() || null,

@@ -24,6 +24,61 @@ import type {
 } from '../../src/pipeline/types.ts';
 import { generateGeminiJson } from './gemini.ts';
 
+/**
+ * Official German voices from Gradium (`GET /api/voices?include_catalog=true` + `gradium/phonon-voices`).
+ * Default: `valerie` (`POGjiVFGry6yTV2R`, rank 1.0 flagship cloud voice).
+ */
+export const GRADIUM_GERMAN_VOICES: Readonly<Record<string, string>> = {
+  valerie: 'POGjiVFGry6yTV2R',
+  anton: '3ZKKapPOvuWFcw9f',
+  mats: 'Kf5m22mROozoMWj3',
+  carlotta: 'KTGOT2zKx4qk7BbF',
+  nele: '2A2fFf8SkDEJ8nzx',
+  jule: 'MxhgvuHuUER7qjmL',
+};
+
+export function resolveGradiumVoiceId(configuredVoice: string): string {
+  const clean = configuredVoice.trim();
+  const mapped = GRADIUM_GERMAN_VOICES[clean.toLowerCase()];
+  return mapped ?? (clean || GRADIUM_GERMAN_VOICES.valerie);
+}
+
+/**
+ * Pre-TTS German pronunciation table (applied ONLY to the spoken string sent to Gradium TTS;
+ * UI text remains untouched). Segments long technical compound nouns at morpheme boundaries
+ * so Gradium's German Grapheme-to-Phoneme engine articulates clean glottal/syllable breaks.
+ */
+export const GERMAN_TTS_PRONUNCIATIONS: readonly [RegExp, string][] = [
+  [/\bZählerschränken\b/g, 'Zähler-Schränken'],
+  [/\bZählerschränke\b/g, 'Zähler-Schränke'],
+  [/\bZählerschranks\b/g, 'Zähler-Schranks'],
+  [/\bZählerschrank\b/g, 'Zähler-Schrank'],
+  [/\bZählertafel\b/g, 'Zähler-Tafel'],
+  [/\bHausanschlusskastens\b/g, 'Haus-Anschluss-Kastens'],
+  [/\bHausanschlusskästen\b/g, 'Haus-Anschluss-Kästen'],
+  [/\bHausanschlusskasten\b/g, 'Haus-Anschluss-Kasten'],
+  [/\bSchraubsicherungen\b/g, 'Schraub-Sicherungen'],
+  [/\bSchraubsicherung\b/g, 'Schraub-Sicherung'],
+  [/\bWärmepumpen\b/g, 'Wärme-Pumpen'],
+  [/\bWärmepumpe\b/g, 'Wärme-Pumpe'],
+  [/\bÜberspannungsschutz\b/g, 'Über-Spannungs-Schutz'],
+  [/\bWarmwasserspeicher\b/g, 'Warm-Wasser-Speicher'],
+  [/\bDurchlauferhitzer\b/g, 'Durchlauf-Erhitzer'],
+  [/\bHauptsicherungen\b/g, 'Haupt-Sicherungen'],
+  [/\bHauptsicherung\b/g, 'Haupt-Sicherung'],
+  [/\bHAK\b/g, 'Haus-Anschluss-Kasten'],
+  [/\bÜSS\b/g, 'Über-Spannungs-Schutz'],
+  [/\bSLS\b/g, 'S L S'],
+];
+
+export function applyGermanTtsPronunciation(uiText: string): string {
+  let spoken = uiText;
+  for (const [pattern, replacement] of GERMAN_TTS_PRONUNCIATIONS) {
+    spoken = spoken.replace(pattern, replacement);
+  }
+  return spoken;
+}
+
 function enforceWavCacheCap(cacheDir: string, maxEntries = 200): void {
   try {
     const entries = fs.readdirSync(cacheDir);
@@ -84,11 +139,15 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
     };
   }
 
+  const voiceId = resolveGradiumVoiceId(cfg.gradiumVoiceId);
+  const spokenText = applyGermanTtsPronunciation(text);
+  const ttsJsonConfig = { rewrite_rules: 'de', temp: 0.25 } as const;
+
   const cacheDir = path.resolve(process.cwd(), '.cache', 'gradium');
   fs.mkdirSync(cacheDir, { recursive: true });
   const hash = crypto
     .createHash('sha256')
-    .update(`${cfg.gradiumVoiceId}:${text}`)
+    .update(`v2:${voiceId}:de:t0.25:${spokenText}`)
     .digest('hex')
     .slice(0, 28);
   const cacheFile = path.resolve(cacheDir, `${hash}.wav`);
@@ -110,10 +169,12 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
     redirect: 'error',
     signal: AbortSignal.timeout(18000),
     body: JSON.stringify({
-      text,
-      voice_id: cfg.gradiumVoiceId,
+      text: spokenText,
+      voice_id: voiceId,
+      model_name: 'default',
       output_format: 'wav',
       only_audio: true,
+      json_config: ttsJsonConfig,
     }),
   });
 

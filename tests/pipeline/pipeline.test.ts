@@ -14,7 +14,13 @@ import {
   type GroundedEvidence,
   type SiteVisitPipelineResult,
 } from '../../src/pipeline/types.ts';
-import { enforceItemGuardrails, verifyQuoteIsVerbatim } from '../../src/pipeline/verifier.ts';
+import {
+  computeBox2dAreaRatio,
+  enforceItemGuardrails,
+  normalizeComponentBox2d,
+  verifyQuoteIsVerbatim,
+} from '../../src/pipeline/verifier.ts';
+import { applyGermanTtsPronunciation } from '../../server/partners/gradium.ts';
 
 test('verbatim quote verifier accepts exact substring and rejects hallucinated paraphrase', () => {
   const seg = {
@@ -326,4 +332,32 @@ test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE
     assert.ok(studio.items.length > 10);
     assert.ok(studio.risks.length >= 1);
   }
+});
+
+test('component box_2d guardrail keeps tight component boxes and marks oversized >76% frames as wholeImage', () => {
+  const tight = normalizeComponentBox2d([240, 290, 560, 710]);
+  assert.deepEqual(tight.box_2d, [240, 290, 560, 710]);
+  assert.equal(tight.wholeImage, undefined);
+  assert.ok(computeBox2dAreaRatio(tight.box_2d!) < 0.2);
+
+  // [60, 60, 940, 940] covers 77.4% of the image -> must be discarded as wholeImage!
+  const almostFull = normalizeComponentBox2d([60, 60, 940, 940]);
+  assert.equal(almostFull.box_2d, undefined);
+  assert.equal(almostFull.wholeImage, true);
+
+  const full = normalizeComponentBox2d([0, 0, 1000, 1000]);
+  assert.equal(full.box_2d, undefined);
+  assert.equal(full.wholeImage, true);
+});
+
+test('German TTS pronunciation replacement applies only to spoken text while keeping UI string unchanged', () => {
+  const uiWarning =
+    'Achtung: Foto vom Hausanschlusskasten fehlt, und am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
+  const spoken = applyGermanTtsPronunciation(uiWarning);
+  assert.ok(uiWarning.includes('Zählerschrank'));
+  assert.ok(uiWarning.includes('Hausanschlusskasten'));
+  assert.ok(spoken.includes('Zähler-Schrank'));
+  assert.ok(spoken.includes('Haus-Anschluss-Kasten'));
+  assert.ok(spoken.includes('Schraub-Sicherungen'));
+  assert.ok(spoken.includes('Wärme-Pumpe'));
 });
