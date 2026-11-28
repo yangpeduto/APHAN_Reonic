@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import type {
   BrainstormChecklistItem,
@@ -287,5 +289,26 @@ test('example photo matching: maps German and English photo items accurately, re
       evidenceMap,
     ),
     null,
+  );
+});
+
+test('detail manual input CSS isolation: never collides with .ap-manual-input flex-basis 180px in column layout', () => {
+  const uiDir = path.resolve(process.cwd(), 'src/components/ui-brainstorming');
+  const tsx = fs.readFileSync(path.join(uiDir, 'DetailItemManualAndExample.tsx'), 'utf8');
+  const detailCss = fs.readFileSync(path.join(uiDir, 'detailManualAndExample.css'), 'utf8');
+  const statesCss = fs.readFileSync(path.join(uiDir, 'visitCaseStates.css'), 'utf8');
+
+  assert.doesNotMatch(
+    tsx,
+    /className="ap-manual-input"/,
+    'DetailItemManualAndExample must use isolated .ap-detail-manual-input class',
+  );
+  assert.match(tsx, /className="ap-detail-manual-input"/);
+  assert.match(detailCss, /\.ap-detail-manual-input\s*\{[\s\S]*?flex:\s*0\s+0\s+auto;/);
+  assert.match(detailCss, /\.ap-detail-manual-input\s*\{[\s\S]*?height:\s*42px;/);
+  assert.doesNotMatch(
+    statesCss,
+    /^\s*\.ap-manual-input\s*\{/m,
+    'visitCaseStates.css must scope .ap-manual-input under .ap-manual-entry',
   );
 });
