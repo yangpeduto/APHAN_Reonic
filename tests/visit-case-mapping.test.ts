@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import tc03Snapshot from '../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
+import tc04Snapshot from '../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
+import { loadGroundTruthTestCases } from '../server/test-case-loader.ts';
+import { runSiteVisitPipeline } from '../src/pipeline/analyze.ts';
+import { PV_HEATPUMP_SCHEMA } from '../src/pipeline/schema.ts';
+import type { SiteVisitPipelineResult } from '../src/pipeline/types.ts';
+import {
+  BRAINSTORM_ZONES,
+  type BrainstormChecklistItem,
+  type VisitScopeTag,
+} from '../src/components/ui-brainstorming/brainstormingData.ts';
+import {
+  adaptPipelineResultForUi,
+  loadPipelineCaseForUi,
+} from '../src/components/ui-brainstorming/studioPipelineBridge.ts';
+import {
+  DEFAULT_APPOINTMENT,
+  WEEK_DAYS,
+  getAppointmentOpenCount,
+  getChecklistRowSubtitle,
+  getEmptyStageCopy,
+  isPhotoChecklistItem,
+  isSignatureItem,
+  pickInitialSelectedItem,
+  resolveConflictSources,
+} from '../src/components/ui-brainstorming/visitCaseHelpers.ts';
+
+const VALID_ZONE_IDS = new Set(BRAINSTORM_ZONES.map((z) => z.id));
+
+test('start-screen appointments map directly to real offline-capable TC-04 and TC-03 cases', () => {
+  const saturday = WEEK_DAYS.find((d) => d.id === 'sa-28');
+  assert.ok(saturday);
+  assert.equal(DEFAULT_APPOINTMENT.caseId, 'TC-04-hot-water-conflict');
+  const caseIds = saturday.appointments.map((a) => a.caseId);
+  assert.ok(caseIds.includes('TC-04-hot-water-conflict'));
+  assert.ok(caseIds.includes('TC-03-old-meter-cabinet'));
+  for (const appt of saturday.appointments) {
+    assert.deepEqual(appt.scopes, ['solar', 'heatpump']);
+  }
+});
+
+test('real TC-03 and TC-04 snapshots spread across all 4 UI zones without losing any item under PV+WP scopes', () => {
+  const scopes: VisitScopeTag[] = ['solar', 'heatpump'];
+
+  for (const [caseId, snapshot] of [
+    ['TC-03-old-meter-cabinet', tc03Snapshot],
+    ['TC-04-hot-water-conflict', tc04Snapshot],
+  ] as const) {
+    const mapped = adaptPipelineResultForUi(snapshot as unknown as SiteVisitPipelineResult, {
+      testCaseId: caseId,
+      isSnapshot: true,
+    });
+
+    assert.equal(mapped.items.length, 62, `${caseId} should expose all 62 visible items`);
+
+    const byZone = new Map<string, BrainstormChecklistItem[]>();
+    for (const item of mapped.items) {
+      assert.ok(
+        VALID_ZONE_IDS.has(item.zoneId),
+        `unexpected zone ${item.zoneId} for ${item.label}`,
+      );
+      assert.ok(
+        item.scopes.some((s) => scopes.includes(s)),
+        `item disappeared under PV+WP scopes: ${item.label}`,
+      );
+      const list = byZone.get(item.zoneId) ?? [];
+      list.push(item);
+      byZone.set(item.zoneId, list);
+    }
+
+    assert.ok((byZone.get('dach')?.length ?? 0) >= 6, `${caseId}: dach populated`);
+    assert.ok((byZone.get('keller')?.length ?? 0) >= 20, `${caseId}: keller populated`);
+    assert.ok((byZone.get('wohnraum')?.length ?? 0) >= 10, `${caseId}: wohnraum populated`);
+    assert.ok((byZone.get('aussen')?.length ?? 0) >= 3, `${caseId}: aussen populated`);
+
+    // Tricky Reonic items must land in the semantically right zone (not fallback dach!)
+    const byLabel = (needle: string) =>
+      mapped.items.find((i) => i.label.toLowerCase().includes(needle));
+    assert.equal(byLabel('wall penetration, outside')?.zoneId, 'aussen');
+    assert.equal(byLabel('wall penetration, inside')?.zoneId, 'keller');
+    assert.equal(byLabel("consultant's signature")?.zoneId, 'wohnraum');
+    assert.equal(byLabel("customer's date of birth")?.zoneId, 'wohnraum');
+    assert.equal(byLabel('how is hot water supplied?')?.zoneId, 'keller');
+    assert.equal(byLabel('tile type')?.zoneId, 'dach');
+    assert.equal(byLabel('scaffolding area')?.zoneId, 'dach');
+
+    // Photo URLs must use the real testCaseId folder (not snapshot.visitId like tc-04-live)
+    const photoEvs = Object.values(mapped.evidenceMap).filter((ev) => ev.type === 'photo');
+    assert.ok(photoEvs.length >= 6);
+    for (const ev of photoEvs) {
+      assert.ok(
+        ev.customImageUrl?.startsWith(`/api/test-case-photo/${encodeURIComponent(caseId)}/`),
+        `bad photo URL: ${ev.customImageUrl}`,
+      );
+    }
+  }
+});
+
+test('built-in PV+WP pipeline output spreads cleanly across all 4 zones with zero dropped items', async () => {
+  const cases = loadGroundTruthTestCases();
+  const tc04 = cases.find((c) => c.id === 'TC-04-hot-water-conflict');
+  assert.ok(tc04);
+
+  const result = await runSiteVisitPipeline({
+    visitId: tc04.id,
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: tc04.photos,
+    transcript: tc04.transcript,
+  });
+  const mapped = adaptPipelineResultForUi(result, { testCaseId: tc04.id });
+  const zones = new Set(mapped.items.map((i) => i.zoneId));
+  assert.deepEqual([...zones].sort(), ['aussen', 'dach', 'keller', 'wohnraum']);
+
+  const sig = mapped.items.find((i) => i.id === 'visit_signature');
+  assert.ok(sig);
+  assert.equal(sig.zoneId, 'wohnraum');
+  assert.equal(isSignatureItem(sig), true);
+  assert.equal(isPhotoChecklistItem(sig), false);
+});
+
+test('row subtitles, empty stages, conflict sources, and initial item selection handle real data honestly', () => {
+  const tc04 = adaptPipelineResultForUi(tc04Snapshot as unknown as SiteVisitPipelineResult, {
+    testCaseId: 'TC-04-hot-water-conflict',
+    isSnapshot: true,
+  });
+  const tc03 = adaptPipelineResultForUi(tc03Snapshot as unknown as SiteVisitPipelineResult, {
+    testCaseId: 'TC-03-old-meter-cabinet',
+    isSnapshot: true,
+  });
+
+  // TC-04 picks the conflict item first and resolves both real sources
+  const tc04Initial = pickInitialSelectedItem(tc04.items, tc04.risks, ['solar', 'heatpump']);
+  assert.ok(tc04Initial);
+  assert.equal(tc04Initial.status, 'conflict');
+  const sources = resolveConflictSources(tc04Initial, tc04.evidenceMap);
+  assert.match(sources.photoSourceLabel, /04_gas_boiler_with_hot_water_tank\.jpg/);
+  assert.equal(sources.photoValue, 'Hot water storage tank');
+  assert.match(sources.transcriptSourceLabel, /01:59/);
+  assert.equal(sources.transcriptValue, 'Instantaneous water heater');
+  assert.ok(sources.transcriptDetail?.includes('instantaneous water heater'));
+
+  // TC-03 picks the high-risk meter cabinet item first and shows EUR risk even when filled
+  const tc03Initial = pickInitialSelectedItem(tc03.items, tc03.risks, ['solar', 'heatpump']);
+  assert.ok(tc03Initial);
+  const meterRisk = tc03.risks.find((r) => r.relatedItemId === tc03Initial.id);
+  assert.ok(meterRisk);
+  assert.match(getChecklistRowSubtitle(tc03Initial, meterRisk), /2\.500 – 4\.500 €/);
+
+  // Non-photo missing Freetext item must say "Angabe fehlt", NOT "Foto fehlt"
+  const missingText = tc04.items.find((i) => i.status === 'missing' && i.itemType === 'Freetext');
+  assert.ok(missingText, 'expected non-photo missing item in TC-04 snapshot');
+  assert.equal(isPhotoChecklistItem(missingText), false);
+  assert.equal(getChecklistRowSubtitle(missingText), 'Angabe fehlt');
+  assert.equal(getEmptyStageCopy(missingText).kind, 'field');
+
+  // Photo missing item says "Foto fehlt"
+  const missingPhoto = tc04.items.find((i) => i.status === 'missing' && i.itemType === 'Image');
+  assert.ok(missingPhoto);
+  assert.equal(isPhotoChecklistItem(missingPhoto), true);
+  assert.equal(getChecklistRowSubtitle(missingPhoto), 'Foto fehlt');
+  assert.equal(getEmptyStageCopy(missingPhoto).kind, 'photo');
+
+  // Signature item clearly states manual signature requirement
+  const sig = tc04.items.find((i) => i.itemType === 'Signature');
+  assert.ok(sig);
+  assert.equal(getChecklistRowSubtitle(sig), 'Unterschrift manuell erforderlich');
+  assert.equal(getEmptyStageCopy(sig).kind, 'signature');
+
+  // Open count matches actual non-filled items
+  assert.equal(
+    getAppointmentOpenCount(tc04.items, ['solar', 'heatpump']),
+    tc04.items.filter((i) => i.status !== 'filled').length,
+  );
+});
+
+test('loadPipelineCaseForUi falls back honestly to bundled snapshot when /api fails and rejects unknown offline cases', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error('connect ECONNREFUSED');
+  }) as typeof fetch;
+
+  try {
+    const fallback = await loadPipelineCaseForUi({ testCaseId: 'TC-04-hot-water-conflict' });
+    assert.equal(fallback.isSnapshot, true);
+    assert.match(fallback.sourceLabel, /Snapshot/);
+    assert.match(fallback.sourceLabel, /TC-04/);
+    const photoEv = Object.values(fallback.evidenceMap).find((e) => e.type === 'photo');
+    assert.ok(
+      photoEv?.customImageUrl?.startsWith('/api/test-case-photo/TC-04-hot-water-conflict/'),
+    );
+
+    await assert.rejects(
+      () => loadPipelineCaseForUi({ testCaseId: 'TC-02-asbestos-roof' }),
+      /Kein Offline-Snapshot hinterlegt/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

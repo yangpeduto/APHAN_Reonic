@@ -1,0 +1,304 @@
+import {
+  formatEurRange,
+  type BrainstormChecklistItem,
+  type BrainstormEvidence,
+  type BrainstormRisk,
+  type VisitScopeTag,
+} from './brainstormingData.ts';
+
+export type FieldAppointment = {
+  id: string;
+  customerName: string;
+  address: string;
+  visitReason: string;
+  scopes: VisitScopeTag[];
+  time: string;
+  caseId?: string;
+  featured?: boolean;
+};
+
+export type WeekDayOption = {
+  id: string;
+  weekdayShort: string;
+  dayNumber: string;
+  fullDateLabel: string;
+  appointments: FieldAppointment[];
+};
+
+export const DEFAULT_APPOINTMENT: FieldAppointment = {
+  id: 'appt-berger',
+  time: '10:30',
+  customerName: 'Frau Berger',
+  address: 'Lindenstraße 12',
+  visitReason: 'PV & Wärmepumpe · Widerspruch prüfen',
+  scopes: ['solar', 'heatpump'],
+  caseId: 'TC-04-hot-water-conflict',
+  featured: true,
+};
+
+export const WEEK_DAYS: WeekDayOption[] = [
+  {
+    id: 'mo-23',
+    weekdayShort: 'Mo',
+    dayNumber: '23',
+    fullDateLabel: 'Montag, 23. November',
+    appointments: [],
+  },
+  {
+    id: 'di-24',
+    weekdayShort: 'Di',
+    dayNumber: '24',
+    fullDateLabel: 'Dienstag, 24. November',
+    appointments: [],
+  },
+  {
+    id: 'mi-25',
+    weekdayShort: 'Mi',
+    dayNumber: '25',
+    fullDateLabel: 'Mittwoch, 25. November',
+    appointments: [],
+  },
+  {
+    id: 'do-26',
+    weekdayShort: 'Do',
+    dayNumber: '26',
+    fullDateLabel: 'Donnerstag, 26. November',
+    appointments: [],
+  },
+  {
+    id: 'fr-27',
+    weekdayShort: 'Fr',
+    dayNumber: '27',
+    fullDateLabel: 'Freitag, 27. November',
+    appointments: [],
+  },
+  {
+    id: 'sa-28',
+    weekdayShort: 'Sa',
+    dayNumber: '28',
+    fullDateLabel: 'Samstag, 28. November',
+    appointments: [
+      DEFAULT_APPOINTMENT,
+      {
+        id: 'appt-weber',
+        time: '13:00',
+        customerName: 'Herr Weber',
+        address: 'Gartenweg 8',
+        visitReason: 'PV, WP & Wallbox · Zählerschrank',
+        scopes: ['solar', 'heatpump'],
+        caseId: 'TC-03-old-meter-cabinet',
+      },
+    ],
+  },
+  {
+    id: 'so-29',
+    weekdayShort: 'So',
+    dayNumber: '29',
+    fullDateLabel: 'Sonntag, 29. November',
+    appointments: [],
+  },
+];
+
+export const DEFAULT_DAY_ID = 'sa-28';
+
+/** Splits "PV & Wärmepumpe · Widerspruch prüfen" into the visit type and its status chip. */
+export function splitVisitReason(visitReason: string): { kind: string; status?: string } {
+  const separatorIndex = visitReason.lastIndexOf(' · ');
+  if (separatorIndex === -1) return { kind: visitReason };
+  return {
+    kind: visitReason.slice(0, separatorIndex),
+    status: visitReason.slice(separatorIndex + 3),
+  };
+}
+
+const DEMO_PHOTO_SLOT_IDS = new Set([
+  'hak-photo',
+  'outdoor-location',
+  'nameplate',
+  'meter-cabinet',
+  'roof-main',
+  'roof-garage',
+]);
+
+export function isSignatureItem(item: BrainstormChecklistItem): boolean {
+  if (item.itemType === 'Signature') return true;
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  return s.includes('signature') || s.includes('unterschrift');
+}
+
+export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
+  if (isSignatureItem(item)) return false;
+  if (item.itemType === 'Image') return true;
+  if (item.itemType) return false;
+  if (DEMO_PHOTO_SLOT_IDS.has(item.id)) return true;
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  return (
+    s.startsWith('photo_') ||
+    s.startsWith('photos_') ||
+    /\bphotos?\b/.test(s) ||
+    /\bfotos?\b/.test(s) ||
+    s.includes('scaffolding area') ||
+    s.includes('wall penetration') ||
+    s.includes('location of the new heat pump') ||
+    s.includes('heat pump location outdoors')
+  );
+}
+
+export function getChecklistRowSubtitle(
+  item: BrainstormChecklistItem,
+  risk?: BrainstormRisk,
+  pendingAnswer?: { answer: string },
+): string {
+  if (pendingAnswer) {
+    return `${pendingAnswer.answer} · OK offen`;
+  }
+  if (isSignatureItem(item) && item.status !== 'filled') {
+    return 'Unterschrift manuell erforderlich';
+  }
+  if (item.status === 'conflict') {
+    return risk
+      ? `Widerspruch · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
+      : 'Widerspruch · Foto vs. Gespräch';
+  }
+  if (item.status === 'missing') {
+    const base = isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Angabe fehlt';
+    return risk ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}` : base;
+  }
+  if (item.status === 'needs_human') {
+    return risk
+      ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
+      : item.shortValue || 'Manuell prüfen';
+  }
+  if (risk) {
+    const val = item.shortValue || item.value.join(', ') || 'Belegt';
+    return `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
+  }
+  return item.shortValue || item.value.join(', ') || 'Belegt';
+}
+
+export function getEmptyStageCopy(item: BrainstormChecklistItem): {
+  kind: 'signature' | 'photo' | 'field';
+  title: string;
+  description: string;
+} {
+  if (isSignatureItem(item)) {
+    return {
+      kind: 'signature',
+      title: 'Unterschrift manuell erforderlich',
+      description: 'Signaturen werden niemals automatisch von der KI gesetzt.',
+    };
+  }
+  if (isPhotoChecklistItem(item)) {
+    return {
+      kind: 'photo',
+      title: 'Noch kein Foto',
+      description: 'Ohne Beleg wird nichts geschätzt.',
+    };
+  }
+  return {
+    kind: 'field',
+    title: 'Noch kein Beleg',
+    description: 'Ohne Foto- oder Gesprächsquelle bleibt dieses Feld offen.',
+  };
+}
+
+export function getAppointmentOpenCount(
+  items: BrainstormChecklistItem[],
+  scopes: VisitScopeTag[],
+): number {
+  const effectiveScopes: VisitScopeTag[] = scopes.length > 0 ? scopes : ['solar', 'heatpump'];
+  const scoped = items.filter((item) => item.scopes.some((s) => effectiveScopes.includes(s)));
+  const relevant = scoped.length > 0 ? scoped : items;
+  return relevant.filter((item) => item.status !== 'filled').length;
+}
+
+export function pickInitialSelectedItem(
+  items: BrainstormChecklistItem[],
+  risks: BrainstormRisk[],
+  scopes: VisitScopeTag[],
+): BrainstormChecklistItem | undefined {
+  const effectiveScopes: VisitScopeTag[] = scopes.length > 0 ? scopes : ['solar', 'heatpump'];
+  const scoped = items.filter((item) => item.scopes.some((s) => effectiveScopes.includes(s)));
+  const pool = scoped.length > 0 ? scoped : items;
+  if (pool.length === 0) return undefined;
+
+  const conflictItem = pool.find((item) => item.status === 'conflict');
+  if (conflictItem) return conflictItem;
+
+  const highRiskIds = new Set(
+    risks.filter((r) => r.severity === 'high').map((r) => r.relatedItemId),
+  );
+  const highRiskItem = pool.find((item) => highRiskIds.has(item.id));
+  if (highRiskItem) return highRiskItem;
+
+  const anyRiskIds = new Set(risks.map((r) => r.relatedItemId));
+  const riskItem = pool.find((item) => anyRiskIds.has(item.id));
+  if (riskItem) return riskItem;
+
+  const photoBacked = pool.find((item) => item.evidenceIds.length > 0);
+  if (photoBacked) return photoBacked;
+
+  return pool[0];
+}
+
+export type ResolvedConflictSources = {
+  photoSourceLabel: string;
+  photoValue: string;
+  photoDetail?: string;
+  transcriptSourceLabel: string;
+  transcriptValue: string;
+  transcriptDetail?: string;
+};
+
+function cleanPhotoTitle(ev: BrainstormEvidence): { fileLabel: string; observation?: string } {
+  const raw = ev.title || ev.slotLabel;
+  const dashIdx = raw.indexOf('—');
+  if (dashIdx > 0) {
+    return {
+      fileLabel: raw.slice(0, dashIdx).trim(),
+      observation: raw.slice(dashIdx + 1).trim() || undefined,
+    };
+  }
+  return { fileLabel: ev.slotLabel || raw, observation: ev.boxLabel };
+}
+
+export function resolveConflictSources(
+  item: BrainstormChecklistItem,
+  evidenceMap: Record<string, BrainstormEvidence>,
+): ResolvedConflictSources {
+  const evidences = item.evidenceIds
+    .map((id) => evidenceMap[id])
+    .filter((ev): ev is BrainstormEvidence => Boolean(ev));
+  const photoEv = evidences.find((ev) => ev.type === 'photo');
+  const transcriptEv = evidences.find((ev) => ev.type === 'transcript');
+
+  const photoMeta = photoEv ? cleanPhotoTitle(photoEv) : undefined;
+  const photoSourceLabel = photoMeta ? `Foto · ${photoMeta.fileLabel}` : 'Foto-Beleg';
+
+  const transcriptSourceLabel = transcriptEv
+    ? `Gespräch · ${transcriptEv.timestamp ?? transcriptEv.slotLabel.replace(/^Ton\s*/i, '')}${transcriptEv.speaker ? ` (${transcriptEv.speaker})` : ''}`
+    : 'Gesprächs-Zitat';
+
+  return {
+    photoSourceLabel,
+    photoValue: item.photoProposal || item.value[0] || 'Foto-Befund',
+    photoDetail: photoMeta?.observation,
+    transcriptSourceLabel,
+    transcriptValue: item.transcriptProposal || item.value[1] || 'Gesprächsaussage',
+    transcriptDetail: transcriptEv?.excerpt,
+  };
+}
+
+export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
+  if (ev.type === 'transcript') {
+    const time = ev.timestamp || ev.slotLabel.replace(/^Ton\s*·?\s*/i, '');
+    return `Ton ${time}`;
+  }
+  const slotMatch = ev.slotLabel.match(/^Foto\s*(\d+)/i);
+  const photoNum = slotMatch ? `Foto ${slotMatch[1]}` : 'Foto';
+  const rawName = (ev.title.split('—')[0] ?? '').trim().replace(/\.(jpe?g|png|webp)$/i, '');
+  const shortName = rawName.replace(/^\d+_/, '').replace(/_/g, ' ').trim();
+  if (!shortName) return ev.slotLabel;
+  const compact = shortName.length > 18 ? `${shortName.slice(0, 17)}…` : shortName;
+  return `${photoNum} · ${compact}`;
+}
