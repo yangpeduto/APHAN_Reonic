@@ -390,12 +390,12 @@ export function getQuestionCardState(
 
   const openPhotos = ordered.filter((item) => isPhotoOnlyItem(item));
   if (openPhotos.length > 0) {
-    const count = openPhotos.length;
     return {
       kind: 'photos_only',
-      eyebrow: 'Offene Fotos',
-      headline: count === 1 ? 'Noch 1 Foto offen' : `Noch ${count} Fotos offen`,
-      subline: 'Unten über Kamera aufnehmen',
+      // This card is about the conversation. Open photos are visible in the checklist;
+      // asking for them here reads like a question to the customer and makes no sense.
+      eyebrow: 'Gespräch',
+      headline: 'Alle Fragen geklärt',
       item: openPhotos[0],
     };
   }
