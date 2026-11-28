@@ -78,6 +78,7 @@ import {
   loadPipelineCaseForUi,
 } from './studioPipelineBridge';
 import { useVisitPersistence } from './useVisitPersistence';
+import { deleteVisitRecording } from './visitRecordingStore';
 import {
   formatEvidencePillLabel,
   getAppointmentOpenCount,
@@ -89,6 +90,7 @@ import {
   resolveConflictSources,
 } from './visitCaseHelpers';
 import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
+import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -481,6 +483,8 @@ export function AphanFieldStudio({
     onNotify: notify,
   });
 
+  const recordingPlayer = useVisitRecordingPlayer(activeAppointment.id, voiceCopilot.recording);
+
   // Add newly merged persisted fields to StudioVisitSnapshot (visitStateStore.ts), here, and in apply().
   const visitPersistence = useVisitPersistence({
     snapshot: {
@@ -560,13 +564,20 @@ export function AphanFieldStudio({
     scopedItems[0] ??
     items[0];
   const relatedRisk = risks.find((r) => r.relatedItemId === selectedItem?.id);
-  const activeEvidence: BrainstormEvidence | undefined = selectedItem?.evidenceIds.includes(
-    activeEvidenceId,
-  )
-    ? evidenceMap[activeEvidenceId]
-    : selectedItem?.evidenceIds[0]
-      ? evidenceMap[selectedItem.evidenceIds[0]]
-      : undefined;
+  // The passage behind an answer that still waits for OK is not linked to the point yet,
+  // but must open when the consultant taps its source line.
+  const isPendingAnswerEvidence = pendingAnswers.some(
+    (p) =>
+      p.visitId === activeAppointment.id &&
+      p.itemId === selectedItem?.id &&
+      p.evidenceId === activeEvidenceId,
+  );
+  const activeEvidence: BrainstormEvidence | undefined =
+    selectedItem?.evidenceIds.includes(activeEvidenceId) || isPendingAnswerEvidence
+      ? evidenceMap[activeEvidenceId]
+      : selectedItem?.evidenceIds[0]
+        ? evidenceMap[selectedItem.evidenceIds[0]]
+        : undefined;
 
   const activeCapture = localCaptures.find((c) => c.id === activeCaptureId);
 
@@ -1384,7 +1395,14 @@ export function AphanFieldStudio({
                   type="button"
                   onClick={() => {
                     voiceCopilot.stopListening();
-                    void visitPersistence.clearAndReset();
+                    // The reset also removes the stored conversation recordings of every visit.
+                    const visitIds = new Set([
+                      activeAppointment.id,
+                      ...Object.keys(visitStatesRef.current),
+                    ]);
+                    void Promise.allSettled(
+                      [...visitIds].map((id) => deleteVisitRecording(id)),
+                    ).then(() => visitPersistence.clearAndReset());
                   }}
                 >
                   Lokale Daten löschen
@@ -1702,6 +1720,12 @@ export function AphanFieldStudio({
                   </button>
                 </div>
 
+                <VisitRecordingRow
+                  recording={voiceCopilot.recording}
+                  player={recordingPlayer}
+                  visitLabel={activeAppointment.customerName}
+                />
+
                 <div className="ap-list" ref={listRef}>
                   {caseLoading ? (
                     <VisitLoadingState caseLabel={activeAppointment.customerName} />
@@ -1960,6 +1984,11 @@ export function AphanFieldStudio({
                       <span>Wörtliches Zitat · {activeEvidence.speaker}</span>
                     </div>
                     <blockquote>{activeEvidence.excerpt}</blockquote>
+                    <QuoteAudioControl
+                      evidence={activeEvidence}
+                      recording={voiceCopilot.recording}
+                      player={recordingPlayer}
+                    />
                   </div>
                 ) : (
                   (() => {
