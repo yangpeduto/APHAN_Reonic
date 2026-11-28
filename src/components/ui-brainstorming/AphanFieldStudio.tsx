@@ -5,7 +5,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Film,
   FlaskConical,
   Mic,
   Monitor,
@@ -14,7 +13,6 @@ import {
   Smartphone,
   Sun,
   Tablet,
-  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -60,10 +58,10 @@ import {
   filesToInputPhotos,
   ingestVideoViaServer,
   runEvalViaServer,
-  speakBasementWarningViaServer,
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
+import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
 import {
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
@@ -89,6 +87,44 @@ type PendingSmsTicket = {
   targetMasked: string;
   demoCodeHint?: string;
 };
+
+type PerAppointmentVisitState = {
+  items: BrainstormChecklistItem[];
+  evidenceMap: Record<string, BrainstormEvidence>;
+  risks: BrainstormRisk[];
+  voiceNotes: InputTranscriptSegment[];
+  localCaptures: LocalCaptureItem[];
+  autoDetectedScopes: VisitScopeTag[];
+  dataSourceLabel: string;
+};
+
+const PHOTO_SLOT_ITEM_IDS = new Set([
+  'hak-photo',
+  'outdoor-location',
+  'nameplate',
+  'meter-cabinet',
+  'roof-main',
+  'roof-garage',
+]);
+
+function isCameraCapturableItem(item: BrainstormChecklistItem): boolean {
+  if (PHOTO_SLOT_ITEM_IDS.has(item.id)) return true;
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  if (s.includes('signature') || s.includes('unterschrift') || s.includes('date of birth')) {
+    return false;
+  }
+  return s.startsWith('photo_') || s.startsWith('photos_') || /\bfotos?\b/.test(s);
+}
+
+function isStrictPhotoOnlySlot(item: BrainstormChecklistItem): boolean {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  return (
+    item.id === 'hak-photo' ||
+    item.id === 'outdoor-location' ||
+    s.startsWith('photo_') ||
+    s.startsWith('photos_')
+  );
+}
 
 function buildInitialDemoItems(): BrainstormChecklistItem[] {
   return [
@@ -128,6 +164,8 @@ export function AphanFieldStudio({
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
   const [listFilter, setListFilter] = useState<'all' | 'open'>('all');
   const [evalOpen, setEvalOpen] = useState(false);
+  const [finishWarningOpen, setFinishWarningOpen] = useState(false);
+  const [completedAppointmentIds, setCompletedAppointmentIds] = useState<string[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string>('nameplate');
   const [activeEvidenceId, setActiveEvidenceId] = useState<string>('ev-photo-plate');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -135,7 +173,6 @@ export function AphanFieldStudio({
   const [online, setOnline] = useState(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [voiceNotes, setVoiceNotes] = useState<InputTranscriptSegment[]>([]);
-  const [showTranscriptLog, setShowTranscriptLog] = useState(false);
   const [simulatingVoice, setSimulatingVoice] = useState(false);
   const [autoDetectedScopes, setAutoDetectedScopes] = useState<VisitScopeTag[]>([]);
 
@@ -143,17 +180,24 @@ export function AphanFieldStudio({
   itemsRef.current = items;
   const evidenceMapRef = useRef<Record<string, BrainstormEvidence>>(evidenceMap);
   evidenceMapRef.current = evidenceMap;
+  const activeAppointmentIdRef = useRef<string>(activeAppointment.id);
+  activeAppointmentIdRef.current = activeAppointment.id;
+  const mobileDrawerOpenRef = useRef<boolean>(mobileDrawerOpen);
+  mobileDrawerOpenRef.current = mobileDrawerOpen;
+  const visitStatesRef = useRef<Record<string, PerAppointmentVisitState>>({});
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraSlotId, setCameraSlotId] = useState<string | undefined>(undefined);
+  const [cameraTour, setCameraTour] = useState(false);
+  const cameraOpenRef = useRef(false);
+  cameraOpenRef.current = cameraOpen;
+  const pipelineSyncPendingRef = useRef(false);
   const [liveEval, setLiveEval] = useState<EvalBenchmarkReport | null>(null);
   const [evalRunning, setEvalRunning] = useState(false);
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
   const [ingestedVideoPhotos, setIngestedVideoPhotos] = useState<InputPhoto[]>([]);
   const [ingestedVideoUrls, setIngestedVideoUrls] = useState<Record<string, string>>({});
-  const [speakingTts, setSpeakingTts] = useState(false);
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
-  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingOfflineVideosRef = useRef<File[]>([]);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
   const [toast, setToast] = useState('');
@@ -188,11 +232,9 @@ export function AphanFieldStudio({
 
   const isOffline = !online || simulatedOffline;
 
-  function applyEvaluatedVoiceTurn(turn: LiveTurnServerResponse): string[] {
-    if (!turn.segment) return [];
+  function applyEvaluatedVoiceTurn(targetVisitId: string, turn: LiveTurnServerResponse): string[] {
+    if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
-    const evId = `ev-${seg.id}`;
-    const firstQuote = turn.patches[0]?.verbatimQuote ?? seg.text.slice(0, 56);
 
     if (turn.detectedChecklist?.detectedScopes?.length) {
       setAutoDetectedScopes((prev) =>
@@ -211,29 +253,53 @@ export function AphanFieldStudio({
       },
     ]);
 
-    setEvidenceMap((prev) => ({
-      ...prev,
-      [evId]: {
-        id: evId,
-        type: 'transcript',
-        title: `${seg.speakerLabel} · Live-Gespräch (${turn.transcriptionMode})`,
-        slotLabel: `Ton ${seg.timestamp}`,
-        timestamp: seg.timestamp,
-        speaker: seg.speakerLabel,
-        excerpt: `„${seg.text}“`,
-        highlightPhrase: firstQuote,
-      },
-    }));
+    setEvidenceMap((prev) => {
+      const next = { ...prev };
+      if (turn.patches.length === 0) {
+        const fallbackEvId = `ev-${seg.id}`;
+        next[fallbackEvId] = {
+          id: fallbackEvId,
+          type: 'transcript',
+          title: `${seg.speakerLabel} · Live-Gespräch (${turn.transcriptionMode})`,
+          slotLabel: `Ton ${seg.timestamp}`,
+          timestamp: seg.timestamp,
+          speaker: seg.speakerLabel,
+          excerpt: `„${seg.text}“`,
+          highlightPhrase: seg.text.slice(0, 56),
+        };
+      } else {
+        for (const p of turn.patches) {
+          const itemEvId = `ev-${seg.id}-${p.itemId}`;
+          next[itemEvId] = {
+            id: itemEvId,
+            type: 'transcript',
+            title: `${seg.speakerLabel} · Live-Gespräch (${turn.transcriptionMode})`,
+            slotLabel: `Ton ${seg.timestamp}`,
+            timestamp: seg.timestamp,
+            speaker: seg.speakerLabel,
+            excerpt: `„${seg.text}“`,
+            highlightPhrase: p.verbatimQuote,
+          };
+        }
+      }
+      evidenceMapRef.current = next;
+      return next;
+    });
 
-    if (turn.risks.length > 0) {
+    if (turn.risks.length > 0 || turn.patches.length > 0) {
+      const resolvedCleanItemIds = new Set(
+        turn.patches
+          .filter((p) => p.nextStatus === 'filled' && !p.protectedHumanEdit)
+          .map((p) => p.itemId),
+      );
       setRisks((prev) => {
-        const next = [...prev];
+        let next = prev.filter((r) => !resolvedCleanItemIds.has(r.relatedItemId));
         for (const r of turn.risks) {
           const idx = next.findIndex(
             (existing) => existing.id === r.id || existing.relatedItemId === r.relatedItemId,
           );
           if (idx >= 0) next[idx] = r;
-          else next.unshift(r);
+          else next = [r, ...next];
         }
         return next;
       });
@@ -256,60 +322,60 @@ export function AphanFieldStudio({
         }
       }
 
-      setItems((prev) =>
-        prev.map((it) => {
-          const patch = turn.patches.find((p) => p.itemId === it.id);
-          if (!patch) return it;
+      const nextItems = itemsRef.current.map((it) => {
+        const patch = turn.patches.find((p) => p.itemId === it.id);
+        if (!patch) return it;
+        const itemEvId = `ev-${seg.id}-${it.id}`;
 
-          const hasPhoto = it.evidenceIds.some(
-            (id) => evidenceMapRef.current[id]?.type === 'photo',
-          );
-          const nextEvidenceIds =
-            patch.nextStatus === 'conflict' && hasPhoto
-              ? [...it.evidenceIds.filter((id) => id !== evId), evId]
-              : [evId, ...it.evidenceIds.filter((id) => id !== evId)];
+        const hasPhoto = it.evidenceIds.some((id) => evidenceMapRef.current[id]?.type === 'photo');
+        const nextEvidenceIds =
+          patch.nextStatus === 'conflict' && hasPhoto
+            ? [...it.evidenceIds.filter((id) => id !== itemEvId), itemEvId]
+            : [itemEvId, ...it.evidenceIds.filter((id) => id !== itemEvId)];
 
-          if (patch.protectedHumanEdit || it.humanEdited) {
-            return {
-              ...it,
-              evidenceIds: nextEvidenceIds,
-              note: patch.note,
-            };
-          }
+        if (patch.protectedHumanEdit || it.humanEdited) {
+          return {
+            ...it,
+            evidenceIds: nextEvidenceIds,
+            note: patch.note,
+          };
+        }
 
-          if (patch.photoStillRequired) {
-            return {
-              ...it,
-              status: patch.nextStatus,
-              shortValue: patch.shortValue,
-              evidenceIds: nextEvidenceIds,
-              note: patch.note,
-            };
-          }
-
-          const preservedPhotoProposal =
-            it.photoProposal || (hasPhoto ? it.value.join(', ') : undefined);
-
+        if (patch.photoStillRequired) {
           return {
             ...it,
             status: patch.nextStatus,
             shortValue: patch.shortValue,
-            value:
-              patch.nextStatus === 'conflict' && preservedPhotoProposal
-                ? [preservedPhotoProposal, patch.proposedValue]
-                : [patch.proposedValue],
             evidenceIds: nextEvidenceIds,
-            photoProposal: preservedPhotoProposal,
-            transcriptProposal: patch.transcriptProposal ?? patch.proposedValue,
             note: patch.note,
           };
-        }),
-      );
+        }
+
+        const preservedPhotoProposal =
+          it.photoProposal || (hasPhoto ? it.value.join(', ') : undefined);
+
+        return {
+          ...it,
+          status: patch.nextStatus,
+          shortValue: patch.shortValue,
+          value:
+            patch.nextStatus === 'conflict' && preservedPhotoProposal
+              ? [preservedPhotoProposal, patch.proposedValue]
+              : [patch.proposedValue],
+          evidenceIds: nextEvidenceIds,
+          photoProposal: preservedPhotoProposal,
+          transcriptProposal: patch.transcriptProposal ?? patch.proposedValue,
+          note: patch.note,
+        };
+      });
+
+      itemsRef.current = nextItems;
+      setItems(nextItems);
 
       const firstPatchedId = turn.patches[0]?.itemId;
-      if (firstPatchedId) {
+      if (firstPatchedId && !mobileDrawerOpenRef.current) {
         setSelectedItemId(firstPatchedId);
-        setActiveEvidenceId(evId);
+        setActiveEvidenceId(`ev-${seg.id}-${firstPatchedId}`);
       }
       setDataSourceLabel(
         turn.detectedChecklist?.label
@@ -341,6 +407,7 @@ export function AphanFieldStudio({
           status: it.status,
           value: it.value,
           hasPhotoEvidence: Boolean(photoEv),
+          requiresPhoto: isStrictPhotoOnlySlot(it),
           photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
           humanEdited: it.humanEdited,
         };
@@ -392,10 +459,14 @@ export function AphanFieldStudio({
 
   const activeCapture = localCaptures.find((c) => c.id === activeCaptureId);
 
-  const nextOpenQuestion =
-    scopedItems.find((i) => i.status === 'conflict') ??
-    scopedItems.find((i) => i.status === 'missing') ??
-    scopedItems.find((i) => i.status === 'needs_human');
+  const orderedOpenQuestions = useMemo(
+    () => getOrderedOpenQuestions(scopedItems, activeZone),
+    [scopedItems, activeZone],
+  );
+  const nextOpenQuestion = orderedOpenQuestions[0];
+  const nextQuestionHeadline = nextOpenQuestion
+    ? formatConciseQuestion(nextOpenQuestion)
+    : 'Alle Punkte mit Originalbeleg verknüpft';
 
   const openCount = scopedItems.filter((i) => i.status !== 'filled').length;
 
@@ -415,16 +486,10 @@ export function AphanFieldStudio({
   }, [items]);
   const activeDay = WEEK_DAYS.find((day) => day.id === selectedDayId) ?? WEEK_DAYS[5];
 
-  // Camera slots built directly from the active checklist so the user sees what to photograph inside the viewfinder!
+  // Camera slots built directly from photo-capable checklist items (never hiding hak-photo after spoken notes!)
   const cameraTargetSlots = useMemo<CameraTargetSlot[]>(() => {
     const zoneTitleById = Object.fromEntries(BRAINSTORM_ZONES.map((z) => [z.id, z.title]));
-    const candidates = scopedItems.filter((it) => {
-      if (it.id === 'heat-distribution') return false;
-      const hasOnlyAudio =
-        it.evidenceIds.length > 0 &&
-        it.evidenceIds.every((evId) => evidenceMap[evId]?.type === 'transcript');
-      return !hasOnlyAudio;
-    });
+    const candidates = scopedItems.filter(isCameraCapturableItem);
 
     // Sort missing/open items first so the guided camera starts right where work is open
     const sorted = [...candidates].sort((a, b) => {
@@ -453,15 +518,51 @@ export function AphanFieldStudio({
       cameraTargetSlots.find((s) => s.id === selectedItem?.id)?.id ||
       cameraTargetSlots[0]?.id;
     setCameraSlotId(target);
+    setCameraTour(false);
     setCameraOpen(true);
   }
+
+  // Office test: test-case photos run through the viewfinder, each frame is checked live.
+  function openLiveCheckTour() {
+    if (isOffline) {
+      notify('Test-Rundgang braucht Verbindung — „Wieder online“ wählen');
+      return;
+    }
+    if (!cameraTargetSlots.length) return;
+    setCameraSlotId(
+      cameraTargetSlots.find((s) => s.status !== 'filled')?.id ?? cameraTargetSlots[0].id,
+    );
+    setCameraTour(true);
+    setCameraOpen(true);
+  }
+
+  // Camera closed: analyse everything that was captured while it was open, in one go.
+  useEffect(() => {
+    if (cameraOpen || !pipelineSyncPendingRef.current) return;
+    pipelineSyncPendingRef.current = false;
+    void runAutoPipelineSync(localCaptures, voiceNotes, items);
+  }, [cameraOpen]);
+
+  // Back online: automatically ingest any videos recorded while offline in the cellar.
+  useEffect(() => {
+    if (isOffline || pipelineBusy || pendingOfflineVideosRef.current.length === 0) return;
+    const nextVideo = pendingOfflineVideosRef.current.shift();
+    if (nextVideo) {
+      void handleFiles([nextVideo]);
+    }
+  }, [isOffline, pipelineBusy]);
 
   async function runAutoPipelineSync(
     nextCaptures: LocalCaptureItem[],
     nextNotes: InputTranscriptSegment[],
-    currentChecklist: BrainstormChecklistItem[],
+    _currentChecklist: BrainstormChecklistItem[],
   ) {
     if (isOffline || pipelineBusy) return;
+    if (cameraOpenRef.current) {
+      pipelineSyncPendingRef.current = true;
+      return;
+    }
+    const reqAppointmentId = activeAppointmentIdRef.current;
     const goodCaptures = nextCaptures.filter((c) => c.report.status === 'good');
     const files = goodCaptures.map((c) => c.file);
     if (!files.length) return;
@@ -474,13 +575,26 @@ export function AphanFieldStudio({
         files,
         localUrlsByFileName,
         transcriptNotes: nextNotes,
-        visitId: activeAppointment.id,
-        currentItems: currentChecklist,
+        visitId: reqAppointmentId,
+        currentItems: itemsRef.current,
       });
 
-      setItems(mapped.items);
+      if (activeAppointmentIdRef.current !== reqAppointmentId) return;
+
+      setItems((prev) => {
+        const liveEdited = new Map(prev.filter((i) => i.humanEdited).map((i) => [i.id, i]));
+        return mapped.items.map((m) => liveEdited.get(m.id) ?? m);
+      });
       setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
-      setRisks(mapped.risks);
+      setRisks((prev) => {
+        const merged = [...mapped.risks];
+        for (const r of prev) {
+          if (!merged.some((m) => m.id === r.id || m.relatedItemId === r.relatedItemId)) {
+            merged.push(r);
+          }
+        }
+        return merged;
+      });
       setDataSourceLabel(mapped.sourceLabel);
       setBackendConnected(true);
     } catch {
@@ -526,10 +640,44 @@ export function AphanFieldStudio({
     }
   }
 
+  function saveCurrentAppointmentSnapshot() {
+    visitStatesRef.current[activeAppointment.id] = {
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      risks,
+      voiceNotes,
+      localCaptures,
+      autoDetectedScopes,
+      dataSourceLabel,
+    };
+  }
+
   function openAppointment(appointment: FieldAppointment) {
+    voiceCopilot.stopListening();
+    saveCurrentAppointmentSnapshot();
+
+    const restored = visitStatesRef.current[appointment.id];
+    const targetItems = restored ? restored.items : buildInitialDemoItems();
+    const targetEvidence = restored ? restored.evidenceMap : INITIAL_EVIDENCE;
+    const targetRisks = restored ? restored.risks : INITIAL_RISKS;
+    const targetNotes = restored ? restored.voiceNotes : [];
+    const targetCaptures = restored ? restored.localCaptures : [];
+    const targetDetected = restored ? restored.autoDetectedScopes : [];
+    const targetLabel = restored ? restored.dataSourceLabel : 'Beispielfall';
+
+    setItems(targetItems);
+    itemsRef.current = targetItems;
+    setEvidenceMap(targetEvidence);
+    evidenceMapRef.current = targetEvidence;
+    setRisks(targetRisks);
+    setVoiceNotes(targetNotes);
+    setLocalCaptures(targetCaptures);
+    setAutoDetectedScopes(targetDetected);
+    setDataSourceLabel(targetLabel);
+
     const nextScopes: VisitScopeTag[] =
       appointment.scopes.length > 0 ? appointment.scopes : ['solar', 'heatpump'];
-    const nextScopedItems = items.filter((item) =>
+    const nextScopedItems = targetItems.filter((item) =>
       item.scopes.some((scopeTag) => nextScopes.includes(scopeTag)),
     );
     const preferredItem =
@@ -538,7 +686,7 @@ export function AphanFieldStudio({
       nextScopedItems[0];
 
     setActiveAppointment(appointment);
-    setAutoDetectedScopes([]);
+    activeAppointmentIdRef.current = appointment.id;
     setActiveZone('all');
     setListFilter('all');
     setActiveCaptureId(null);
@@ -563,45 +711,6 @@ export function AphanFieldStudio({
     }
   }
 
-  async function playBasementWarning() {
-    if (speakingTts) return;
-    setSpeakingTts(true);
-    try {
-      const missingLabels = scopedItems
-        .filter((i) => i.status === 'missing')
-        .slice(0, 2)
-        .map((i) => i.label);
-      const conflictOrWarn = scopedItems
-        .filter((i) => i.status === 'conflict' || i.status === 'needs_human')
-        .slice(0, 2)
-        .map((i) => i.label);
-
-      const parts: string[] = [];
-      if (missingLabels.length > 0) {
-        parts.push(`Pflichtaufnahme fehlt für ${missingLabels.join(' und ')}`);
-      }
-      if (conflictOrWarn.length > 0) {
-        parts.push(`bitte ${conflictOrWarn.join(' sowie ')} vor Abfahrt prüfen`);
-      }
-      const warningText =
-        parts.length > 0
-          ? `Achtung im Keller: ${parts.join(', ')}.`
-          : 'Alle Pflichtaufnahmen am Zählerschrank, Hausanschlusskasten und an der Wärmepumpe sind vollständig belegt.';
-
-      const dataUrl = await speakBasementWarningViaServer(warningText);
-      ttsAudioRef.current?.pause();
-      const audio = new Audio(dataUrl);
-      ttsAudioRef.current = audio;
-      await audio.play();
-      setBackendConnected(true);
-      notify('Warnansage (Stimme Anton) wird abgespielt');
-    } catch {
-      notify('Warnansage benötigt laufenden Backend-Server (`npm run server`)');
-    } finally {
-      setSpeakingTts(false);
-    }
-  }
-
   async function handleFiles(files: FileList | File[] | null, targetSlotId?: string) {
     if (!files || !files.length) return;
     const all = Array.from(files);
@@ -610,7 +719,9 @@ export function AphanFieldStudio({
 
     if (videos.length > 0) {
       if (isOffline) {
-        notify('Offline: Video-Zerlegung wartet auf Verbindung (`POST /api/video-ingest`)');
+        pendingOfflineVideosRef.current.push(...videos);
+        const queued = pendingOfflineVideosRef.current.length;
+        notify(`Video lokal gesichert (${queued}) — wird bei Verbindung automatisch ausgewertet`);
         return;
       }
       setPipelineBusy(true);
@@ -691,13 +802,15 @@ export function AphanFieldStudio({
     if (linkedItemId) {
       const evId = `ev-local-${first.id}`;
       const targetItem = items.find((it) => it.id === linkedItemId);
+      // Frames from the test tour or the no-camera demo image are never shown as site photos.
+      const isDemoImage = first.name.startsWith('demo-');
       setEvidenceMap((prev) => ({
         ...prev,
         [evId]: {
           id: evId,
           type: 'photo',
-          title: `Vor-Ort-Foto · ${targetItem?.label ?? first.name}`,
-          slotLabel: 'Kamera · Lokal',
+          title: `${isDemoImage ? 'Demo-Testbild' : 'Vor-Ort-Foto'} · ${targetItem?.label ?? first.name}`,
+          slotLabel: isDemoImage ? 'Demo · Testbild' : 'Kamera · Lokal',
           customImageUrl: first.url,
           boxLabel: `${targetItem?.label ?? 'Aufnahme'} · Lokal geprüft (scharf)`,
           boxTone: 'ok',
@@ -711,10 +824,14 @@ export function AphanFieldStudio({
           return {
             ...it,
             status: 'filled' as const,
-            shortValue: 'Foto aufgenommen (lokal geprüft)',
+            shortValue: isDemoImage
+              ? 'Demo-Testbild (lokal geprüft)'
+              : 'Foto aufgenommen (lokal geprüft)',
             value: [`${it.label} fotografiert`],
             evidenceIds: updatedEvidenceIds,
-            note: 'Vor-Ort-Aufnahme hat lokalen Helligkeits- & Schärfecheck bestanden.',
+            note: isDemoImage
+              ? 'Demo: Testbild statt Kamera. Lokaler Helligkeits- & Schärfecheck bestanden.'
+              : 'Vor-Ort-Aufnahme hat lokalen Helligkeits- & Schärfecheck bestanden.',
           };
         }
         return {
@@ -727,7 +844,7 @@ export function AphanFieldStudio({
       setActiveEvidenceId(evId);
       setActiveCaptureId(null);
       notify(
-        `Foto für „${targetItem?.label ?? 'Punkt'}“ gespeichert (scharf & hell · 0 KB offline geprüft)`,
+        `${isDemoImage ? 'Demo-Testbild' : 'Foto'} für „${targetItem?.label ?? 'Punkt'}“ gespeichert (scharf & hell · 0 KB offline geprüft)`,
       );
       void runAutoPipelineSync(mergedCaptures, voiceNotes, nextChecklist);
     } else {
@@ -853,6 +970,27 @@ export function AphanFieldStudio({
 
   const conflictPhotoChoice = selectedItem?.photoProposal || 'Warmwasserspeicher (300 l)';
   const conflictTranscriptChoice = selectedItem?.transcriptProposal || 'Durchlauferhitzer';
+  const openScopedItems = scopedItems.filter((i) => i.status !== 'filled');
+
+  function completeCurrentVisit() {
+    voiceCopilot.stopListening();
+    saveCurrentAppointmentSnapshot();
+    setCompletedAppointmentIds((prev) =>
+      prev.includes(activeAppointment.id) ? prev : [...prev, activeAppointment.id],
+    );
+    setFinishWarningOpen(false);
+    setMobileDrawerOpen(false);
+    setScreenView('appointments');
+    notify(`Hausbesuch „${activeAppointment.customerName}“ abgeschlossen`);
+  }
+
+  function handleFinishVisitClick() {
+    if (openCount > 0) {
+      setFinishWarningOpen(true);
+      return;
+    }
+    completeCurrentVisit();
+  }
 
   return (
     <div className={`ap-app ap-${variant}`} data-device={deviceView}>
@@ -950,6 +1088,9 @@ export function AphanFieldStudio({
                 >
                   {simulatingVoice ? 'Gespräch läuft …' : 'Live-Gespräch testen (Demo)'}
                 </button>
+                <button type="button" onClick={openLiveCheckTour}>
+                  Live-Check Test-Rundgang (Demo)
+                </button>
               </div>
             </details>
           )}
@@ -997,6 +1138,8 @@ export function AphanFieldStudio({
                     type="button"
                     className="ap-nav-back"
                     onClick={() => {
+                      voiceCopilot.stopListening();
+                      saveCurrentAppointmentSnapshot();
                       setMobileDrawerOpen(false);
                       setScreenView('appointments');
                     }}
@@ -1021,16 +1164,6 @@ export function AphanFieldStudio({
                         </span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="ap-status-pill is-icon-only"
-                      disabled={speakingTts}
-                      onClick={() => void playBasementWarning()}
-                      title="Offene Pflichtbelege vor Abfahrt ansagen (Gradium TTS · Stimme Anton)"
-                      aria-label="Warnansage mit Stimme Anton abspielen"
-                    >
-                      <Volume2 size={14} />
-                    </button>
                     {voiceCopilot.isListening && (
                       <button
                         type="button"
@@ -1042,6 +1175,27 @@ export function AphanFieldStudio({
                         <span>Live {voiceCopilot.formattedTimer}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={`ap-status-pill is-icon-only ap-finish-btn ${
+                        openCount === 0 || completedAppointmentIds.includes(activeAppointment.id)
+                          ? 'is-ready'
+                          : ''
+                      }`}
+                      onClick={handleFinishVisitClick}
+                      title={
+                        openCount > 0
+                          ? `Hausbesuch abschließen (${openCount} offen)`
+                          : 'Hausbesuch abschließen'
+                      }
+                      aria-label={
+                        openCount > 0
+                          ? `Hausbesuch abschließen (${openCount} Punkte noch offen)`
+                          : 'Hausbesuch abschließen'
+                      }
+                    >
+                      <Check size={16} strokeWidth={2.4} />
+                    </button>
                   </div>
                 </header>
 
@@ -1088,10 +1242,7 @@ export function AphanFieldStudio({
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
-                          <span>
-                            Live-Aufnahme · {voiceCopilot.formattedTimer}
-                            {voiceCopilot.isProcessingChunk ? ' · wertet aus …' : ''}
-                          </span>
+                          <span>Live-Aufnahme · {voiceCopilot.formattedTimer}</span>
                         </span>
                       ) : nextOpenQuestion ? (
                         'Nächste Frage'
@@ -1102,21 +1253,23 @@ export function AphanFieldStudio({
                     <span className="ap-question-action-hint">
                       {voiceCopilot.isListening
                         ? 'Tippen zum Stoppen'
-                        : voiceCopilot.transcriptHistory.length > 0
-                          ? `${voiceCopilot.transcriptHistory.length} Segment${voiceCopilot.transcriptHistory.length > 1 ? 'e' : ''} ausgewertet`
-                          : 'Daueraufnahme starten'}
+                        : isOffline && voiceCopilot.queuedOfflineCount > 0
+                          ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
+                          : 'Aufnahme starten'}
                     </span>
                   </div>
-                  <h2 className="ap-question-headline">
-                    {nextOpenQuestion
-                      ? nextOpenQuestion.id === 'hot-water'
-                        ? 'Wie wird das Warmwasser erzeugt?'
-                        : nextOpenQuestion.id === 'outdoor-location'
-                          ? 'Wo steht die Außeneinheit?'
-                          : nextOpenQuestion.id === 'hak-photo'
-                            ? 'Wo sitzt der Hausanschlusskasten?'
-                            : `${nextOpenQuestion.label} prüfen`
-                      : 'Alle Punkte mit Originalbeleg verknüpft'}
+                  <h2
+                    className="ap-question-headline"
+                    style={{
+                      fontSize:
+                        nextQuestionHeadline.length <= 34
+                          ? '21px'
+                          : nextQuestionHeadline.length <= 54
+                            ? '18.5px'
+                            : '16.5px',
+                    }}
+                  >
+                    {nextQuestionHeadline}
                   </h2>
 
                   <div
@@ -1127,98 +1280,6 @@ export function AphanFieldStudio({
                       <span key={i} style={{ height: `${h}px` }} />
                     ))}
                   </div>
-
-                  {(voiceCopilot.isListening ||
-                    voiceCopilot.isProcessingChunk ||
-                    voiceCopilot.queuedOfflineCount > 0 ||
-                    voiceCopilot.transcriptHistory.length > 0) && (
-                    <div
-                      className="ap-live-transcript-strip"
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest('button')) {
-                          e.stopPropagation();
-                        }
-                      }}
-                    >
-                      <div className="ap-live-transcript-row">
-                        {isOffline && voiceCopilot.queuedOfflineCount > 0 ? (
-                          <span className="ap-offline-hint">
-                            <WifiOff size={12} />
-                            <span>
-                              {voiceCopilot.queuedOfflineCount}{' '}
-                              {voiceCopilot.queuedOfflineCount === 1 ? 'Segment' : 'Segmente'}{' '}
-                              offline gesichert · wertet bei Netz sofort aus
-                            </span>
-                          </span>
-                        ) : voiceCopilot.lastStatusBadge ? (
-                          <span className="ap-live-status-chip">
-                            <span>{voiceCopilot.lastStatusBadge}</span>
-                          </span>
-                        ) : null}
-
-                        {voiceCopilot.transcriptHistory.length > 1 && (
-                          <button
-                            type="button"
-                            className="ap-live-log-toggle"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setShowTranscriptLog((v) => !v);
-                            }}
-                          >
-                            {showTranscriptLog
-                              ? 'Verlauf ausblenden'
-                              : `Verlauf (${voiceCopilot.transcriptHistory.length})`}
-                          </button>
-                        )}
-                      </div>
-
-                      {voiceCopilot.interimPreview ? (
-                        <p className="ap-live-utterance is-interim">
-                          Live: „{voiceCopilot.interimPreview} …“
-                        </p>
-                      ) : voiceCopilot.transcriptHistory.length > 0 ? (
-                        <p className="ap-live-utterance">
-                          <strong>
-                            {
-                              voiceCopilot.transcriptHistory[
-                                voiceCopilot.transcriptHistory.length - 1
-                              ].timestamp
-                            }{' '}
-                            ·{' '}
-                            {
-                              voiceCopilot.transcriptHistory[
-                                voiceCopilot.transcriptHistory.length - 1
-                              ].speakerLabel
-                            }
-                            :
-                          </strong>{' '}
-                          „
-                          {
-                            voiceCopilot.transcriptHistory[
-                              voiceCopilot.transcriptHistory.length - 1
-                            ].text
-                          }
-                          “
-                        </p>
-                      ) : null}
-
-                      {showTranscriptLog && voiceCopilot.transcriptHistory.length > 1 && (
-                        <div className="ap-live-log-list">
-                          {voiceCopilot.transcriptHistory.map((entry) => (
-                            <div key={entry.id} className="ap-live-log-item">
-                              <strong>
-                                {entry.timestamp} · {entry.speakerLabel}:
-                              </strong>{' '}
-                              „{entry.text}“
-                              {entry.appliedLabels.length > 0
-                                ? ` (${entry.appliedLabels.join(', ')})`
-                                : ''}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
@@ -1276,7 +1337,7 @@ export function AphanFieldStudio({
                   </div>
                 </div>
 
-                {/* Sticky Top Kamera + Video Action Bar */}
+                {/* Sticky Top Kamera Action Bar (Foto & Video inside viewfinder) */}
                 <div className="ap-sticky-camera-bar">
                   <button
                     type="button"
@@ -1286,29 +1347,6 @@ export function AphanFieldStudio({
                     <Camera size={20} strokeWidth={1.9} />
                     <span>Kamera</span>
                   </button>
-                  <button
-                    type="button"
-                    className="ap-video-upload-cta"
-                    disabled={pipelineBusy}
-                    onClick={() => videoInputRef.current?.click()}
-                    title="Rundgang-Video (.mp4 / .mov / .webm) hochladen — scharfe Frames + Gradium STT"
-                    aria-label="Rundgang-Video importieren"
-                  >
-                    <Film size={18} strokeWidth={1.9} />
-                    <span>Video</span>
-                  </button>
-                  <input
-                    ref={videoInputRef}
-                    type="file"
-                    accept="video/mp4,video/quicktime,video/webm,video/*"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        void handleFiles(e.target.files);
-                      }
-                      e.target.value = '';
-                    }}
-                  />
                 </div>
 
                 <div className="ap-list" ref={listRef}>
@@ -1829,9 +1867,82 @@ export function AphanFieldStudio({
         </div>
       )}
 
+      {finishWarningOpen && (
+        <div
+          className="ap-eval-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Offene Punkte vor Abschluss"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFinishWarningOpen(false);
+          }}
+        >
+          <div className="ap-finish-modal">
+            <div className="ap-finish-modal-head">
+              <span className="ap-finish-warn-icon" aria-hidden="true">
+                !
+              </span>
+              <button
+                type="button"
+                className="ap-eval-close-btn"
+                onClick={() => setFinishWarningOpen(false)}
+                aria-label="Hinweis schließen"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <h3>Es sind noch ein paar Sachen offen.</h3>
+            <p className="ap-finish-desc">
+              {openCount === 1
+                ? '1 Punkt hat noch keinen vollständigen Beleg.'
+                : `${openCount} Punkte haben noch keinen vollständigen Beleg.`}
+            </p>
+            <div className="ap-finish-open-list">
+              {openScopedItems.slice(0, 6).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ap-finish-open-row"
+                  onClick={() => {
+                    setFinishWarningOpen(false);
+                    setActiveZone('all');
+                    setListFilter('open');
+                    openItem(item, true);
+                  }}
+                >
+                  <span>{item.label}</span>
+                  <ChevronRight size={14} strokeWidth={2.2} />
+                </button>
+              ))}
+            </div>
+            <div className="ap-action-stack">
+              <button
+                type="button"
+                className="ap-dark-action"
+                onClick={() => {
+                  setFinishWarningOpen(false);
+                  setActiveZone('all');
+                  setListFilter('open');
+                  if (openScopedItems[0]) {
+                    openItem(openScopedItems[0], deviceView === 'handy');
+                  }
+                }}
+              >
+                <span>Offene Punkte prüfen</span>
+              </button>
+              <button type="button" className="ap-light-action" onClick={completeCurrentVisit}>
+                <span>Trotzdem abschließen</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <CameraViewfinderModal
         open={cameraOpen}
         targetLabel={selectedItem?.label}
+        isOffline={isOffline}
+        tour={cameraTour}
         targetSlots={cameraTargetSlots}
         activeSlotId={cameraSlotId}
         onSelectSlot={setCameraSlotId}

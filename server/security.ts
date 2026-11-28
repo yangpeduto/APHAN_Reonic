@@ -74,6 +74,7 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
   '/api/customer-request/upload': [20, 10 * 60_000],
   '/api/voice-note': [30, 10 * 60_000],
   '/api/voice-live-turn': [120, 10 * 60_000],
+  '/api/live-frame': [300, 10 * 60_000], // one still every ~2.5 s while the live check runs
   '/api/video-ingest': [10, 10 * 60_000],
   '/api/voice-warning': [30, 10 * 60_000],
 };

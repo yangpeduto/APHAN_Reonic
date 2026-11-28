@@ -16,11 +16,12 @@ const ENVELOPE = [
 
 const TARGET_SAMPLE_RATE = 16_000;
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.35); // 350 ms pre-speech pad
-const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.65); // ignore <650 ms clicks
+const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.36); // 360 ms zero-PCM pad so Gradium delay_in_frames=16 never clips final syllable
+const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.42); // allow crisp short answers ("Ja, Fußbodenheizung")
 const NATURAL_PAUSE_SILENCE_MS = 680; // cut cleanly after ~0.68 s sentence pause
-const BREATH_PAUSE_AFTER_SEC = 6.2; // after 6.2 s, cut even on short 250 ms breath pause
-const BREATH_PAUSE_SILENCE_MS = 250;
-const HARD_MAX_UTTERANCE_SEC = 13.0; // never let a non-stop monologue wait >13 s
+const BREATH_PAUSE_AFTER_SEC = 6.5; // after 6.5 s, cut on 360 ms breath pause
+const BREATH_PAUSE_SILENCE_MS = 360;
+const HARD_MAX_UTTERANCE_SEC = 13.0; // cap non-stop monologue at 13 s
 
 export type LiveVoiceChecklistSnapshot = {
   id: string;
@@ -29,12 +30,14 @@ export type LiveVoiceChecklistSnapshot = {
   status: Status;
   value: string[];
   hasPhotoEvidence?: boolean;
+  requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
 };
 
 export type LiveTranscriptEntry = {
   id: string;
+  visitId: string;
   timestamp: string;
   startSeconds: number;
   speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
@@ -49,7 +52,7 @@ export type LiveTurnServerResponse = {
   transcriptionMode: string;
   extractionMode: string;
   detectedChecklist?: {
-    schemaId: 'reonic-pv-heatpump-v1' | 'reonic-wallbox-v1';
+    schemaId: 'reonic-pv-heatpump-v1' | 'reonic-wallbox-check-v1';
     label: string;
     detectedScopes: ('solar' | 'heatpump')[];
   };
@@ -88,9 +91,17 @@ export type LiveTurnServerResponse = {
   }[];
 };
 
+class HttpTurnError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
 /**
  * Encodes 16-bit signed mono PCM samples into a standalone, universally decodable
- * 44-byte RIFF/WAVE (`audio/wav`) binary Blob (no WebM header-loss across chunks!).
+ * 44-byte RIFF/WAVE (`audio/wav`) binary Uint8Array (no WebM header-loss across chunks!).
  */
 export function encodePcm16ToWavBytes(
   samples: Int16Array,
@@ -110,13 +121,13 @@ export function encodePcm16ToWavBytes(
   view.setUint32(4, 36 + dataByteLen, true);
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // format = 1 (PCM)
-  view.setUint16(22, 1, true); // channels = 1 (Mono)
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // byteRate
-  view.setUint16(32, 2, true); // blockAlign
-  view.setUint16(34, 16, true); // bitsPerSample
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, 'data');
   view.setUint32(40, dataByteLen, true);
 
@@ -144,23 +155,49 @@ export function downsampleFloat32ToInt16(
   }
 
   const ratio = inputSampleRate / targetSampleRate;
-  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const outLength = Math.max(1, Math.round(input.length / ratio));
   const out = new Int16Array(outLength);
 
   for (let i = 0; i < outLength; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
     let sum = 0;
-    let count = 0;
     for (let j = start; j < end; j++) {
       sum += input[j];
-      count++;
     }
-    const sample = count > 0 ? sum / count : input[Math.min(start, input.length - 1)];
+    const sample = sum / (end - start);
     const clamped = Math.max(-1, Math.min(1, sample));
     out[i] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
   }
   return out;
+}
+
+function appendTrailingSilence(samples: Int16Array, padSamples = TAIL_PAD_SAMPLES): Int16Array {
+  const padded = new Int16Array(samples.length + padSamples);
+  padded.set(samples, 0);
+  return padded;
+}
+
+function applyPatchesToSnapshot(
+  snapshot: LiveVoiceChecklistSnapshot[],
+  patches: LiveTurnServerResponse['patches'],
+): LiveVoiceChecklistSnapshot[] {
+  if (!patches.length) return snapshot;
+  return snapshot.map((item) => {
+    const patch = patches.find((p) => p.itemId === item.id);
+    if (!patch || item.humanEdited || patch.protectedHumanEdit) return item;
+    if (patch.photoStillRequired) {
+      return { ...item, status: patch.nextStatus };
+    }
+    return {
+      ...item,
+      status: patch.nextStatus,
+      value:
+        patch.nextStatus === 'conflict' && item.photoProposal
+          ? [item.photoProposal, patch.proposedValue]
+          : [patch.proposedValue],
+    };
+  });
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -181,63 +218,49 @@ export function formatDurationMmSs(totalSeconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-type SpeechRecognitionLike = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult:
-    | ((ev: {
-        resultIndex: number;
-        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
-      }) => void)
-    | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
-
 export function useContinuousVoiceCopilot(params: {
   visitId: string;
   isOffline: boolean;
   getChecklistSnapshot: () => LiveVoiceChecklistSnapshot[];
-  onTurnEvaluated: (turn: LiveTurnServerResponse) => string[];
+  onTurnEvaluated: (visitId: string, turn: LiveTurnServerResponse) => string[];
   onNotify?: (message: string) => void;
 }) {
   const [isListening, setIsListening] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isProcessingChunk, setIsProcessingChunk] = useState(false);
   const [queuedOfflineCount, setQueuedOfflineCount] = useState(0);
-  const [interimPreview, setInterimPreview] = useState('');
   const [waveBars, setWaveBars] = useState<number[]>(IDLE_BARS);
-  const [transcriptHistory, setTranscriptHistory] = useState<LiveTranscriptEntry[]>([]);
-  const [lastStatusBadge, setLastStatusBadge] = useState<string>('');
+  const [allTranscriptHistory, setAllTranscriptHistory] = useState<LiveTranscriptEntry[]>([]);
+  const [statusBadgeByVisit, setStatusBadgeByVisit] = useState<Record<string, string>>({});
 
   const isListeningRef = useRef(false);
   const elapsedRef = useRef(0);
   const seqRef = useRef(1);
   const drainingRef = useRef(false);
+  const turnChainRef = useRef<Promise<void>>(Promise.resolve());
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
   const historyRef = useRef<LiveTranscriptEntry[]>([]);
-  historyRef.current = transcriptHistory;
+  historyRef.current = allTranscriptHistory;
 
   const audioResourcesRef = useRef<{
     stream: MediaStream | null;
     audioCtx: AudioContext | null;
     rafId: number;
     fallbackWaveTimer: number;
-    recognition: SpeechRecognitionLike | null;
     flushCurrentUtterance: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
     rafId: 0,
     fallbackWaveTimer: 0,
-    recognition: null,
     flushCurrentUtterance: null,
   });
+
+  const setVisitBadge = useCallback((visitId: string, badge: string) => {
+    setStatusBadgeByVisit((prev) => ({ ...prev, [visitId]: badge }));
+  }, []);
 
   const refreshOfflineCount = useCallback(async () => {
     const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
@@ -246,23 +269,31 @@ export function useContinuousVoiceCopilot(params: {
 
   const submitSingleTurnPayload = useCallback(
     async (payload: {
+      targetVisitId: string;
       audioBase64?: string;
       mimeType?: string;
       segmentText?: string;
       startSeconds: number;
+      overrideChecklist?: LiveVoiceChecklistSnapshot[];
+      overrideRecent?: { timestamp: string; speaker: string; text: string }[];
     }): Promise<LiveTurnServerResponse | null> => {
-      const checklistItems = paramsRef.current.getChecklistSnapshot();
-      const recentSegments = historyRef.current.slice(-5).map((h) => ({
-        timestamp: h.timestamp,
-        speaker: h.speakerLabel,
-        text: h.text,
-      }));
+      const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
+      const recentSegments =
+        payload.overrideRecent ??
+        historyRef.current
+          .filter((h) => h.visitId === payload.targetVisitId)
+          .slice(-5)
+          .map((h) => ({
+            timestamp: h.timestamp,
+            speaker: h.speakerLabel,
+            text: h.text,
+          }));
 
       const res = await fetch('/api/voice-live-turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          visitId: paramsRef.current.visitId,
+          visitId: payload.targetVisitId,
           audioBase64: payload.audioBase64,
           mimeType: payload.mimeType,
           segmentText: payload.segmentText,
@@ -273,7 +304,7 @@ export function useContinuousVoiceCopilot(params: {
       });
 
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        throw new HttpTurnError(res.status);
       }
 
       const data = (await res.json()) as LiveTurnServerResponse;
@@ -281,9 +312,10 @@ export function useContinuousVoiceCopilot(params: {
         return data;
       }
 
-      const appliedLabels = paramsRef.current.onTurnEvaluated(data);
+      const appliedLabels = paramsRef.current.onTurnEvaluated(payload.targetVisitId, data);
       const entry: LiveTranscriptEntry = {
         id: data.segment.id,
+        visitId: payload.targetVisitId,
         timestamp: data.segment.timestamp,
         startSeconds: data.segment.startSeconds,
         speakerLabel: data.segment.speakerLabel,
@@ -292,26 +324,32 @@ export function useContinuousVoiceCopilot(params: {
         mode: data.transcriptionMode,
       };
 
-      setTranscriptHistory((prev) => [...prev, entry]);
-      setInterimPreview('');
+      setAllTranscriptHistory((prev) => [...prev, entry]);
 
       if (appliedLabels.length > 0) {
-        setLastStatusBadge(appliedLabels.join(' · '));
+        setVisitBadge(payload.targetVisitId, appliedLabels.join(' · '));
       } else {
-        setLastStatusBadge(`Transkribiert (${data.segment.timestamp})`);
+        setVisitBadge(payload.targetVisitId, `Transkribiert (${data.segment.timestamp})`);
       }
 
       return data;
     },
-    [],
+    [setVisitBadge],
   );
 
   const drainQueue = useCallback(async () => {
     if (drainingRef.current || paramsRef.current.isOffline) return;
     drainingRef.current = true;
+    const drainVisitId = paramsRef.current.visitId;
     try {
-      while (!paramsRef.current.isOffline) {
-        const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
+      let workingChecklist = paramsRef.current.getChecklistSnapshot();
+      let workingRecent = historyRef.current
+        .filter((h) => h.visitId === drainVisitId)
+        .slice(-5)
+        .map((h) => ({ timestamp: h.timestamp, speaker: h.speakerLabel, text: h.text }));
+
+      while (!paramsRef.current.isOffline && paramsRef.current.visitId === drainVisitId) {
+        const pending = await listPendingVoiceChunks(drainVisitId);
         setQueuedOfflineCount(pending.length);
         if (pending.length === 0) break;
 
@@ -319,17 +357,41 @@ export function useContinuousVoiceCopilot(params: {
         setIsProcessingChunk(true);
         try {
           const audioBase64 = await blobToBase64(nextChunk.wavBlob);
-          await submitSingleTurnPayload({
+          const turnOut = await submitSingleTurnPayload({
+            targetVisitId: nextChunk.visitId,
             audioBase64,
             mimeType: nextChunk.mimeType,
             startSeconds: nextChunk.startSeconds,
+            overrideChecklist: workingChecklist,
+            overrideRecent: workingRecent,
           });
+          if (turnOut && !turnOut.skipped && turnOut.segment) {
+            workingChecklist = applyPatchesToSnapshot(workingChecklist, turnOut.patches);
+            workingRecent = [
+              ...workingRecent,
+              {
+                timestamp: turnOut.segment.timestamp,
+                speaker: turnOut.segment.speakerLabel,
+                text: turnOut.segment.text,
+              },
+            ].slice(-5);
+          }
           await removeVoiceChunk(nextChunk.id);
-          const remaining = await listPendingVoiceChunks(paramsRef.current.visitId);
+          const remaining = await listPendingVoiceChunks(drainVisitId);
           setQueuedOfflineCount(remaining.length);
-        } catch {
-          // Network or backend unreachable: keep chunk safely in IndexedDB for automatic retry!
-          setLastStatusBadge(
+        } catch (err) {
+          // Drop malformed 400/422 chunks so a single bad payload can never poison-pill the queue
+          if (
+            err instanceof HttpTurnError &&
+            err.status >= 400 &&
+            err.status < 500 &&
+            err.status !== 429
+          ) {
+            await removeVoiceChunk(nextChunk.id);
+            continue;
+          }
+          setVisitBadge(
+            drainVisitId,
             `${pending.length} ${pending.length === 1 ? 'Segment' : 'Segmente'} gepuffert · warte auf API-Server`,
           );
           break;
@@ -339,9 +401,8 @@ export function useContinuousVoiceCopilot(params: {
       setIsProcessingChunk(false);
       drainingRef.current = false;
     }
-  }, [submitSingleTurnPayload]);
+  }, [submitSingleTurnPayload, setVisitBadge]);
 
-  // Automatically drain queued basement audio chunks the instant connectivity returns!
   useEffect(() => {
     void refreshOfflineCount();
     if (!params.isOffline) {
@@ -349,18 +410,16 @@ export function useContinuousVoiceCopilot(params: {
     }
   }, [params.isOffline, params.visitId, drainQueue, refreshOfflineCount]);
 
-  // Automatically retry buffered chunks every 2.5s whenever chunks are waiting & we are online
   useEffect(() => {
     if (queuedOfflineCount === 0 || params.isOffline) return;
     const retryTimer = window.setInterval(() => {
       if (!paramsRef.current.isOffline && !drainingRef.current) {
         void drainQueue();
       }
-    }, 2500);
+    }, 3500);
     return () => window.clearInterval(retryTimer);
   }, [queuedOfflineCount, params.isOffline, drainQueue]);
 
-  // Continuous elapsed timer (no 10s limit!)
   useEffect(() => {
     if (!isListening) return;
     const t = window.setInterval(() => {
@@ -371,15 +430,16 @@ export function useContinuousVoiceCopilot(params: {
   }, [isListening]);
 
   const handleSealedWavChunk = useCallback(
-    async (samples: Int16Array, startSeconds: number) => {
+    async (samples: Int16Array, startSeconds: number, capturedVisitId: string) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
-      const wavBytes = encodePcm16ToWavBytes(samples, TARGET_SAMPLE_RATE);
+      const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
+      const wavBytes = encodePcm16ToWavBytes(paddedSamples, TARGET_SAMPLE_RATE);
       const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
       const durationMs = Math.round((samples.length / TARGET_SAMPLE_RATE) * 1000);
 
       const chunk: QueuedVoiceChunk = {
         id: `vc-${Date.now()}-${seqRef.current}`,
-        visitId: paramsRef.current.visitId,
+        visitId: capturedVisitId,
         seq: seqRef.current++,
         createdAt: new Date().toISOString(),
         startSeconds,
@@ -389,11 +449,14 @@ export function useContinuousVoiceCopilot(params: {
       };
 
       await enqueueVoiceChunk(chunk);
-      const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
-      setQueuedOfflineCount(pending.length);
+      const pending = await listPendingVoiceChunks(capturedVisitId);
+      if (paramsRef.current.visitId === capturedVisitId) {
+        setQueuedOfflineCount(pending.length);
+      }
 
       if (paramsRef.current.isOffline) {
-        setLastStatusBadge(
+        setVisitBadge(
+          capturedVisitId,
           `${pending.length} ${pending.length === 1 ? 'Sprachsegment' : 'Sprachsegmente'} lokal gesichert`,
         );
         return;
@@ -401,7 +464,7 @@ export function useContinuousVoiceCopilot(params: {
 
       void drainQueue();
     },
-    [drainQueue],
+    [drainQueue, setVisitBadge],
   );
 
   const teardownAudio = useCallback((flushTail: boolean) => {
@@ -419,15 +482,6 @@ export function useContinuousVoiceCopilot(params: {
       window.clearInterval(res.fallbackWaveTimer);
       res.fallbackWaveTimer = 0;
     }
-    if (res.recognition) {
-      try {
-        res.recognition.onend = null;
-        res.recognition.stop();
-      } catch {
-        // ignore
-      }
-      res.recognition = null;
-    }
     if (res.stream) {
       res.stream.getTracks().forEach((t) => t.stop());
       res.stream = null;
@@ -437,10 +491,10 @@ export function useContinuousVoiceCopilot(params: {
       res.audioCtx = null;
     }
     setWaveBars(IDLE_BARS);
-    setInterimPreview('');
   }, []);
 
   const stopListening = useCallback(() => {
+    if (!isListeningRef.current) return;
     isListeningRef.current = false;
     setIsListening(false);
     teardownAudio(true);
@@ -448,9 +502,10 @@ export function useContinuousVoiceCopilot(params: {
 
   const startListening = useCallback(async () => {
     if (isListeningRef.current) return;
+    const sessionVisitId = paramsRef.current.visitId;
     isListeningRef.current = true;
     setIsListening(true);
-    setLastStatusBadge('Hört dauerhaft zu · wertet bei Sprechpause sofort aus');
+    setVisitBadge(sessionVisitId, 'Hört dauerhaft zu · wertet bei Sprechpause sofort aus');
 
     const startAnimatedFallbackWave = () => {
       let tick = 0;
@@ -462,7 +517,7 @@ export function useContinuousVoiceCopilot(params: {
             return Math.round(4 + w * (6 + wave * 24));
           }),
         );
-      }, 75);
+      }, 80);
     };
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -502,7 +557,7 @@ export function useContinuousVoiceCopilot(params: {
 
       const source = audioCtx.createMediaStreamSource(stream);
 
-      // 1. Live 18-bar symmetrical waveform from the SAME MediaStream
+      // 1. Live 18-bar symmetrical waveform throttled to ~16 fps (~60 ms) to avoid 120 Hz React re-renders
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 128;
       analyser.smoothingTimeConstant = 0.72;
@@ -510,30 +565,34 @@ export function useContinuousVoiceCopilot(params: {
 
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       const smoothed = new Float32Array(ENVELOPE.length).fill(4);
-      const renderWave = () => {
+      let lastWavePaint = 0;
+      const renderWave = (now: number) => {
         if (!isListeningRef.current) return;
-        analyser.getByteFrequencyData(freqData);
-        const half = ENVELOPE.length / 2;
-        const next = new Array<number>(ENVELOPE.length);
-        for (let i = 0; i < half; i++) {
-          const binIdx = Math.min(freqData.length - 1, 2 + i * 2);
-          const raw = freqData[binIdx] / 255;
-          const boosted = Math.min(1, Math.pow(raw * 1.45, 0.85));
-          const leftIdx = half - 1 - i;
-          const rightIdx = half + i;
-          const targetL = 4 + ENVELOPE[leftIdx] * boosted * 30;
-          const targetR = 4 + ENVELOPE[rightIdx] * boosted * 30;
-          smoothed[leftIdx] = smoothed[leftIdx] * 0.45 + targetL * 0.55;
-          smoothed[rightIdx] = smoothed[rightIdx] * 0.45 + targetR * 0.55;
-          next[leftIdx] = Math.round(smoothed[leftIdx]);
-          next[rightIdx] = Math.round(smoothed[rightIdx]);
+        if (now - lastWavePaint >= 60) {
+          lastWavePaint = now;
+          analyser.getByteFrequencyData(freqData);
+          const half = ENVELOPE.length / 2;
+          const next = new Array<number>(ENVELOPE.length);
+          for (let i = 0; i < half; i++) {
+            const binIdx = Math.min(freqData.length - 1, 2 + i * 2);
+            const raw = freqData[binIdx] / 255;
+            const boosted = Math.min(1, Math.pow(raw * 1.45, 0.85));
+            const leftIdx = half - 1 - i;
+            const rightIdx = half + i;
+            const targetL = 4 + ENVELOPE[leftIdx] * boosted * 30;
+            const targetR = 4 + ENVELOPE[rightIdx] * boosted * 30;
+            smoothed[leftIdx] = smoothed[leftIdx] * 0.45 + targetL * 0.55;
+            smoothed[rightIdx] = smoothed[rightIdx] * 0.45 + targetR * 0.55;
+            next[leftIdx] = Math.round(smoothed[leftIdx]);
+            next[rightIdx] = Math.round(smoothed[rightIdx]);
+          }
+          setWaveBars(next);
         }
-        setWaveBars(next);
         audioResourcesRef.current.rafId = window.requestAnimationFrame(renderWave);
       };
       audioResourcesRef.current.rafId = window.requestAnimationFrame(renderWave);
 
-      // 2. Adaptive Speech/Silence VAD + 16 kHz Mono PCM Ringbuffer & Segment Cutter
+      // 2. Boiler-room-safe Adaptive Speech/Silence VAD + 16 kHz Mono PCM Ringbuffer
       const processor = audioCtx.createScriptProcessor(2048, 1, 1);
       const silentSink = audioCtx.createGain();
       silentSink.gain.value = 0;
@@ -552,6 +611,8 @@ export function useContinuousVoiceCopilot(params: {
       let speechHoldMs = 0;
       let silenceMs = 0;
       let noiseFloor = 0.006;
+      let utterancePeakRms = 0;
+      let utteranceMinRms = 1;
 
       const pushToPreRoll = (pcm: Int16Array) => {
         for (let i = 0; i < pcm.length; i++) {
@@ -571,13 +632,30 @@ export function useContinuousVoiceCopilot(params: {
         return out;
       };
 
+      const resetUtteranceTracking = () => {
+        activeChunks = [];
+        activeSampleCount = 0;
+        inSpeech = false;
+        silenceMs = 0;
+        speechHoldMs = 0;
+        utterancePeakRms = 0;
+        utteranceMinRms = 1;
+        preRollRing = new Int16Array(PRE_ROLL_SAMPLES);
+        preRollWritePos = 0;
+        preRollFilled = 0;
+      };
+
       const sealCurrentUtterance = (keepOverlapTail: boolean) => {
         if (activeSampleCount < MIN_SPEECH_SAMPLES) {
-          activeChunks = [];
-          activeSampleCount = 0;
-          inSpeech = false;
-          silenceMs = 0;
-          speechHoldMs = 0;
+          resetUtteranceTracking();
+          return;
+        }
+
+        // Reject steady unmodulated boiler/fan hum (<4.5 dB crest between syllable peaks and valleys)
+        const modulationRatio = utterancePeakRms / Math.max(0.002, utteranceMinRms);
+        if (keepOverlapTail && modulationRatio < 1.7) {
+          noiseFloor = Math.min(0.08, utterancePeakRms * 0.85);
+          resetUtteranceTracking();
           return;
         }
 
@@ -596,23 +674,20 @@ export function useContinuousVoiceCopilot(params: {
           activeSampleCount = tail.length;
           speechStartSec = elapsedRef.current;
           silenceMs = 0;
+          utterancePeakRms = 0;
+          utteranceMinRms = 1;
         } else {
-          activeChunks = [];
-          activeSampleCount = 0;
-          inSpeech = false;
-          silenceMs = 0;
-          speechHoldMs = 0;
-          preRollRing = new Int16Array(PRE_ROLL_SAMPLES);
-          preRollWritePos = 0;
-          preRollFilled = 0;
+          resetUtteranceTracking();
         }
 
-        void handleSealedWavChunk(merged, capturedStart);
+        void handleSealedWavChunk(merged, capturedStart, sessionVisitId);
       };
 
       audioResourcesRef.current.flushCurrentUtterance = () => {
-        if (inSpeech && activeSampleCount >= Math.round(TARGET_SAMPLE_RATE * 0.4)) {
+        if (inSpeech && activeSampleCount >= MIN_SPEECH_SAMPLES) {
           sealCurrentUtterance(false);
+        } else {
+          resetUtteranceTracking();
         }
       };
 
@@ -628,32 +703,40 @@ export function useContinuousVoiceCopilot(params: {
         const pcm16 = downsampleFloat32ToInt16(channel, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
 
         if (!inSpeech) {
-          noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.03) * 0.04;
+          noiseFloor = noiseFloor * 0.95 + Math.min(rms, 0.08) * 0.05;
+        } else if (rms < noiseFloor * 1.6) {
+          // Track ambient baseline slowly even inside active window so steady boiler hum adapts
+          noiseFloor = noiseFloor * 0.985 + Math.min(rms, 0.08) * 0.015;
         }
-        const threshold = Math.max(0.012, Math.min(0.045, noiseFloor * 2.5));
+        const threshold = Math.max(0.012, Math.min(0.14, noiseFloor * 2.4));
         const isVoiceFrame = rms >= threshold;
 
         if (!inSpeech) {
-          pushToPreRoll(pcm16);
           if (isVoiceFrame) {
             speechHoldMs += frameDurationMs;
             if (speechHoldMs >= 95) {
               inSpeech = true;
               silenceMs = 0;
+              utterancePeakRms = rms;
+              utteranceMinRms = rms;
               speechStartSec = Math.max(0, elapsedRef.current);
+              // Read pre-roll BEFORE pushing current frame -> 0 ms duplicated audio!
               const preRoll = readOrderedPreRoll();
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
               activeSampleCount = preRoll.length + pcm16.length;
+              return;
             }
           } else {
             speechHoldMs = Math.max(0, speechHoldMs - frameDurationMs * 0.5);
           }
+          pushToPreRoll(pcm16);
           return;
         }
 
-        // Currently inside an utterance
         activeChunks.push(pcm16);
         activeSampleCount += pcm16.length;
+        utterancePeakRms = Math.max(utterancePeakRms, rms);
+        utteranceMinRms = Math.min(utteranceMinRms, rms);
         const utteranceSec = activeSampleCount / TARGET_SAMPLE_RATE;
 
         if (isVoiceFrame) {
@@ -663,7 +746,7 @@ export function useContinuousVoiceCopilot(params: {
         }
 
         if (
-          (utteranceSec >= 0.85 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
+          (utteranceSec >= 0.65 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
           (utteranceSec >= BREATH_PAUSE_AFTER_SEC && silenceMs >= BREATH_PAUSE_SILENCE_MS)
         ) {
           sealCurrentUtterance(false);
@@ -671,74 +754,13 @@ export function useContinuousVoiceCopilot(params: {
           sealCurrentUtterance(true);
         }
       };
-
-      // 3. Optional Desktop-only Web Speech API live ghost preview (never enabled on mobile to prevent mic lock!)
-      const isMobileUa = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      const SpeechRecCtor =
-        (
-          window as unknown as {
-            SpeechRecognition?: new () => SpeechRecognitionLike;
-            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-          }
-        ).SpeechRecognition ??
-        (
-          window as unknown as {
-            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-          }
-        ).webkitSpeechRecognition;
-
-      if (!isMobileUa && SpeechRecCtor && !paramsRef.current.isOffline) {
-        try {
-          const rec = new SpeechRecCtor();
-          rec.lang = 'de-DE';
-          rec.continuous = true;
-          rec.interimResults = true;
-          rec.onresult = (event) => {
-            let interim = '';
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-              const r = event.results[i];
-              if (!r.isFinal && r[0]?.transcript) {
-                interim += r[0].transcript;
-              }
-            }
-            if (interim.trim()) {
-              setInterimPreview(interim.trim());
-            }
-          };
-          rec.onerror = () => {
-            try {
-              rec.onend = null;
-              rec.stop();
-            } catch {
-              // silently disable cosmetic preview
-            }
-          };
-          rec.onend = () => {
-            if (
-              isListeningRef.current &&
-              !paramsRef.current.isOffline &&
-              audioResourcesRef.current.recognition === rec
-            ) {
-              try {
-                rec.start();
-              } catch {
-                // ignore
-              }
-            }
-          };
-          rec.start();
-          audioResourcesRef.current.recognition = rec;
-        } catch {
-          // Cosmetic preview unavailable — primary WAV VAD engine continues unaffected
-        }
-      }
     } catch {
       startAnimatedFallbackWave();
       paramsRef.current.onNotify?.(
-        'Mikrofon im Browser blockiert — nutze „Demo-Tests → Live-Gespräch simulieren“ zum Testen',
+        'Mikrofon im Browser blockiert — nutze „Demo-Tests → Live-Gespräch testen“',
       );
     }
-  }, [handleSealedWavChunk]);
+  }, [handleSealedWavChunk, setVisitBadge]);
 
   useEffect(() => {
     return () => {
@@ -748,26 +770,34 @@ export function useContinuousVoiceCopilot(params: {
   }, [teardownAudio]);
 
   /**
-   * Feeds a live spoken sentence (or multi-turn simulation) directly through the exact same
-   * `/api/voice-live-turn` server pipeline so users can test & demo auto-fill deterministically.
+   * Serialized turn injector so sequential simulated utterances never read stale state.
    */
   const injectSimulatedUtterance = useCallback(
     async (segmentText: string, customStartSec?: number) => {
-      setIsProcessingChunk(true);
-      try {
-        const sec = customStartSec ?? elapsedRef.current;
-        elapsedRef.current = Math.max(elapsedRef.current, sec + 6);
-        setElapsedSeconds(elapsedRef.current);
-        await submitSingleTurnPayload({
-          segmentText,
-          startSeconds: sec,
-        });
-      } finally {
-        setIsProcessingChunk(false);
-      }
+      const targetVisitId = paramsRef.current.visitId;
+      const run = turnChainRef.current.then(async () => {
+        setIsProcessingChunk(true);
+        try {
+          const sec = customStartSec ?? elapsedRef.current;
+          elapsedRef.current = Math.max(elapsedRef.current, sec + 6);
+          setElapsedSeconds(elapsedRef.current);
+          await submitSingleTurnPayload({
+            targetVisitId,
+            segmentText,
+            startSeconds: sec,
+          });
+        } finally {
+          setIsProcessingChunk(false);
+        }
+      });
+      turnChainRef.current = run.catch(() => {});
+      return run;
     },
     [submitSingleTurnPayload],
   );
+
+  const visitTranscriptHistory = allTranscriptHistory.filter((h) => h.visitId === params.visitId);
+  const lastStatusBadge = statusBadgeByVisit[params.visitId] ?? '';
 
   return {
     isListening,
@@ -775,9 +805,9 @@ export function useContinuousVoiceCopilot(params: {
     formattedTimer: formatDurationMmSs(elapsedSeconds),
     isProcessingChunk,
     queuedOfflineCount,
-    interimPreview,
+    interimPreview: '',
     waveBars,
-    transcriptHistory,
+    transcriptHistory: visitTranscriptHistory,
     lastStatusBadge,
     startListening,
     stopListening,
