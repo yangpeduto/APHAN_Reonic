@@ -51,9 +51,7 @@ export function AnswerProposalPanel({
       onKeyDown={(e) => e.stopPropagation()}
     >
       <p className="ap-answer-question">{proposal.question}</p>
-      <p className="ap-answer-value" title={proposal.answer}>
-        {proposal.answer}
-      </p>
+      <p className="ap-answer-value">{proposal.answer}</p>
 
       <button
         type="button"

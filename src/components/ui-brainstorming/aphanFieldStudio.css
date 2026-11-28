@@ -894,26 +894,16 @@
 
 .ap-visit-title {
   min-width: 0;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
 
 .ap-visit-title h1 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 32px;
   font-weight: 700;
   letter-spacing: -0.028em;
   line-height: 1.1;
   color: var(--ap-fg-light);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ap-visit-title p {
-  margin: 0;
-  font-size: 15px;
-  letter-spacing: -0.008em;
-  color: var(--ap-fg-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

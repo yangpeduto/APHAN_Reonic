@@ -1837,13 +1837,9 @@ export function AphanFieldStudio({
                   </div>
                 </header>
 
-                {/* Large title: customer, then address · visit type (open count lives in the list) */}
+                {/* Large title: customer name only — address & visit type live in the Termine list */}
                 <div className="ap-visit-title">
                   <h1>{activeAppointment.customerName}</h1>
-                  <p>
-                    {activeAppointment.address} ·{' '}
-                    {splitVisitReason(activeAppointment.visitReason).kind}
-                  </p>
                 </div>
 
                 {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
