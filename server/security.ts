@@ -229,6 +229,28 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Validates the combined photo list AFTER server-side loaders (`testCaseId`, `reonicPhotoFiles`)
+ * have been merged with client-uploaded `photos`, so server-loaded images count toward `LIMITS`.
+ */
+export function validateCombinedPhotos(photos: readonly { base64Data?: string }[]): void {
+  if (photos.length > LIMITS.maxPhotosPerVisit) {
+    throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
+  }
+  let totalBase64 = 0;
+  for (const p of photos) {
+    if (p.base64Data !== undefined) {
+      if (typeof p.base64Data !== 'string' || p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
+        throw new InputError('Foto zu groß (max. ca. 6 MB).');
+      }
+      totalBase64 += p.base64Data.length;
+      if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
+        throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
+      }
+    }
+  }
+}
+
 /** A segment without words is not evidence: it never reaches the analysis. */
 export function dropEmptyTranscriptSegments<T extends { text: string }>(segments: T[]): T[] {
   return segments.filter((s) => typeof s.text === 'string' && s.text.trim().length > 0);
