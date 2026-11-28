@@ -5,6 +5,7 @@ import { loadAllServerSchemas } from '../../server/reonic-loader.ts';
 import { loadGroundTruthTestCases } from '../../server/test-case-loader.ts';
 import { mergeProposals } from '../../src/domain.ts';
 import { runSiteVisitPipeline } from '../../src/pipeline/analyze.ts';
+import { mapPipelineResultToStudioView } from '../../src/pipeline/client.ts';
 import { runBenchmarkSuite } from '../../src/pipeline/eval.ts';
 import { PV_HEATPUMP_SCHEMA, WALLBOX_ELECTRICAL_SCHEMA } from '../../src/pipeline/schema.ts';
 import {
@@ -320,5 +321,9 @@ test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE
       assert.equal(r.severity, r.level);
       assert.ok(r.code.length > 0);
     }
+
+    const studio = mapPipelineResultToStudioView(res, { testCaseId: tc.id });
+    assert.ok(studio.items.length > 10);
+    assert.ok(studio.risks.length >= 1);
   }
 });
