@@ -1,0 +1,62 @@
+import type { NormCitation } from '../../src/pipeline/types.ts';
+import { getDefaultCitation } from '../../src/pipeline/risk-radar.ts';
+import { getServerConfig } from '../env.ts';
+
+type NormTopic = 'asbestos' | 'meter_cabinet' | 'hak_tab' | 'heat_pump_noise' | 'hot_water_tank';
+
+const TOPIC_QUERIES: Record<NormTopic, string> = {
+  asbestos: 'TRGS 519 Photovoltaik Wellfaserzement Asbest Dach Überdeckungsverbot',
+  meter_cabinet: 'VDE-AR-N 4100 Zählerschrank Umbau Schraubsicherungen SLS Photovoltaik Wärmepumpe',
+  hak_tab: 'TAB Niederspannung Hausanschlusskasten Hauptsicherung Photovoltaik Wärmepumpe',
+  heat_pump_noise: 'TA Lärm Wärmepumpe Abstand Nachbar 3 Meter R290 Schutzbereich',
+  hot_water_tank: 'VDI 4645 Wärmepumpe Trinkwarmwasserspeicher statt Durchlauferhitzer',
+};
+
+const normCache = new Map<NormTopic, NormCitation>();
+
+export async function lookupNormViaTavily(topic: NormTopic): Promise<NormCitation> {
+  const cached = normCache.get(topic);
+  if (cached) return cached;
+
+  const cfg = getServerConfig();
+  const fallback = getDefaultCitation(topic);
+  if (!cfg.tavilyKey) {
+    return fallback;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const res = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        api_key: cfg.tavilyKey,
+        query: TOPIC_QUERIES[topic],
+        search_depth: 'basic',
+        max_results: 2,
+      }),
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) return fallback;
+    const data = (await res.json()) as {
+      results?: { title?: string; url?: string; content?: string }[];
+    };
+    const hit = data.results?.[0];
+    if (!hit?.url || !hit?.title) return fallback;
+
+    const live: NormCitation = {
+      normCode: fallback.normCode,
+      title: hit.title.slice(0, 140),
+      url: hit.url,
+      snippet: (hit.content ?? fallback.snippet).replace(/\s+/g, ' ').trim().slice(0, 240),
+      source: 'tavily-live',
+    };
+    normCache.set(topic, live);
+    return live;
+  } catch {
+    return fallback;
+  }
+}
