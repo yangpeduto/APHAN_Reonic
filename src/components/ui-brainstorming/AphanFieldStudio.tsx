@@ -45,6 +45,7 @@ import {
 } from './CameraViewfinderModal';
 import {
   useContinuousVoiceCopilot,
+  type ActiveQuestionContext,
   type LiveTurnServerResponse,
 } from './useContinuousVoiceCopilot';
 import {
@@ -72,6 +73,7 @@ import {
   expandTradeAbbreviations,
   type PendingAnswer,
 } from './AnswerProposal';
+import { shouldHoldSpokenPatchForConfirmation } from './spokenAnswerPolicy';
 import { DetailItemManualAndExample } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
@@ -221,6 +223,14 @@ export function AphanFieldStudio({
   evidenceMapRef.current = evidenceMap;
   const activeAppointmentIdRef = useRef<string>(activeAppointment.id);
   activeAppointmentIdRef.current = activeAppointment.id;
+  const activeZoneRef = useRef<ZoneId | 'all'>(activeZone);
+  activeZoneRef.current = activeZone;
+  const askAgainItemIdRef = useRef<string | null>(askAgainItemId);
+  askAgainItemIdRef.current = askAgainItemId;
+  const activeAppointmentScopesRef = useRef<VisitScopeTag[]>(activeAppointment.scopes);
+  activeAppointmentScopesRef.current = activeAppointment.scopes;
+  const autoDetectedScopesRef = useRef<VisitScopeTag[]>(autoDetectedScopes);
+  autoDetectedScopesRef.current = autoDetectedScopes;
   const mobileDrawerOpenRef = useRef<boolean>(mobileDrawerOpen);
   mobileDrawerOpenRef.current = mobileDrawerOpen;
   const visitStatesRef = useRef<Record<string, PerAppointmentVisitState>>({});
@@ -287,12 +297,43 @@ export function AphanFieldStudio({
 
   const isOffline = !online || simulatedOffline;
 
+  function computeLiveActiveQuestion(): ActiveQuestionContext | null {
+    const baseScopes: VisitScopeTag[] =
+      activeAppointmentScopesRef.current.length > 0
+        ? activeAppointmentScopesRef.current
+        : ['solar', 'heatpump'];
+    const scopes = Array.from(new Set([...baseScopes, ...autoDetectedScopesRef.current]));
+    const currentItems = itemsRef.current;
+    const filtered = currentItems.filter((item) => item.scopes.some((s) => scopes.includes(s)));
+    const scoped = filtered.length > 0 ? filtered : currentItems;
+    const cardState = getQuestionCardState(
+      scoped,
+      activeZoneRef.current,
+      askAgainItemIdRef.current,
+    );
+    if (
+      cardState.kind !== 'question' ||
+      !cardState.item ||
+      isSignatureItem(cardState.item) ||
+      isStrictPhotoOnlySlot(cardState.item)
+    ) {
+      return null;
+    }
+    return {
+      itemId: cardState.item.id,
+      label: cardState.item.label,
+      question: cardState.headline,
+    };
+  }
+
   function applyEvaluatedVoiceTurn(targetVisitId: string, turn: LiveTurnServerResponse): string[] {
     if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
 
-    // A spoken answer never ticks an open point or replaces an existing answer by itself.
-    // It becomes a proposal (question · answer · who said it when) confirmed with OK.
+    // Open points (`missing`) and explicitly re-asked questions (`askAgainItemId`) tick off
+    // immediately when a verified answer arrives so the conversation flows briskly.
+    // Replacing an ALREADY recorded/flagged value (`status !== 'missing'` with an existing value)
+    // still presents a confirmation proposal (`vorher …` + OK) so prior answers are never lost silently.
     const itemsBeforeTurn = new Map(itemsRef.current.map((i) => [i.id, i]));
     const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
     const proposalPatches = turn.patches.filter((p) => {
@@ -303,9 +344,24 @@ export function AphanFieldStudio({
         target.status === 'filled' &&
         (target.value.some((v) => sameText(v, p.proposedValue)) ||
           sameText(target.shortValue, p.shortValue));
-      return !repeatsCurrentAnswer;
+      if (repeatsCurrentAnswer) return false;
+
+      const isReAskedQuestion = askAgainItemIdRef.current === p.itemId;
+      const hasExistingRecordedValue = target.status !== 'missing' && target.value.length > 0;
+      return hasExistingRecordedValue && !isReAskedQuestion;
     });
     const proposalItemIds = new Set(proposalPatches.map((p) => p.itemId));
+    const autoTickedItemIds = new Set(
+      turn.patches
+        .filter(
+          (p) =>
+            p.nextStatus === 'filled' &&
+            !p.protectedHumanEdit &&
+            !p.photoStillRequired &&
+            !proposalItemIds.has(p.itemId),
+        )
+        .map((p) => p.itemId),
+    );
 
     if (turn.detectedChecklist?.detectedScopes?.length) {
       setAutoDetectedScopes((prev) =>
@@ -429,24 +485,38 @@ export function AphanFieldStudio({
 
         const preservedPhotoProposal =
           it.photoProposal || (hasPhoto ? it.value.join(', ') : undefined);
+        const expandedProposed = expandTradeAbbreviations(patch.proposedValue);
+        const expandedShort = expandTradeAbbreviations(patch.shortValue || patch.proposedValue);
 
         return {
           ...it,
           status: patch.nextStatus,
-          shortValue: patch.shortValue,
+          shortValue: expandedShort,
           value:
             patch.nextStatus === 'conflict' && preservedPhotoProposal
-              ? [preservedPhotoProposal, patch.proposedValue]
-              : [patch.proposedValue],
+              ? [preservedPhotoProposal, expandedProposed]
+              : [expandedProposed],
           evidenceIds: nextEvidenceIds,
           photoProposal: preservedPhotoProposal,
-          transcriptProposal: patch.transcriptProposal ?? patch.proposedValue,
+          transcriptProposal: patch.transcriptProposal
+            ? expandTradeAbbreviations(patch.transcriptProposal)
+            : expandedProposed,
           note: patch.note,
         };
       });
 
       itemsRef.current = nextItems;
       setItems(nextItems);
+
+      if (autoTickedItemIds.size > 0) {
+        setPendingAnswers((prev) =>
+          prev.filter((x) => !(x.visitId === targetVisitId && autoTickedItemIds.has(x.itemId))),
+        );
+        if (askAgainItemIdRef.current && autoTickedItemIds.has(askAgainItemIdRef.current)) {
+          askAgainItemIdRef.current = null;
+          setAskAgainItemId(null);
+        }
+      }
 
       if (proposalPatches.length > 0) {
         setPendingAnswers((prev) => [
@@ -517,6 +587,7 @@ export function AphanFieldStudio({
           humanEdited: it.humanEdited,
         };
       }),
+    getActiveQuestion: computeLiveActiveQuestion,
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
   });

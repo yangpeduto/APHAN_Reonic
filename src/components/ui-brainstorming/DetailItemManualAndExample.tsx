@@ -121,7 +121,7 @@ export function DetailItemManualAndExample({
       )}
 
       {photoOnlyDeferred && !isEditing && (
-        <div className="ap-manual-deferred-note">
+        <div className="ap-detail-manual-deferred-note">
           <strong>Vor Ort nicht möglich · Vermerk geschützt</strong>
           <span>Bleibt für die Fachprüfung offen (ohne Foto kein Haken).</span>
         </div>
@@ -130,20 +130,20 @@ export function DetailItemManualAndExample({
       {(showPhotoOnlyAction || showManualAnswerAction) &&
         (isEditing ? (
           <form
-            className="ap-manual-editor"
+            className="ap-detail-manual-editor"
             onSubmit={(e) => {
               e.preventDefault();
               commitSave();
             }}
           >
-            <label className="ap-manual-label" htmlFor={`ap-manual-input-${item.id}`}>
+            <label className="ap-detail-manual-label" htmlFor={`ap-manual-input-${item.id}`}>
               {isPhotoOnly ? 'Warum ist das Foto vor Ort nicht möglich?' : 'Antwort des Beraters'}
             </label>
             <input
               ref={inputRef}
               id={`ap-manual-input-${item.id}`}
               type="text"
-              className="ap-manual-input"
+              className="ap-detail-manual-input"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -158,19 +158,19 @@ export function DetailItemManualAndExample({
               }
               autoComplete="off"
             />
-            <div className="ap-manual-actions">
-              <button type="button" className="ap-manual-cancel" onClick={closeEditor}>
+            <div className="ap-detail-manual-actions">
+              <button type="button" className="ap-detail-manual-cancel" onClick={closeEditor}>
                 Abbrechen
               </button>
-              <button type="submit" className="ap-manual-save" disabled={!canSave}>
+              <button type="submit" className="ap-detail-manual-save" disabled={!canSave}>
                 <Check size={15} strokeWidth={2.5} aria-hidden="true" />
                 <span>Speichern</span>
               </button>
             </div>
           </form>
         ) : (
-          <div className="ap-manual-row">
-            <button type="button" className="ap-manual-trigger" onClick={openEditor}>
+          <div className="ap-detail-manual-row">
+            <button type="button" className="ap-detail-manual-trigger" onClick={openEditor}>
               <Pencil size={13} strokeWidth={2} aria-hidden="true" />
               <span>
                 {isPhotoOnly
@@ -185,7 +185,7 @@ export function DetailItemManualAndExample({
             {photoOnlyDeferred && (
               <button
                 type="button"
-                className="ap-manual-trigger"
+                className="ap-detail-manual-trigger"
                 onClick={() => onOpenCamera(item.id)}
               >
                 <Camera size={13} strokeWidth={2} aria-hidden="true" />
