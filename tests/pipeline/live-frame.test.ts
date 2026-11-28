@@ -311,4 +311,15 @@ test('e-scooter photo decision returns green pass or red reject with clear Germa
   });
   assert.equal(offlinePass.status, 'pass');
   assert.equal(offlinePass.source, 'offline-local');
+
+  // 5. Online when AI check fails/unavailable MUST reject (never silently pass wrong subject!)
+  const onlineUnavailable = evaluateCapturedPhotoDecision({
+    slotLabel: 'Hausanschlusskasten',
+    localReport: goodLocal,
+    liveResult: null,
+    isOffline: false,
+    liveError: 'HTTP 500',
+  });
+  assert.equal(onlineUnavailable.status, 'reject');
+  assert.ok(onlineUnavailable.reasons.includes('ai_unavailable'));
 });

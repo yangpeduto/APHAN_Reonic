@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, RotateCcw, X } from 'lucide-react';
+import { Check, ImagePlus, RotateCcw, SwitchCamera, X } from 'lucide-react';
 import { analyzeImageBlob, assessRgbaPixels, type QualityIssueCode } from '../photoQuality';
 import type { Status } from '../../domain';
 import {
@@ -29,6 +29,237 @@ export type CameraTargetSlot = {
 };
 
 type FrameShape = 'plate' | 'tall' | 'wide';
+
+type StencilKind = 'meter' | 'hak' | 'nameplate' | 'roof' | 'outdoor' | 'water' | 'generic';
+
+function inferStencilKind(slot?: { id: string; label: string }): StencilKind {
+  if (!slot) return 'generic';
+  const s = `${slot.id} ${slot.label}`.toLowerCase();
+  if (s.includes('nameplate') || s.includes('typenschild')) return 'nameplate';
+  if (s.includes('hak') || s.includes('hausanschluss') || s.includes('service connection'))
+    return 'hak';
+  if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) return 'meter';
+  if (s.includes('outdoor') || s.includes('aufstellort') || s.includes('nachbar')) return 'outdoor';
+  if (s.includes('roof') || s.includes('dach') || s.includes('garag')) return 'roof';
+  if (
+    s.includes('water') ||
+    s.includes('warmwasser') ||
+    s.includes('boiler') ||
+    s.includes('tank')
+  ) {
+    return 'water';
+  }
+  return 'generic';
+}
+
+/**
+ * Ausweis-Scan-artige, präzise technische Objekt-Vorlagen im Sucherrahmen
+ * (abgeleitet aus echten deutschen Baustellen-Bauteilen, monochrom & unaufdringlich).
+ */
+function ViewfinderStencil({ kind }: { kind: StencilKind }) {
+  const common = {
+    className: 'apc-stencil',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  };
+
+  switch (kind) {
+    case 'meter':
+      // Offener deutscher Zählerschrank (Tür links offen, Zählerfeld + SLS/SPD links, Verteilfelder rechts)
+      return (
+        <svg viewBox="0 0 240 165" {...common}>
+          {/* Offene Schranktür links perspektivisch */}
+          <path d="M12 16 L46 26 L46 144 L12 154 Z" strokeDasharray="4 3" />
+          <line x1="20" y1="78" x2="20" y2="92" strokeWidth="2.2" />
+          {/* Hauptkorpus */}
+          <rect x="46" y="22" width="182" height="126" rx="5" strokeWidth="2" />
+          {/* Spaltentrennung 3 Felder */}
+          <line x1="108" y1="22" x2="108" y2="148" />
+          <line x1="168" y1="22" x2="168" y2="148" />
+          {/* Links oben: Stromzähler mit LCD-Display & optischem Kopf */}
+          <rect x="58" y="36" width="38" height="44" rx="3" />
+          <rect x="64" y="42" width="26" height="10" rx="1.5" />
+          <circle cx="84" cy="60" r="4" />
+          {/* Links unten: SLS / Hauptschalter + Überspannungsschutz */}
+          <rect x="56" y="102" width="22" height="24" rx="2" />
+          <rect x="82" y="102" width="18" height="24" rx="2" />
+          <line x1="67" y1="80" x2="67" y2="102" strokeDasharray="2 2" />
+          <line x1="88" y1="80" x2="88" y2="102" strokeDasharray="2 2" />
+          {/* Mitte: APZ / Kommunikationsfeld */}
+          <rect x="118" y="42" width="40" height="20" rx="2" strokeDasharray="3 3" />
+          <rect x="122" y="76" width="32" height="26" rx="2" />
+          <line x1="128" y1="89" x2="148" y2="89" />
+          {/* Rechts: Hutschienen / Sicherungsautomaten */}
+          <rect x="176" y="40" width="44" height="16" rx="2" />
+          <rect x="176" y="70" width="44" height="16" rx="2" />
+          <rect x="176" y="102" width="44" height="24" rx="2" strokeDasharray="3 3" />
+          {/* Leitungen oben & unten */}
+          <line x1="74" y1="8" x2="74" y2="22" />
+          <line x1="138" y1="8" x2="138" y2="22" />
+          <line x1="74" y1="148" x2="74" y2="160" />
+          <text x="137" y="159" className="apc-stencil-label" textAnchor="middle">
+            TÜR OFFEN · ZÄHLER · SICHERUNGEN · ANSCHLUSSRAUM
+          </text>
+        </svg>
+      );
+    case 'hak':
+      // Quadratischer grauer HAK mit Scharnieren links, 4 Schrauben, NH00-Schild, Warndreieck, Draht-Plombe rechts, Erdkabel links/unten
+      return (
+        <svg viewBox="0 0 210 185" {...common}>
+          {/* Dicke Erdkabel-Zuleitung links in Bogen nach unten */}
+          <path d="M16 66 L50 66" strokeWidth="4" />
+          <path d="M40 66 C26 98 30 132 52 146 C64 152 76 150 82 138" strokeWidth="3.2" />
+          {/* Abgehendes Kabel unten rechts */}
+          <line x1="134" y1="138" x2="134" y2="174" strokeWidth="3.2" />
+          {/* Kasten-Gehäuse mit Deckel-Falz */}
+          <rect x="52" y="24" width="108" height="114" rx="9" strokeWidth="2" />
+          <rect x="64" y="36" width="84" height="90" rx="5" strokeDasharray="4 3" />
+          {/* Scharniere links */}
+          <rect x="46" y="42" width="6" height="16" rx="1.5" />
+          <rect x="46" y="102" width="6" height="16" rx="1.5" />
+          {/* 4 Deckelschrauben */}
+          <circle cx="60" cy="32" r="2.5" />
+          <circle cx="152" cy="32" r="2.5" />
+          <circle cx="60" cy="130" r="2.5" />
+          <circle cx="152" cy="130" r="2.5" />
+          {/* Zentrales Nenndaten-Schild (NH00 3x63A) */}
+          <rect x="76" y="50" width="60" height="36" rx="3" />
+          <line x1="84" y1="60" x2="128" y2="60" strokeWidth="2" />
+          <line x1="88" y1="69" x2="124" y2="69" />
+          <line x1="92" y1="78" x2="120" y2="78" />
+          {/* Blitz-Warndreieck */}
+          <path d="M84 114 L94 96 L104 114 Z" />
+          <path d="M95 101 L92 107 L96 107 L93 112" />
+          {/* Verschlusslasche rechts + hängende Plombe */}
+          <rect x="156" y="72" width="12" height="18" rx="2" />
+          <path d="M164 81 C178 84 176 98 158 104" strokeDasharray="2 2" />
+          <rect x="134" y="98" width="24" height="16" rx="2" transform="rotate(-24 146 106)" />
+          <text x="106" y="176" className="apc-stencil-label" textAnchor="middle">
+            GESCHLOSSEN LASSEN · PLOMBE &amp; SCHILD
+          </text>
+        </svg>
+      );
+    case 'nameplate':
+      // Metall-Typenschild mit 4 Nieten, Hersteller-Kopfzeile, CE-Logo, Datenzeilen & Barcode
+      return (
+        <svg viewBox="0 0 220 135" {...common}>
+          <rect x="14" y="14" width="192" height="104" rx="8" strokeWidth="2" />
+          <rect x="20" y="20" width="180" height="92" rx="5" strokeDasharray="4 3" />
+          <circle cx="28" cy="28" r="3" />
+          <circle cx="192" cy="28" r="3" />
+          <circle cx="28" cy="104" r="3" />
+          <circle cx="192" cy="104" r="3" />
+          {/* Kopfzeile + CE */}
+          <line x1="40" y1="36" x2="128" y2="36" strokeWidth="2.4" />
+          <path d="M166 30 A7 7 0 1 0 166 42" />
+          <path d="M180 30 A7 7 0 1 0 180 42" />
+          <line x1="173" y1="36" x2="180" y2="36" />
+          {/* Tabellen-Zeilen */}
+          <line x1="36" y1="52" x2="184" y2="52" strokeDasharray="2 3" />
+          <line x1="36" y1="66" x2="184" y2="66" strokeDasharray="2 3" />
+          <line x1="36" y1="80" x2="184" y2="80" strokeDasharray="2 3" />
+          {/* Barcode unten */}
+          <line x1="56" y1="90" x2="56" y2="102" strokeWidth="2.5" />
+          <line x1="64" y1="90" x2="64" y2="102" />
+          <line x1="72" y1="90" x2="72" y2="102" strokeWidth="2.2" />
+          <line x1="82" y1="90" x2="82" y2="102" />
+          <line x1="90" y1="90" x2="90" y2="102" strokeWidth="2.6" />
+          <line x1="100" y1="90" x2="100" y2="102" />
+          <line x1="110" y1="90" x2="110" y2="102" strokeWidth="2" />
+          <line x1="120" y1="90" x2="120" y2="102" />
+          <line x1="132" y1="90" x2="132" y2="102" strokeWidth="2.5" />
+          <line x1="142" y1="90" x2="142" y2="102" />
+          <line x1="154" y1="90" x2="154" y2="102" strokeWidth="2" />
+          <text x="110" y="131" className="apc-stencil-label" textAnchor="middle">
+            MODELL · SERIEN-NR. · BAUJAHR LESBAR
+          </text>
+        </svg>
+      );
+    case 'roof':
+      // Perspektivisches Satteldach mit Giebel links, First, Ziegelreihen & Regenrinne
+      return (
+        <svg viewBox="0 0 230 145" {...common}>
+          {/* Giebelwand links */}
+          <path d="M18 82 L54 20 L102 114" strokeWidth="2" />
+          <line x1="30" y1="74" x2="30" y2="122" strokeDasharray="3 3" />
+          {/* Firstlinie & Dachfläche rechts */}
+          <path d="M54 20 L176 34 L214 96 L102 114" strokeWidth="2" />
+          {/* Ziegelreihen auf der Dachfläche */}
+          <line x1="66" y1="42" x2="186" y2="54" strokeDasharray="5 3" />
+          <line x1="78" y1="64" x2="196" y2="74" strokeDasharray="5 3" />
+          <line x1="90" y1="88" x2="206" y2="88" strokeDasharray="5 3" />
+          {/* Regenrinne + Fallrohr */}
+          <line x1="100" y1="118" x2="214" y2="100" strokeWidth="2.2" />
+          <line x1="108" y1="117" x2="108" y2="130" />
+          <text x="115" y="140" className="apc-stencil-label" textAnchor="middle">
+            DACHFLÄCHE · ZIEGELPROFIL · HINDERNISSE
+          </text>
+        </svg>
+      );
+    case 'outdoor':
+      // Hauswand rechts perspektivisch, Kiesbett/Standfläche davor, Zaun/Nachbargrenze links + Abstandspfeil
+      return (
+        <svg viewBox="0 0 230 145" {...common}>
+          {/* Nachbarzaun links perspektivisch */}
+          <path d="M14 126 L14 66 L76 48 L76 74" strokeDasharray="4 3" />
+          <line x1="34" y1="60" x2="34" y2="112" strokeDasharray="2 3" />
+          <line x1="54" y1="54" x2="54" y2="96" strokeDasharray="2 3" />
+          {/* Hauswand rechts */}
+          <path d="M114 18 L216 14 L216 118 L114 82 Z" strokeWidth="2" />
+          {/* Kiesbett / Fundamentfläche vor der Hauswand */}
+          <path d="M84 96 L132 82 L188 106 L132 124 Z" strokeDasharray="5 3" strokeWidth="1.9" />
+          {/* Abstandspfeil Zaun ↔ Aufstellfläche */}
+          <line x1="38" y1="108" x2="94" y2="108" strokeWidth="1.8" />
+          <path d="M44 103 L38 108 L44 113" />
+          <path d="M88 103 L94 108 L88 113" />
+          <text x="115" y="139" className="apc-stencil-label" textAnchor="middle">
+            HAUSWAND · STANDFLÄCHE · ABSTAND GRENZE
+          </text>
+        </svg>
+      );
+    case 'water':
+      // Wand-Gastherme links + isolierte Rohre & Ausdehnungsgefäß Mitte + zylindrischer Warmwasserspeicher rechts
+      return (
+        <svg viewBox="0 0 230 150" {...common}>
+          {/* Wand-Heizgerät links */}
+          <rect x="20" y="26" width="52" height="68" rx="4" strokeWidth="2" />
+          <rect x="34" y="72" width="24" height="14" rx="2" />
+          <path d="M46 26 L46 12" strokeWidth="2.4" />
+          {/* Rohre & Ausdehnungsgefäß Mitte */}
+          <path d="M46 94 L46 114 L138 114" />
+          <path d="M98 14 L98 100 L146 100" strokeWidth="2" />
+          <rect x="108" y="108" width="22" height="28" rx="9" strokeDasharray="3 3" />
+          {/* Großer Warmwasserspeicher rechts */}
+          <ellipse cx="176" cy="34" rx="28" ry="8" />
+          <path d="M148 34 L148 128 C148 134 204 134 204 128 L204 34" strokeWidth="2" />
+          <circle cx="176" cy="60" r="6" />
+          <circle cx="176" cy="112" r="10" strokeDasharray="3 3" />
+          <line x1="168" y1="12" x2="168" y2="27" />
+          <line x1="184" y1="12" x2="184" y2="27" />
+          <text x="115" y="145" className="apc-stencil-label" textAnchor="middle">
+            HEIZGERÄT · SPEICHER · ROHRANSCHLÜSSE
+          </text>
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 180 125" {...common}>
+          <rect x="22" y="16" width="136" height="86" rx="10" strokeDasharray="5 4" />
+          <line x1="90" y1="46" x2="90" y2="72" />
+          <line x1="77" y1="59" x2="103" y2="59" />
+          <text x="90" y="118" className="apc-stencil-label" textAnchor="middle">
+            BAUTEIL MITTIG AUSRICHTEN
+          </text>
+        </svg>
+      );
+  }
+}
+
+type InternalCameraSlot = CameraTargetSlot & { requirement: string };
 
 /**
  * Per checklist point: `hint` is the caption in the viewfinder (max. 4 words),
@@ -277,6 +508,7 @@ export function CameraViewfinderModal({
   const [photoReview, setPhotoReview] = useState<PhotoReviewState | null>(null);
   const [recordingVideo, setRecordingVideo] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
   const photoReviewUrlRef = useRef<string | null>(null);
 
@@ -297,7 +529,7 @@ export function CameraViewfinderModal({
       if (!slotOrderRef.current.includes(slot.id)) slotOrderRef.current.push(slot.id);
     }
   }
-  const slots = useMemo(() => {
+  const slots = useMemo<InternalCameraSlot[]>(() => {
     const order = slotOrderRef.current;
     return [...targetSlots]
       .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
@@ -376,6 +608,10 @@ export function CameraViewfinderModal({
     timersRef.current.push(id);
   }
 
+  function selectSlot(slotId: string) {
+    latest.current.onSelectSlot?.(slotId);
+  }
+
   function isSlotDone(slot: { id: string; status: Status }) {
     return slot.status === 'filled' || latest.current.capturedSlotIds.includes(slot.id);
   }
@@ -406,6 +642,7 @@ export function CameraViewfinderModal({
     updatePhotoReview(null);
     setRecordingVideo(false);
     setRecordSeconds(0);
+    setFacingMode('environment');
     setTourEnded(false);
     probeRef.current = null;
     prevLumaRef.current = null;
@@ -528,6 +765,40 @@ export function CameraViewfinderModal({
     };
   }, [open, tour]);
 
+  async function flipCamera() {
+    if (tour || recordingVideo || !navigator.mediaDevices?.getUserMedia) return;
+    const nextFacing: 'environment' | 'user' =
+      facingMode === 'environment' ? 'user' : 'environment';
+    const session = sessionRef.current;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      });
+      if (session !== sessionRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+      setFacingMode(nextFacing);
+      setCameraState('live');
+      prevLumaRef.current = null;
+    } catch {
+      showNotice('Kamera konnte nicht gewechselt werden');
+    }
+  }
+
   function frameSource(): { el: CanvasImageSource; w: number; h: number } | null {
     const video = videoRef.current;
     if (latest.current.cameraState === 'live' && video && video.videoWidth > 0) {
@@ -642,7 +913,7 @@ export function CameraViewfinderModal({
     }
 
     if (res.verdict === 'retry') {
-      latest.current.onSelectSlot?.(matched.id);
+      selectSlot(matched.id);
       setLive({ kind: 'retry', label: matched.label, text: res.hint });
       endSceneOn('retry', 2800);
       return;
@@ -659,7 +930,7 @@ export function CameraViewfinderModal({
       const report = await analyzeImageBlob(file);
       if (session !== sessionRef.current) return;
       if (report.status === 'warn') {
-        latest.current.onSelectSlot?.(matched.id);
+        selectSlot(matched.id);
         setLive({
           kind: 'retry',
           label: matched.label,
@@ -681,7 +952,7 @@ export function CameraViewfinderModal({
         tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       }
       later(() => {
-        if (next) latest.current.onSelectSlot?.(next.id);
+        if (next) selectSlot(next.id);
         setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
       }, LIVE_CONFIRM_HOLD_MS);
     })();
@@ -862,7 +1133,9 @@ export function CameraViewfinderModal({
   }
 
   function rememberCapture(slotId: string | undefined, blob: Blob) {
-    if (slotId) setCapturedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
+    if (slotId) {
+      setCapturedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
+    }
     setCaptureCount((n) => n + 1);
     if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
     thumbUrlRef.current = URL.createObjectURL(blob);
@@ -888,7 +1161,7 @@ export function CameraViewfinderModal({
     later(() => {
       updatePhotoReview(null);
       if (next) {
-        latest.current.onSelectSlot?.(next.id);
+        selectSlot(next.id);
       } else {
         latest.current.onClose();
       }
@@ -935,7 +1208,7 @@ export function CameraViewfinderModal({
       setGreenFlashKey((k) => k + 1);
       holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       later(() => {
-        if (next) latest.current.onSelectSlot?.(next.id);
+        if (next) selectSlot(next.id);
         setLive({ kind: 'searching' });
       }, LIVE_CONFIRM_HOLD_MS);
       return;
@@ -952,25 +1225,29 @@ export function CameraViewfinderModal({
     }
 
     let liveResult: LiveFrameResponse | null = null;
+    let liveError: string | null = null;
     if (localReport.status === 'good' && !isOffline && latest.current.slots.length > 0) {
       try {
         const smallBlob = await canvasToJpegBlob(checkCanvas, 0.74);
         if (smallBlob && session === sessionRef.current) {
-          liveResult = await requestLiveFrameCheck({
-            imageBase64: await blobToBase64(smallBlob),
-            mimeType: 'image/jpeg',
-            targets: latest.current.slots.map((s) => ({
-              id: s.id,
-              label: s.label,
-              requirement: s.requirement,
-            })),
-            mode: 'photo-verify',
-            focusItemId: slot?.id,
-          });
+          liveResult = await requestLiveFrameCheck(
+            {
+              imageBase64: await blobToBase64(smallBlob),
+              mimeType: 'image/jpeg',
+              targets: latest.current.slots.map((s) => ({
+                id: s.id,
+                label: s.label,
+                requirement: s.requirement,
+              })),
+              mode: 'photo-verify',
+              focusItemId: slot?.id,
+            },
+            15_000,
+          );
         }
-      } catch {
-        // Network/timeout fallback: judge honestly on local sharpness & brightness
+      } catch (err) {
         liveResult = null;
+        liveError = err instanceof Error ? err.message : 'Verbindungsfehler';
       }
     }
 
@@ -984,6 +1261,7 @@ export function CameraViewfinderModal({
       localReport,
       liveResult,
       isOffline,
+      liveError,
     });
 
     if (decision.status === 'pass') {
@@ -1019,7 +1297,7 @@ export function CameraViewfinderModal({
       list.findIndex((s) => s.id === latest.current.currentSlot?.id),
     );
     const next = list[(index + direction + list.length) % list.length];
-    latest.current.onSelectSlot?.(next.id);
+    selectSlot(next.id);
     if (mode === 'video') setLive({ kind: 'searching' });
   }
 
@@ -1041,8 +1319,13 @@ export function CameraViewfinderModal({
 
   /* ---------------- What the person sees ---------------- */
 
-  const warnWord = probe ? qualityWord(probe.issues.filter((c) => c !== 'low_resolution')) : null;
+  const warnWord = probe
+    ? !probe.steady && mode === 'video' && liveActive
+      ? 'Langsamer schwenken · kurz ruhig halten'
+      : qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
+    : null;
   const fallbackTitle = targetLabel ?? 'Aufnahme';
+  const stencilKind = inferStencilKind(currentSlot);
 
   let title = currentSlot?.label ?? fallbackTitle;
   let line = notice ?? currentSlot?.hint ?? 'Scharf und hell ausrichten';
@@ -1052,20 +1335,20 @@ export function CameraViewfinderModal({
   if (mode === 'video' && !notice) {
     if (isOffline && !tour) {
       line = recordingVideo
-        ? 'Aufnahme läuft · wird offline gesichert'
-        : 'Rundgang filmen · wird lokal gesichert';
+        ? 'Aufnahme läuft · wird offline gesichert (KI-Prüfung folgt online)'
+        : 'Rundgang filmen · wird lokal gesichert (KI-Prüfung folgt online)';
     } else {
       switch (live.kind) {
         case 'searching':
           line = recordingVideo
-            ? `Aufnahme läuft · jetzt filmen: ${currentSlot?.hint ?? 'Bauteil scharf zeigen'}`
+            ? `Aufnahme läuft · 2 Sek. ruhig auf „${currentSlot?.label ?? 'Bauteil'}“ halten bis es grün blitzt`
             : tour
               ? busy
                 ? 'Prüfe Schärfe & Infos …'
-                : `Anleitung: ${currentSlot?.hint ?? 'Bauteil ins Bild halten'}`
+                : `Anleitung: ${currentSlot?.requirement ?? currentSlot?.hint ?? 'Bauteil ins Bild halten'}`
               : busy
-                ? `Prüft live · ${currentSlot?.hint ?? 'Ruhig halten'}`
-                : `Jetzt filmen: ${currentSlot?.hint ?? 'Bauteil scharf zeigen'}`;
+                ? `Prüft live · kurz ruhig halten (${currentSlot?.hint ?? 'scharf zeigen'})`
+                : `2 Sek. ruhig in die Vorlage halten · automatisch grün ✓ bei Treffer`;
           break;
         case 'retry':
           title = live.label;
@@ -1152,7 +1435,7 @@ export function CameraViewfinderModal({
           ref={videoRef}
           playsInline
           muted
-          className={`apc-media ${cameraState === 'live' ? 'is-visible' : ''}`}
+          className={`apc-media ${cameraState === 'live' ? 'is-visible' : ''} ${facingMode === 'user' ? 'is-mirrored' : ''}`}
         />
         <canvas
           ref={canvasRef}
@@ -1198,7 +1481,7 @@ export function CameraViewfinderModal({
                   className={`apc-dot ${currentSlot?.id === slot.id ? 'is-active' : ''} ${isSlotDone(slot) ? 'is-done' : ''}`}
                   disabled={Boolean(photoReview)}
                   onClick={() => {
-                    onSelectSlot?.(slot.id);
+                    selectSlot(slot.id);
                     if (mode === 'video') setLive({ kind: 'searching' });
                   }}
                 >
@@ -1214,35 +1497,54 @@ export function CameraViewfinderModal({
             <span />
           )}
 
-          {tag ? (
-            <span className={`apc-tag ${tag === 'Live-Scan' || recordingVideo ? 'is-live' : ''}`}>
-              {tag}
-            </span>
-          ) : (
-            <span />
-          )}
+          <div className="apc-top-right">
+            {tag && (
+              <span className={`apc-tag ${tag === 'Live-Scan' || recordingVideo ? 'is-live' : ''}`}>
+                {tag}
+              </span>
+            )}
+            {!tour && cameraState === 'live' && !recordingVideo && (
+              <button
+                type="button"
+                className="apc-icon-btn"
+                disabled={Boolean(photoReview)}
+                onClick={() => void flipCamera()}
+                aria-label="Kamera umdrehen"
+                title="Kamera umdrehen"
+              >
+                <SwitchCamera size={18} strokeWidth={2.1} />
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Video-Anleitungs-Banner oben (QR-Scanner-Führung) */}
+        {/* Video-Anleitungs-Banner oben (QR-Scanner-Führung: erklärt konkret WAS & WIE gefilmt wird) */}
         {mode === 'video' && !photoReview && currentSlot && (
           <div
             className={`apc-guide-banner ${confirmed ? 'is-confirmed' : retrying ? 'is-retry' : ''}`}
             role="status"
           >
-            <span className="apc-guide-step">
-              {confirmed ? '✓ Erfasst' : `Schritt ${currentStepIdx}/${Math.max(1, slots.length)}`}
-            </span>
+            <div className="apc-guide-head">
+              <span className="apc-guide-step">
+                {confirmed ? '✓ Erfasst' : `Schritt ${currentStepIdx}/${Math.max(1, slots.length)}`}
+              </span>
+              <strong className="apc-guide-title">
+                {confirmed ? currentSlot.label : `Jetzt filmen: ${currentSlot.label}`}
+              </strong>
+            </div>
             <span className="apc-guide-text">
               {confirmed
-                ? currentSlot.label
+                ? live.kind === 'check' && live.nextLabel
+                  ? `Weiter zu: ${live.nextLabel}`
+                  : 'Alle Punkte vollständig'
                 : retrying
                   ? line
-                  : `${currentSlot.label} filmen · ${currentSlot.hint}`}
+                  : currentSlot.requirement}
             </span>
           </div>
         )}
 
-        {/* Sucher-Rahmen (Foto & Video QR-Scan) */}
+        {/* Sucher-Rahmen (Foto & Video mit Ausweis-Scan-Vorlage) */}
         {!photoReview && (
           <div
             className={`apc-frame shape-${currentSlot?.frameShape ?? 'plate'} ${mode === 'video' && liveActive && !confirmed && !retrying ? 'is-scanning' : ''}`}
@@ -1252,6 +1554,7 @@ export function CameraViewfinderModal({
             <span className="corner tr" />
             <span className="corner bl" />
             <span className="corner br" />
+            {!confirmed && <ViewfinderStencil kind={stencilKind} />}
             {mode === 'video' && liveActive && !confirmed && !retrying && (
               <span className="apc-scan-line" aria-hidden="true" />
             )}
