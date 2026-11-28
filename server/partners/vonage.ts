@@ -11,7 +11,18 @@ export type CustomerFollowUpTicket = {
   deliveryMode: 'live-sms-redirected' | 'demo-outbox';
   targetMasked: string;
   createdAt: string;
+  attempts?: number;
 };
+
+/** User-facing follow-up errors (mapped to HTTP 400 by the server). */
+export class FollowUpError extends Error {
+  override name = 'FollowUpError';
+}
+
+const TICKET_TTL_MS = 15 * 60_000;
+const MAX_VERIFY_ATTEMPTS = 5;
+const MAX_REQUESTS_PER_VISIT = 3;
+const requestsPerVisit = new Map<string, number>();
 
 const tickets = new Map<string, CustomerFollowUpTicket>();
 
@@ -26,7 +37,14 @@ export async function createCustomerMissingItemRequest(params: {
   itemLabel: string;
 }): Promise<CustomerFollowUpTicket> {
   const cfg = getServerConfig();
-  const token = crypto.randomBytes(8).toString('hex');
+  const sent = requestsPerVisit.get(params.visitId) ?? 0;
+  if (sent >= MAX_REQUESTS_PER_VISIT) {
+    throw new FollowUpError(
+      `Für diesen Besuch wurden schon ${MAX_REQUESTS_PER_VISIT} Anfragen gesendet.`,
+    );
+  }
+  requestsPerVisit.set(params.visitId, sent + 1);
+  const token = crypto.randomBytes(16).toString('hex');
   const verifyCode =
     cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo
       ? String(crypto.randomInt(100000, 999999))
@@ -76,9 +94,19 @@ export async function createCustomerMissingItemRequest(params: {
 
 export function verifyCustomerFollowUp2FA(token: string, code: string): CustomerFollowUpTicket {
   const ticket = tickets.get(token);
-  if (!ticket) throw new Error('Ungültiges Anfrage-Token.');
-  if (ticket.verifyCode !== code.trim()) {
-    throw new Error('Ungültiger 2FA-Bestätigungscode.');
+  if (!ticket) throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
+  if (Date.now() - Date.parse(ticket.createdAt) > TICKET_TTL_MS) {
+    tickets.delete(token);
+    throw new FollowUpError('Code abgelaufen. Bitte neue Anfrage senden.');
+  }
+  if (ticket.verified) throw new FollowUpError('Code wurde bereits verwendet.');
+  ticket.attempts = (ticket.attempts ?? 0) + 1;
+  const given = Buffer.from(code.trim().padEnd(6).slice(0, 12));
+  const expected = Buffer.from(ticket.verifyCode.padEnd(6).slice(0, 12));
+  const ok = given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  if (!ok) {
+    if (ticket.attempts >= MAX_VERIFY_ATTEMPTS) tickets.delete(token);
+    throw new FollowUpError('Ungültiger 2FA-Bestätigungscode.');
   }
   ticket.verified = true;
   return ticket;
