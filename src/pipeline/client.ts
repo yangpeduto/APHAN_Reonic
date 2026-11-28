@@ -2,6 +2,7 @@ import { mergeProposals, type Answer, type Media, type Status, type Visit } from
 import type {
   BoundingBox2D,
   ChecklistSchema,
+  ConflictKind,
   EvalBenchmarkReport,
   InputPhoto,
   InputTranscriptSegment,
@@ -42,6 +43,8 @@ export type StudioChecklistItem = {
   evidenceIds: string[];
   photoProposal?: string;
   transcriptProposal?: string;
+  conflictKind?: ConflictKind;
+  conflictOptions?: string[];
   note: string;
   humanEdited: boolean;
   required?: boolean;
@@ -245,6 +248,14 @@ export function mapPipelineResultToStudioView(
                 ? `${joined.slice(0, 39)}…`
                 : joined || 'Belegt';
 
+      const conflictOpts = i.conflictingValues?.map((vals) => vals.join(', ')).filter(Boolean);
+      const photoProposal =
+        i.photoValue?.join(', ') ||
+        (i.status === 'conflict' && conflictOpts?.[0] ? conflictOpts[0] : undefined);
+      const transcriptProposal =
+        i.transcriptValue?.join(', ') ||
+        (i.status === 'conflict' && conflictOpts?.[1] ? conflictOpts[1] : undefined);
+
       return {
         id: i.id,
         zoneId: classifyZone(i.id, i.label),
@@ -253,8 +264,10 @@ export function mapPipelineResultToStudioView(
         value: i.value,
         status: i.status,
         evidenceIds: i.evidenceIds,
-        photoProposal: i.photoValue?.join(', '),
-        transcriptProposal: i.transcriptValue?.join(', '),
+        photoProposal,
+        transcriptProposal,
+        ...(i.conflictKind ? { conflictKind: i.conflictKind } : {}),
+        ...(conflictOpts && conflictOpts.length >= 2 ? { conflictOptions: conflictOpts } : {}),
         note: i.note,
         humanEdited: i.humanEdited,
         required: i.required,

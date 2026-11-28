@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createApiServer } from '../../server/index.ts';
+import {
+  normalizeLiveFrameAnswer,
+  validateLiveFrameBody,
+  type LiveFrameTarget,
+} from '../../server/live-frame-check.ts';
+import { InputError } from '../../server/security.ts';
+import type { PhotoQualityReport } from '../../src/components/photoQuality.ts';
+import { evaluateCapturedPhotoDecision } from '../../src/components/ui-brainstorming/liveFrameCheck.ts';
+
+const TARGETS: LiveFrameTarget[] = [
+  { id: 'hak-photo', label: 'Hausanschlusskasten' },
+  { id: 'meter-cabinet', label: 'Zählerschrank' },
+  { id: 'nameplate', label: 'Typenschild' },
+];
+
+const IMAGE = Buffer.alloc(96, 7).toString('base64');
+
+test('live frame: a checklist point the model invents never becomes a match', () => {
+  const out = normalizeLiveFrameAnswer(
+    {
+      component: 'Sicherungskasten',
+      matchedItemId: 'fuse-box-999',
+      fullyVisible: true,
+      legible: true,
+      verdict: 'check',
+      hint: '',
+    },
+    TARGETS,
+  );
+  assert.equal(out.verdict, 'none');
+  assert.equal(out.matchedItemId, null);
+});
+
+test('live frame: "check" needs the model to confirm full visibility and legibility', () => {
+  const answer = {
+    component: 'Zählerschrank',
+    matchedItemId: 'meter-cabinet',
+    verdict: 'check',
+    hint: '',
+  };
+
+  const cutOff = normalizeLiveFrameAnswer(
+    { ...answer, fullyVisible: false, legible: true },
+    TARGETS,
+  );
+  assert.equal(cutOff.verdict, 'retry');
+  assert.equal(cutOff.matchedItemId, 'meter-cabinet');
+  assert.ok(cutOff.hint.length > 0, 'a retry always tells the person what to do');
+
+  const unreadable = normalizeLiveFrameAnswer(
+    { ...answer, fullyVisible: true, legible: false },
+    TARGETS,
+  );
+  assert.equal(unreadable.verdict, 'retry');
+
+  // Missing flags (truncated answer) are not a pass either.
+  assert.equal(normalizeLiveFrameAnswer(answer, TARGETS).verdict, 'retry');
+
+  const good = normalizeLiveFrameAnswer({ ...answer, fullyVisible: true, legible: true }, TARGETS);
+  assert.equal(good.verdict, 'check');
+  assert.equal(good.matchedItemId, 'meter-cabinet');
+});
+
+test('live frame: a sealed service connection box never gets an instruction to open it', () => {
+  const out = normalizeLiveFrameAnswer(
+    {
+      component: 'Hausanschlusskasten',
+      matchedItemId: 'hak-photo',
+      fullyVisible: true,
+      legible: false,
+      verdict: 'retry',
+      hint: 'Deckel öffnen und Sicherungen zeigen',
+    },
+    TARGETS,
+  );
+  assert.equal(out.verdict, 'retry');
+  assert.doesNotMatch(out.hint, /öffne/i);
+  assert.match(out.hint, /geschlossen/i);
+
+  // The same wording stays allowed for a meter cabinet, where the door has to be open.
+  const cabinet = normalizeLiveFrameAnswer(
+    {
+      component: 'Zählerschrank',
+      matchedItemId: 'meter-cabinet',
+      fullyVisible: true,
+      legible: false,
+      verdict: 'retry',
+      hint: 'Tür öffnen, Sicherungen zeigen',
+    },
+    TARGETS,
+  );
+  assert.equal(cabinet.hint, 'Tür öffnen, Sicherungen zeigen');
+});
+
+test('live frame: request validation rejects unusable frames and target lists', () => {
+  const ok = validateLiveFrameBody({
+    imageBase64: IMAGE,
+    mimeType: 'image/jpeg; charset=binary',
+    targets: [...TARGETS, { id: 'nameplate', label: 'Typenschild (doppelt)' }],
+  });
+  assert.equal(ok.mimeType, 'image/jpeg');
+  assert.equal(ok.targets.length, 3, 'duplicate ids are sent to the model only once');
+
+  assert.throws(() => validateLiveFrameBody({ targets: TARGETS }), InputError);
+  assert.throws(
+    () => validateLiveFrameBody({ imageBase64: `${IMAGE.slice(0, 90)}<svg>`, targets: TARGETS }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateLiveFrameBody({ imageBase64: IMAGE, mimeType: 'image/svg+xml', targets: TARGETS }),
+    InputError,
+  );
+  assert.throws(() => validateLiveFrameBody({ imageBase64: IMAGE, targets: [] }), InputError);
+  assert.throws(
+    () =>
+      validateLiveFrameBody({
+        imageBase64: IMAGE,
+        targets: Array.from({ length: 41 }, (_, i) => ({ id: `t${i}`, label: 'Punkt' })),
+      }),
+    InputError,
+  );
+});
+
+test('POST /api/live-frame without a Gemini key reports "unavailable" instead of a simulated check', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  process.env.DEMO_FORCE_MOCK = '1';
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: IMAGE, mimeType: 'image/jpeg', targets: TARGETS }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      mode: string;
+      verdict: string;
+      matchedItemId: string | null;
+    };
+    assert.equal(body.mode, 'unavailable');
+    assert.equal(body.verdict, 'none');
+    assert.equal(body.matchedItemId, null);
+
+    const bad = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: IMAGE, targets: [] }),
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    if (prevMock === undefined) delete process.env.DEMO_FORCE_MOCK;
+    else process.env.DEMO_FORCE_MOCK = prevMock;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('live frame photo-verify: enforces sharpEnough, infoSufficient, rejectReasons and focusItemId match', () => {
+  const validated = validateLiveFrameBody({
+    imageBase64: IMAGE,
+    mimeType: 'image/jpeg',
+    targets: TARGETS,
+    mode: 'photo-verify',
+    focusItemId: 'meter-cabinet',
+  });
+  assert.equal(validated.mode, 'photo-verify');
+  assert.equal(validated.focusItemId, 'meter-cabinet');
+
+  // Wrong subject photographed for meter-cabinet -> rejected with wrong_subject
+  const wrongSubject = normalizeLiveFrameAnswer(
+    {
+      component: 'Hausanschlusskasten',
+      matchedItemId: 'hak-photo',
+      sharpEnough: true,
+      fullyVisible: true,
+      legible: true,
+      infoSufficient: true,
+      rejectReasons: [],
+      verdict: 'check',
+      hint: '',
+    },
+    TARGETS,
+    { mode: 'photo-verify', focusItemId: 'meter-cabinet' },
+  );
+  assert.equal(wrongSubject.verdict, 'retry');
+  assert.equal(wrongSubject.infoSufficient, false);
+  assert.ok(wrongSubject.rejectReasons.includes('wrong_subject'));
+  assert.match(wrongSubject.hint, /Hausanschlusskasten.*Zählerschrank/i);
+
+  // Blurry photo -> rejected even if model tried to say "check"
+  const blurry = normalizeLiveFrameAnswer(
+    {
+      component: 'Zählerschrank',
+      matchedItemId: 'meter-cabinet',
+      sharpEnough: false,
+      fullyVisible: true,
+      legible: true,
+      infoSufficient: true,
+      rejectReasons: ['blurry'],
+      verdict: 'check',
+      hint: '',
+    },
+    TARGETS,
+    { mode: 'photo-verify', focusItemId: 'meter-cabinet' },
+  );
+  assert.equal(blurry.verdict, 'retry');
+  assert.equal(blurry.sharpEnough, false);
+  assert.ok(blurry.rejectReasons.includes('blurry'));
+
+  // Sharp, complete & matching target -> check!
+  const accepted = normalizeLiveFrameAnswer(
+    {
+      component: 'Offener Zählerschrank mit SLS',
+      matchedItemId: 'meter-cabinet',
+      sharpEnough: true,
+      fullyVisible: true,
+      legible: true,
+      infoSufficient: true,
+      rejectReasons: [],
+      verdict: 'check',
+      hint: '',
+    },
+    TARGETS,
+    { mode: 'photo-verify', focusItemId: 'meter-cabinet' },
+  );
+  assert.equal(accepted.verdict, 'check');
+  assert.equal(accepted.sharpEnough, true);
+  assert.equal(accepted.infoSufficient, true);
+  assert.deepEqual(accepted.rejectReasons, []);
+});
+
+test('e-scooter photo decision returns green pass or red reject with clear German reason', () => {
+  const goodLocal: PhotoQualityReport = {
+    status: 'good',
+    issues: [],
+    summary: 'Technisch gut lesbar',
+    guidance: 'OK',
+    metrics: { width: 1280, height: 960, brightness: 130, sharpness: 240, glareRatio: 0.01 },
+  };
+  const blurryLocal: PhotoQualityReport = {
+    status: 'warn',
+    issues: ['blurry'],
+    summary: 'Unscharf / verwackelt',
+    guidance: 'Handy ruhig halten.',
+    metrics: { width: 1280, height: 960, brightness: 120, sharpness: 30, glareRatio: 0.01 },
+  };
+
+  // 1. Local blur -> instant red reject
+  const localReject = evaluateCapturedPhotoDecision({
+    slotLabel: 'Zählerschrank',
+    localReport: blurryLocal,
+    liveResult: null,
+    isOffline: false,
+  });
+  assert.equal(localReject.status, 'reject');
+  assert.match(localReject.detail, /Unscharf/i);
+
+  // 2. Online AI check pass -> green pass
+  const aiPass = evaluateCapturedPhotoDecision({
+    slotLabel: 'Zählerschrank',
+    localReport: goodLocal,
+    liveResult: {
+      mode: 'live-gemini',
+      verdict: 'check',
+      matchedItemId: 'meter-cabinet',
+      component: 'Zählerschrank offen',
+      hint: '',
+      sharpEnough: true,
+      infoSufficient: true,
+      rejectReasons: [],
+      latencyMs: 1200,
+    },
+    isOffline: false,
+  });
+  assert.equal(aiPass.status, 'pass');
+  assert.equal(aiPass.source, 'live-ai');
+
+  // 3. Online AI check says cut off / wrong subject -> red reject with reason
+  const aiReject = evaluateCapturedPhotoDecision({
+    slotLabel: 'Zählerschrank',
+    localReport: goodLocal,
+    liveResult: {
+      mode: 'live-gemini',
+      verdict: 'retry',
+      matchedItemId: 'meter-cabinet',
+      component: 'Zählerschrank teilweise',
+      hint: 'Unteren Anschlussraum komplett mitzeigen',
+      sharpEnough: true,
+      infoSufficient: false,
+      rejectReasons: ['cropped'],
+      latencyMs: 1300,
+    },
+    isOffline: false,
+  });
+  assert.equal(aiReject.status, 'reject');
+  assert.match(aiReject.headline, /Abgeschnitten/i);
+  assert.match(aiReject.detail, /Anschlussraum/i);
+
+  // 4. Offline sharp -> honest offline pass
+  const offlinePass = evaluateCapturedPhotoDecision({
+    slotLabel: 'Zählerschrank',
+    localReport: goodLocal,
+    liveResult: null,
+    isOffline: true,
+  });
+  assert.equal(offlinePass.status, 'pass');
+  assert.equal(offlinePass.source, 'offline-local');
+
+  // 5. Online when AI check fails/unavailable MUST reject (never silently pass wrong subject!)
+  const onlineUnavailable = evaluateCapturedPhotoDecision({
+    slotLabel: 'Hausanschlusskasten',
+    localReport: goodLocal,
+    liveResult: null,
+    isOffline: false,
+    liveError: 'HTTP 500',
+  });
+  assert.equal(onlineUnavailable.status, 'reject');
+  assert.ok(onlineUnavailable.reasons.includes('ai_unavailable'));
+});

@@ -20,13 +20,18 @@ if (!officialSchemaPresent && !jsonOnly) {
   console.log(
     '[eval] Note: data/reonic-challenge/checklist.example.en.json is gitignored by hackathon rules.\n' +
       '[eval] Running built-in 5-case synthetic-fixtures benchmark (reonic-pv-heatpump-v1 + wallbox schema).\n' +
-      "[eval] Drop Reonic's checklist.example.en.json into data/reonic-challenge/ to run TC-01..TC-05 against the official h360Offer UUID schema.",
+      "[eval] Drop Reonic's checklist.example.en.json into data/reonic-challenge/ to run TC-01..TC-09 against the official h360Offer UUID schema.",
   );
 }
 
 const report = await runBenchmarkSuite({
   cases: cases.length > 0 ? cases : undefined,
-  dataset: cases.length > 0 ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures',
+  dataset:
+    cases.length > 5
+      ? 'reonic-ground-truth-tc01-tc09'
+      : cases.length > 0
+        ? 'reonic-ground-truth-tc01-tc05'
+        : 'synthetic-fixtures',
   extraSchemas,
   hooks,
   logToClickHouse: logEvalReportToClickHouse,

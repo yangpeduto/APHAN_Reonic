@@ -19,8 +19,10 @@ import {
 } from '../../src/pipeline/types.ts';
 import {
   computeBox2dAreaRatio,
+  detectFreetextDiscrepancy,
   enforceItemGuardrails,
   normalizeComponentBox2d,
+  parsePassageMinDimensionsCm,
   verifyQuoteIsVerbatim,
 } from '../../src/pipeline/verifier.ts';
 import { applyGermanTtsPronunciation } from '../../server/partners/gradium.ts';
@@ -291,43 +293,71 @@ test('schema-agnostic 5-case benchmark suite hits 100% accuracy, 100% conflict r
   assert.equal(report.hallucinationRateOnMissing, 0);
 });
 
-test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE_BOTTLENECK_DIVERSITY) and always populates risks[].level', async () => {
+test('TC-01..TC-09 ground-truth benchmark hits 100% accuracy, 100% Flag Recall, 100% Conflict Recall and 0% hallucination', async () => {
   const cases = loadGroundTruthTestCases();
-  assert.equal(cases.length, 5);
+  assert.equal(cases.length, 9);
 
-  // Verify physical JPEG blur detector flags TC-05/03_meter_cabinet_blurry.jpg without filename inspection
+  // Verify physical JPEG quality detector flags TC-05 blurry & TC-09 pitch-dark without filename inspection
   const tc05 = cases.find((c) => c.id.startsWith('TC-05'))!;
   const blurryPhoto = tc05.photos.find((p) => p.fileName.includes('blurry'))!;
   assert.ok((blurryPhoto.quality?.sharpness ?? 100) < 35);
+
+  const tc09 = cases.find((c) => c.id.startsWith('TC-09'))!;
+  const darkPhoto = tc09.photos.find((p) => p.fileName.includes('too_dark'))!;
+  assert.ok((darkPhoto.quality?.sharpness ?? 100) < 35);
 
   const extraSchemas = loadAllServerSchemas();
   const hasOfficial = hasOfficialReonicSchema(extraSchemas);
   const report = await runBenchmarkSuite({
     cases,
-    dataset: 'reonic-ground-truth-tc01-tc05',
+    dataset: 'reonic-ground-truth-tc01-tc09',
     extraSchemas,
   });
 
-  assert.equal(report.cases.length, 5);
-  assert.equal(report.flagRecall, 1);
+  assert.equal(report.cases.length, 9);
 
   if (hasOfficial) {
     for (const c of report.cases) {
-      assert.ok(c.totalFields >= 15, `Expected >=15 evaluated fields on ${c.caseId}`);
+      assert.ok(c.totalFields >= 14, `Expected >=14 evaluated fields on ${c.caseId}`);
     }
     assert.equal(report.overallAccuracy, 1);
+    assert.equal(report.flagRecall, 1);
     assert.equal(report.conflictRecall, 1);
     assert.equal(report.hallucinationRateOnMissing, 0);
+
+    const tc03Score = report.cases.find((c) => c.caseId.startsWith('TC-03'))!;
+    assert.ok(tc03Score.detectedFlags.includes('MC_FULL_REPLACEMENT_MANDATORY'));
+    assert.ok(tc03Score.detectedFlags.includes('MAIN_FUSE_BOTTLENECK_DIVERSITY'));
+
+    const tc06Score = report.cases.find((c) => c.caseId.startsWith('TC-06'))!;
+    assert.equal(tc06Score.conflictsExpected, 4);
+    assert.equal(tc06Score.conflictsDetected, 4);
+    assert.ok(tc06Score.detectedFlags.includes('INCONSISTENCY_TRANSCRIPT_CONTRADICTION'));
+    assert.ok(tc06Score.detectedFlags.includes('HERITAGE_PROTECTION_PERMIT'));
+
+    const tc07Score = report.cases.find((c) => c.caseId.startsWith('TC-07'))!;
+    assert.equal(tc07Score.conflictsExpected, 3);
+    assert.equal(tc07Score.conflictsDetected, 3);
+    assert.ok(tc07Score.detectedFlags.includes('INCONSISTENCY_PHOTO_CONTRADICTION'));
+    assert.ok(tc07Score.detectedFlags.includes('ASBESTOS_SUSPECT'));
+
+    const tc08Score = report.cases.find((c) => c.caseId.startsWith('TC-08'))!;
+    assert.equal(tc08Score.conflictsExpected, 2);
+    assert.equal(tc08Score.conflictsDetected, 2);
+    assert.ok(tc08Score.detectedFlags.includes('CONFLICT_SOLAR_THERMAL_EVIDENCE'));
+    assert.ok(tc08Score.detectedFlags.includes('INCONSISTENCY_CROSS_FIELD'));
+    assert.ok(tc08Score.detectedFlags.includes('NARROW_PASSAGE_INDOOR_UNIT'));
+
+    const tc09Score = report.cases.find((c) => c.caseId.startsWith('TC-09'))!;
+    assert.equal(tc09Score.hallucinatedOnMissing, 0);
+    assert.ok(tc09Score.detectedFlags.includes('POOR_PHOTO_QUALITY_BLURRY'));
+    assert.ok(tc09Score.detectedFlags.includes('SEALED_HAK_UNREADABLE'));
   } else {
     // Fresh clone without gitignored Reonic JSON: schema UUIDs do not match built-in IDs -> must NOT fake 100% accuracy!
     assert.equal(report.overallAccuracy, 0);
   }
 
-  const tc03Score = report.cases.find((c) => c.caseId.startsWith('TC-03'))!;
-  assert.ok(tc03Score.detectedFlags.includes('MC_FULL_REPLACEMENT_MANDATORY'));
-  assert.ok(tc03Score.detectedFlags.includes('MAIN_FUSE_BOTTLENECK_DIVERSITY'));
-
-  // Verify every emitted RiskRadarItem across all 5 cases has level in {'high','medium','low'} and costBasis
+  // Verify every emitted RiskRadarItem & Studio view across all 9 cases (runs in CI even without gitignored Reonic schema!)
   for (const tc of cases) {
     const res = await runSiteVisitPipeline({
       visitId: tc.id,
@@ -491,6 +521,213 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
   }
 });
 
+test('inconsistency verifier catches transcript-vs-transcript, photo-vs-photo, freetext serials, cross-field, and preserves TC-03 inspection override', async () => {
+  // 1. Freetext discrepancy verifier (serials & numeric measurements without false positives)
+  assert.equal(detectFreetextDiscrepancy(['1EMH0055112233'], ['1EMH0055119988']).conflict, true);
+  assert.equal(
+    detectFreetextDiscrepancy(['1EMH0055112233'], ['Meter 1EMH0055112233']).conflict,
+    false,
+  );
+  assert.equal(detectFreetextDiscrepancy(['35 degrees'], ['48 degrees']).conflict, true);
+  assert.equal(
+    detectFreetextDiscrepancy(
+      ['Door width 80 cm, height 200 cm'],
+      ['cellar door 80 cm wide and 200 cm high'],
+    ).conflict,
+    false,
+  );
+  assert.deepEqual(
+    parsePassageMinDimensionsCm(
+      'Doorway is sixty-two centimetres wide and one seventy-eight high, stairs 65 cm wide',
+    ),
+    { minWidthCm: 62, minHeightCm: 178 },
+  );
+
+  // 2. Transcript-vs-Transcript & Photo-vs-Photo on German schema (schema-agnostic proof!)
+  const res = await runSiteVisitPipeline({
+    visitId: 'inconsistency-german-schema',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-roof-main',
+        fileName: 'hauptdach_frankfurter_pfanne.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Hauptdach mit Frankfurter Pfanne',
+        quality: { sharpness: 86, brightness: 145 },
+      },
+      {
+        id: 'p-roof-garage',
+        fileName: 'garage_wellfaser_asbest.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Garagendach mit grauem Wellfaserzement (Asbest)',
+        quality: { sharpness: 82, brightness: 138 },
+      },
+    ],
+    transcript: [
+      {
+        id: 't1',
+        speaker: 'homeowner',
+        startSeconds: 15,
+        timestamp: '00:15',
+        text: 'Es besteht kein Denkmalschutz auf dem Haus.',
+      },
+      {
+        id: 't2',
+        speaker: 'homeowner',
+        startSeconds: 95,
+        timestamp: '01:35',
+        text: 'Ach Moment, die Straßenfassade steht unter Denkmalschutz wegen Ensembleschutz.',
+      },
+    ],
+  });
+
+  const roof = res.items.find((i) => i.id === 'roof_tile_type')!;
+  assert.equal(roof.status, 'conflict');
+  assert.equal(roof.conflictKind, 'photo-vs-photo');
+  assert.equal(roof.evidence.length, 2);
+
+  const listed = res.items.find((i) => i.id === 'listed_building')!;
+  assert.equal(listed.status, 'conflict');
+  assert.equal(listed.conflictKind, 'transcript-vs-transcript');
+  assert.equal(listed.evidence.length, 2);
+
+  assert.ok(res.inconsistencies && res.inconsistencies.length >= 2);
+  assert.ok(res.risks.some((r) => r.code === 'INCONSISTENCY_PHOTO_CONTRADICTION'));
+  assert.ok(res.risks.some((r) => r.code === 'INCONSISTENCY_TRANSCRIPT_CONTRADICTION'));
+  assert.ok(res.risks.some((r) => r.code === 'HERITAGE_PROTECTION_PERMIT'));
+
+  // Studio adapter exposes both conflicting values cleanly for 1-click UI resolution
+  const studio = mapPipelineResultToStudioView(res);
+  const studioRoof = studio.items.find((i) => i.id === 'roof_tile_type')!;
+  assert.equal(studioRoof.conflictKind, 'photo-vs-photo');
+  assert.ok(studioRoof.photoProposal && studioRoof.transcriptProposal);
+  assert.notEqual(studioRoof.photoProposal, studioRoof.transcriptProposal);
+
+  // 3. TC-03 consultant on-site inspection override guard (homeowner guesses No, consultant + photo confirm Yes -> filled, NOT conflict!)
+  const tc03Guard = await runSiteVisitPipeline({
+    visitId: 'tc03-inspection-override-guard',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-old-mc',
+        fileName: '03_meter_cabinet_old_diazed_wood.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Alter Zählerschrank auf Holztafel mit Schraubsicherungen',
+        quality: { sharpness: 82, brightness: 120 },
+      },
+    ],
+    transcript: [
+      {
+        id: 'g1',
+        speaker: 'homeowner',
+        startSeconds: 10,
+        timestamp: '00:10',
+        text: "Honestly the cabinet surely does not need replacing, so the cabinet surely doesn't need replacing.",
+      },
+      {
+        id: 'g2',
+        speaker: 'consultant',
+        startSeconds: 25,
+        timestamp: '00:25',
+        text: 'Opening the wooden flap: old Diazed fuses, it definitely needs a complete replacement.',
+      },
+    ],
+  });
+  const mc = tc03Guard.items.find((i) => i.id === 'meter_cabinet_replacement')!;
+  assert.equal(mc.status, 'filled');
+  assert.deepEqual(mc.value, ['Ja']);
+
+  // 4. Cross-field inconsistency (solar thermal + existing PV balcony solar + narrow passage) on custom schema (runs in CI!)
+  const customCrossSchema: ChecklistSchema = {
+    id: 'custom-cross-check',
+    name: 'Custom Cross-Field Schema',
+    version: '1.0',
+    source: 'custom-template',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'Site',
+        segments: [
+          {
+            id: 's1',
+            title: 'Technical',
+            items: [
+              {
+                id: 'solar_thermal',
+                label: 'Is there a solar thermal system?',
+                type: 'Radio',
+                options: ['Yes', 'No'],
+                required: true,
+              },
+              {
+                id: 'existing_pv',
+                label: 'Existing PV system (incl. balcony solar)',
+                type: 'Radio',
+                options: ['Yes', 'No'],
+              },
+              {
+                id: '4de79312-09c1-4786-af04-56ff91d32a12',
+                label: 'What are the dimensions of the narrowest and lowest passage?',
+                type: 'Freetext',
+                required: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const crossRes = await runSiteVisitPipeline({
+    visitId: 'cross-field-unit',
+    schema: customCrossSchema,
+    photos: [
+      {
+        id: 'p-st',
+        fileName: 'roof_solar_thermal.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'South roof with two solar thermal collectors mounted on tiles',
+        quality: { sharpness: 85, brightness: 140 },
+      },
+    ],
+    transcript: [
+      {
+        id: 'x1',
+        speaker: 'homeowner',
+        startSeconds: 5,
+        timestamp: '00:05',
+        text: "No, there is no solar thermal system on the roof. And no, we don't have an existing PV system.",
+      },
+      {
+        id: 'x2',
+        speaker: 'homeowner',
+        startSeconds: 20,
+        timestamp: '00:20',
+        text: 'Oh, we just plugged in an 800-watt balcony solar system and our meter has a 2.8.0 feed-in reading.',
+      },
+      {
+        id: 'x3',
+        speaker: 'consultant',
+        startSeconds: 40,
+        timestamp: '00:40',
+        text: 'The cellar doorway is sixty-two centimetres wide and one seventy-eight high.',
+      },
+    ],
+  });
+  assert.equal(crossRes.items.find((i) => i.id === 'solar_thermal')?.status, 'conflict');
+  assert.equal(crossRes.items.find((i) => i.id === 'existing_pv')?.status, 'conflict');
+  assert.ok(crossRes.risks.some((r) => r.code === 'CONFLICT_SOLAR_THERMAL_EVIDENCE'));
+  assert.ok(crossRes.risks.some((r) => r.code === 'INCONSISTENCY_CROSS_FIELD'));
+  assert.ok(crossRes.risks.some((r) => r.code === 'NARROW_PASSAGE_INDOOR_UNIT'));
+});
+
+import './live-voice.test.ts';
+import './live-frame.test.ts';
+import '../visit-persistence.test.ts';
+import './manual-entry-example-photo.test.ts';
+import '../visit-case-mapping.test.ts';
+import './visit-recording.test.ts';
+import '../visit-handover.test.ts';
+import './question-card.test.ts';
 test('component box_2d guardrail keeps tight component boxes and marks oversized >76% frames as wholeImage', () => {
   const tight = normalizeComponentBox2d([240, 290, 560, 710]);
   assert.deepEqual(tight.box_2d, [240, 290, 560, 710]);

@@ -224,7 +224,8 @@ function makeRunId(): string {
 
 export async function runBenchmarkSuite(options?: {
   cases?: SyntheticBenchmarkCase[];
-  dataset?: 'reonic-ground-truth-tc01-tc05' | 'synthetic-fixtures';
+  dataset?:
+    'reonic-ground-truth-tc01-tc05' | 'reonic-ground-truth-tc01-tc09' | 'synthetic-fixtures';
   extraSchemas?: ChecklistSchema[];
   hooks?: LlmProviderHooks;
   logToClickHouse?: (report: EvalBenchmarkReport) => Promise<boolean>;
@@ -232,7 +233,12 @@ export async function runBenchmarkSuite(options?: {
   const suiteStart = Date.now();
   const activeCases = options?.cases ?? DEFAULT_BENCHMARK_FIXTURES;
   const dataset =
-    options?.dataset ?? (options?.cases ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures');
+    options?.dataset ??
+    (options?.cases
+      ? options.cases.length > 5
+        ? 'reonic-ground-truth-tc01-tc09'
+        : 'reonic-ground-truth-tc01-tc05'
+      : 'synthetic-fixtures');
 
   const caseScores: EvalCaseScore[] = [];
   const globalTypeCounters: Record<ScoredFieldType, { total: number; correct: number }> = {
@@ -400,6 +406,7 @@ export async function runBenchmarkSuite(options?: {
           ? Number((matchedFlags.length / expectedFlags.length).toFixed(3))
           : 1,
       risksDetected: res.risks.length,
+      inconsistenciesDetected: res.inconsistencies?.length ?? 0,
       ...(mismatches.length > 0 ? { mismatches } : {}),
     });
   }

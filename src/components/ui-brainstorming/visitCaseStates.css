@@ -1,0 +1,297 @@
+/* ==========================================================================
+   Real-Case Loading, Error, Signature, Manual Entry & Long-Label Durability
+   Pure Monochrome per UI-RULES.md (box-sizing: border-box, min-width: 0)
+   ========================================================================== */
+
+.ap-case-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 18px;
+  margin: 6px 0;
+  border-radius: 20px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  color: var(--ap-ink);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ap-case-state.is-compact {
+  padding: 24px 16px;
+}
+
+.ap-detail-panel > .ap-case-state {
+  background: var(--ap-stone);
+}
+
+.ap-case-state-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--ap-stone-pill);
+  color: var(--ap-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ap-case-state strong {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.ap-case-state p {
+  margin: 0;
+  max-width: 340px;
+  font-size: 13.5px;
+  line-height: 1.44;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.ap-case-state-actions {
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* Signature Notice Box */
+.ap-signature-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ap-signature-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--ap-stone-pill);
+  color: var(--ap-ink);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ap-signature-box > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ap-signature-box strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ap-ink);
+}
+
+.ap-signature-box span {
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* Inline Manual Entry for Non-Photo Missing Fields */
+.ap-manual-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-manual-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ap-ink-soft);
+}
+
+.ap-manual-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-manual-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(9, 9, 11, 0.18);
+  background: #ffffff;
+  color: #09090b;
+  font-size: 14px;
+  line-height: 1.35;
+  box-sizing: border-box;
+}
+
+.ap-manual-input:focus {
+  outline: 2px solid #09090b;
+  outline-offset: 1px;
+}
+
+.ap-manual-submit {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 9px 16px;
+  font-size: 14px;
+}
+
+.ap-manual-submit:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Conflict Card Source Detail Line */
+.ap-choice-detail {
+  font-size: 12.5px;
+  line-height: 1.38;
+  opacity: 0.78;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+/* Offline Snapshot Photo Unavailable Stage & Thumbnail */
+.ap-stage-offline {
+  min-height: 196px;
+  padding: 26px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 7px;
+  color: var(--ap-fg-muted);
+  background: #141311;
+  box-sizing: border-box;
+}
+
+.ap-app.ap-mono-light .ap-stage-offline {
+  background: #f4f4f5;
+  color: #52525b;
+}
+
+.ap-stage-offline-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ap-fg-light);
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+}
+
+.ap-app.ap-mono-light .ap-stage-offline-icon {
+  background: rgba(9, 9, 11, 0.08);
+  color: #09090b;
+}
+
+.ap-stage-offline strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ap-fg-light);
+  overflow-wrap: anywhere;
+}
+
+.ap-app.ap-mono-light .ap-stage-offline strong {
+  color: #09090b;
+}
+
+.ap-stage-offline p {
+  margin: 0;
+  max-width: 360px;
+  font-size: 13px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.ap-stage-offline-file {
+  font-size: 12px;
+  opacity: 0.82;
+  overflow-wrap: anywhere;
+}
+
+.ap-thumb-offline {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: #27272a;
+  color: #a1a1aa;
+}
+
+.ap-app.ap-mono-light .ap-thumb-offline {
+  background: #ececef;
+  color: #52525b;
+}
+
+/* Long-Label & Multi-Evidence Durability */
+.ap-row-title {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.ap-detail-card h3 {
+  overflow-wrap: anywhere;
+}
+
+.ap-detail-desc {
+  overflow-wrap: anywhere;
+}
+
+.ap-confirmed-box > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-source-pills {
+  flex-wrap: wrap;
+}
+
+.ap-source-pills button {
+  flex: 1 1 116px;
+}
+
+.ap-toolbar-badge {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-demo-tag {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-app[data-device='handy'] .ap-toolbar-badge {
+  max-width: 145px;
+}

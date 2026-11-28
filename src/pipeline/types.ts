@@ -156,7 +156,33 @@ export type HazardTag =
   | 'scaffolding_blocked_conservatory'
   | 'beaver_tail_tiles'
   | 'narrow_access_stairs'
-  | 'hp_distance_under_5m';
+  | 'hp_distance_under_5m'
+  | 'solar_thermal_present'
+  | 'existing_pv_present'
+  | 'sealed_hak_unreadable'
+  | 'heritage_listed_building';
+
+export type ConflictKind =
+  'photo-vs-transcript' | 'transcript-vs-transcript' | 'photo-vs-photo' | 'cross-field';
+
+export type InconsistencySource = {
+  kind: 'photo' | 'transcript' | 'field';
+  id: string;
+  label: string;
+  value: string[];
+  evidenceId?: string;
+};
+
+export type InconsistencyFinding = {
+  id: string;
+  kind: ConflictKind;
+  severity: RiskLevel;
+  itemIds: string[];
+  title: string;
+  explanation: string;
+  sources: InconsistencySource[];
+  evidenceIds: string[];
+};
 
 export type PhotoFactObservation = {
   itemId: string;
@@ -230,6 +256,8 @@ export type PipelineItemResult = {
   evidenceIds: string[];
   photoValue?: string[];
   transcriptValue?: string[];
+  conflictKind?: ConflictKind;
+  conflictingValues?: string[][];
   note: string;
   humanEdited: boolean;
   hiddenByCondition?: boolean;
@@ -255,6 +283,12 @@ export type RiskCategory =
   | 'heat_pump'
   | 'hot_water_conflict'
   | 'roof_mounting'
+  | 'inconsistency'
+  | 'heritage_protection'
+  | 'narrow_access'
+  | 'sealed_hak'
+  | 'solar_thermal'
+  | 'existing_pv'
   | 'baseline_ok';
 
 export type RiskRadarItem = {
@@ -294,6 +328,7 @@ export type SiteVisitPipelineResult = {
   photoTriage: PhotoTriageItem[];
   items: PipelineItemResult[];
   evidence: GroundedEvidence[];
+  inconsistencies?: InconsistencyFinding[];
   risks: RiskRadarItem[];
   totalRiskMinEur: number;
   totalRiskMaxEur: number;
@@ -337,13 +372,14 @@ export type EvalCaseScore = {
   matchedFlags: string[];
   flagRecall: number;
   risksDetected: number;
+  inconsistenciesDetected?: number;
   mismatches?: EvalFieldMismatch[];
 };
 
 export type EvalBenchmarkReport = {
   runId: string;
   runAt: string;
-  dataset: 'reonic-ground-truth-tc01-tc05' | 'synthetic-fixtures';
+  dataset: 'reonic-ground-truth-tc01-tc05' | 'reonic-ground-truth-tc01-tc09' | 'synthetic-fixtures';
   mode: 'live-gemini' | 'deterministic';
   clickhouseLogged: boolean;
   totalDurationMs: number;

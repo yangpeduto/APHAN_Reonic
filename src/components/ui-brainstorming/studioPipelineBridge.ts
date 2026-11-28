@@ -1,0 +1,517 @@
+import tc03Snapshot from '../../../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
+import tc04Snapshot from '../../../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
+import {
+  analyzeTestCaseViaServer,
+  fetchTestCasesViaServer,
+  filesToInputPhotos,
+  mapPipelineResultToStudioView,
+  type ServerTestCaseSummary,
+  type StudioZoneId,
+} from '../../pipeline/client.ts';
+import type {
+  InputPhoto,
+  InputTranscriptSegment,
+  ReonicItemType,
+  SiteVisitPipelineResult,
+} from '../../pipeline/types.ts';
+import type {
+  BrainstormChecklistItem,
+  BrainstormEvidence,
+  BrainstormRisk,
+  VisitScopeTag,
+  ZoneId,
+} from './brainstormingData.ts';
+
+export type ConnectedCasePreset = {
+  id: string;
+  shortLabel: string;
+  title: string;
+  hasOfflineSnapshot: boolean;
+};
+
+export const CONNECTED_CASE_PRESETS: ConnectedCasePreset[] = [
+  {
+    id: 'demo',
+    shortLabel: 'Beispiel',
+    title: 'Lokaler Beispielfall (UI-Demo)',
+    hasOfflineSnapshot: true,
+  },
+  {
+    id: 'TC-04-hot-water-conflict',
+    shortLabel: 'TC-04 Konflikt',
+    title: 'TC-04 · Warmwasser-Widerspruch (Foto vs. Gespräch)',
+    hasOfflineSnapshot: true,
+  },
+  {
+    id: 'TC-03-old-meter-cabinet',
+    shortLabel: 'TC-03 Zähler',
+    title: 'TC-03 · Alter Zählerschrank & Risiko-Radar',
+    hasOfflineSnapshot: true,
+  },
+  {
+    id: 'TC-02-asbestos-roof',
+    shortLabel: 'TC-02 Asbest',
+    title: 'TC-02 · Asbestverdacht Faserzement-Wellplatten',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-05-gaps-and-blurry',
+    shortLabel: 'TC-05 Lücken',
+    title: 'TC-05 · Fehlende Pflichtfotos & Unschärfe',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-01-happy-path',
+    shortLabel: 'TC-01 Komplett',
+    title: 'TC-01 · Vollständige Begehung',
+    hasOfflineSnapshot: false,
+  },
+];
+
+const SNAPSHOT_BY_CASE_ID: Record<string, SiteVisitPipelineResult> = {
+  'TC-03-old-meter-cabinet': tc03Snapshot as unknown as SiteVisitPipelineResult,
+  'TC-04-hot-water-conflict': tc04Snapshot as unknown as SiteVisitPipelineResult,
+};
+
+function shortCaseCode(caseId: string): string {
+  const match = caseId.match(/^(TC-\d+)/i);
+  return match ? match[1].toUpperCase() : caseId;
+}
+
+export function mapStudioZoneToUiZone(
+  zone: StudioZoneId,
+  idAndLabel: string,
+  itemType?: ReonicItemType,
+): ZoneId {
+  const s = idAndLabel.toLowerCase();
+
+  // Signatures and general customer/building/paperwork questions belong to Wohnraum (Gespräch & Gebäude)
+  if (
+    itemType === 'Signature' ||
+    s.includes('signature') ||
+    s.includes('unterschrift') ||
+    s.includes('date of birth') ||
+    s.includes('geburtsdatum') ||
+    s.includes('power of attorney') ||
+    s.includes('vollmacht') ||
+    s.includes('radiator') ||
+    s.includes('heizkörper') ||
+    s.includes('underfloor') ||
+    s.includes('fußboden') ||
+    s.includes('heat distribution') ||
+    s.includes('wärmeverteilung') ||
+    s.includes('living') ||
+    s.includes('wohnraum') ||
+    s.includes('implementation_timeline') ||
+    s.includes('project be carried out') ||
+    s.includes('projekt umgesetzt') ||
+    s.includes('competing offer') ||
+    s.includes('wettbewerbsangebot') ||
+    s.includes('smart energy') ||
+    s.includes('customer wishes') ||
+    s.includes('listed_building') ||
+    s.includes('heritage protection') ||
+    s.includes('denkmalschutz') ||
+    s.includes('ownership') ||
+    s.includes('property type') ||
+    s.includes('about the building') ||
+    s.includes('anything else noticeable')
+  ) {
+    return 'wohnraum';
+  }
+
+  // Outdoor unit, neighbour setback, outside wall penetration, outdoor area -> Außen
+  if (
+    zone === 'aufstellort' ||
+    s.includes('outdoor') ||
+    s.includes('outside') ||
+    s.includes('außen') ||
+    s.includes('aussen') ||
+    s.includes('aufstellort') ||
+    s.includes('neighbour') ||
+    s.includes('neighbor') ||
+    s.includes('nachbar')
+  ) {
+    return 'aussen';
+  }
+
+  // Inside wall penetration, cellar/heating/meter/HAK/electrics/hot-water -> Keller
+  if (
+    s.includes('wall penetration, inside') ||
+    s.includes('wanddurchbruch innen') ||
+    s.includes('indoor unit') ||
+    s.includes('inneneinheit') ||
+    s.includes('passage') ||
+    s.includes('durchgang') ||
+    s.includes('meter') ||
+    s.includes('zähler') ||
+    s.includes('cabinet') ||
+    s.includes('schrank') ||
+    s.includes('service connection') ||
+    s.includes('house_connection') ||
+    s.includes('hausanschluss') ||
+    s.includes('hak') ||
+    s.includes('fuse') ||
+    s.includes('sicherung') ||
+    s.includes('14a enwg') ||
+    s.includes('control box') ||
+    s.includes('steuerbox') ||
+    s.includes('wallbox') ||
+    s.includes('charging') ||
+    s.includes('cable_route') ||
+    s.includes('leitungsweg') ||
+    s.includes('hot water') ||
+    s.includes('warmwasser') ||
+    s.includes('heating') ||
+    s.includes('heizung') ||
+    s.includes('boiler') ||
+    s.includes('kessel') ||
+    s.includes('speicher') ||
+    s.includes('quality check') ||
+    s.includes('qualitätscheck')
+  ) {
+    return 'keller';
+  }
+
+  // Roof, tiles, pitch, scaffolding, PV sizing, existing PV, solar thermal -> Dach
+  if (
+    s.includes('roof') ||
+    s.includes('dach') ||
+    s.includes('tile') ||
+    s.includes('ziegel') ||
+    s.includes('pitch') ||
+    s.includes('neigung') ||
+    s.includes('scaffolding') ||
+    s.includes('gerüst') ||
+    s.includes('kwp') ||
+    s.includes('pv') ||
+    s.includes('solar') ||
+    s.includes('balcony') ||
+    s.includes('inverter') ||
+    s.includes('wechselrichter') ||
+    s.includes('existing system') ||
+    s.includes('asbest') ||
+    s.includes('wellplatten')
+  ) {
+    return 'dach';
+  }
+
+  if (zone === 'dach') return 'dach';
+  return 'keller';
+}
+
+export function inferItemScopes(
+  zoneId: ZoneId,
+  idAndLabel: string,
+  itemType?: ReonicItemType,
+): VisitScopeTag[] {
+  const s = idAndLabel.toLowerCase();
+
+  // Signatures and general project/building/customer questions apply to both scopes
+  if (
+    itemType === 'Signature' ||
+    s.includes('signature') ||
+    s.includes('unterschrift') ||
+    s.includes('date of birth') ||
+    s.includes('power of attorney') ||
+    s.includes('ownership') ||
+    s.includes('property type') ||
+    s.includes('heritage') ||
+    s.includes('denkmalschutz') ||
+    s.includes('listed_building') ||
+    s.includes('about the building') ||
+    s.includes('carried out') ||
+    s.includes('projekt umgesetzt') ||
+    s.includes('implementation_timeline') ||
+    s.includes('competing offer') ||
+    s.includes('smart energy') ||
+    s.includes('customer wishes') ||
+    s.includes('anything else noticeable')
+  ) {
+    return ['solar', 'heatpump'];
+  }
+
+  if (zoneId === 'aussen') return ['heatpump'];
+
+  if (
+    s.includes('radiator') ||
+    s.includes('heizkörper') ||
+    s.includes('underfloor') ||
+    s.includes('fußboden') ||
+    s.includes('heat distribution') ||
+    s.includes('wärmeverteilung') ||
+    s.includes('boiler') ||
+    s.includes('hot water') ||
+    s.includes('warmwasser') ||
+    s.includes('heating') ||
+    s.includes('heizung') ||
+    s.includes('heat pump') ||
+    s.includes('wärmepumpe') ||
+    s.includes('indoor unit') ||
+    s.includes('passage') ||
+    s.includes('wall penetration') ||
+    s.includes('speicher') ||
+    s.includes('nameplate') ||
+    s.includes('typenschild')
+  ) {
+    return ['heatpump'];
+  }
+
+  if (zoneId === 'dach') {
+    if (s.includes('solar thermal')) return ['solar', 'heatpump'];
+    return ['solar'];
+  }
+
+  if (s.includes('pv') || s.includes('inverter') || s.includes('wechselrichter')) {
+    return ['solar'];
+  }
+
+  return ['solar', 'heatpump'];
+}
+
+export type MappedUiPipelineState = {
+  items: BrainstormChecklistItem[];
+  evidenceMap: Record<string, BrainstormEvidence>;
+  risks: BrainstormRisk[];
+  sourceLabel: string;
+  mode: string;
+  isSnapshot: boolean;
+};
+
+const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
+  'hot-water': ['hot-water', 'hot_water_supply'],
+  'hak-photo': ['hak-photo', 'photo_house_connection_box'],
+  'meter-cabinet': ['meter-cabinet', 'meter_cabinet_replacement', 'photo_meter_cabinet'],
+  'outdoor-location': ['outdoor-location', 'photos_hp_location', 'hp_outdoor_location'],
+  'heat-distribution': ['heat-distribution', 'heating_distribution'],
+  nameplate: ['nameplate', 'photos_heating_system', 'current_heating_system'],
+  'roof-main': ['roof-main', 'roof_tile_type', 'photo_roof_overview'],
+  'roof-garage': ['roof-garage', 'roof_asbestos_check'],
+};
+
+function findPreservedHumanEdit(
+  pipelineId: string,
+  currentItems: BrainstormChecklistItem[],
+): BrainstormChecklistItem | undefined {
+  for (const existing of currentItems) {
+    if (!existing.humanEdited) continue;
+    if (existing.id === pipelineId) return existing;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id];
+    if (aliases?.includes(pipelineId)) return existing;
+  }
+  return undefined;
+}
+
+export function adaptPipelineResultForUi(
+  result: SiteVisitPipelineResult,
+  options?: {
+    testCaseId?: string;
+    localPhotoUrlsByFileName?: Record<string, string>;
+    currentItems?: BrainstormChecklistItem[];
+    sourceLabel?: string;
+    isSnapshot?: boolean;
+  },
+): MappedUiPipelineState {
+  const studio = mapPipelineResultToStudioView(result, {
+    testCaseId: options?.testCaseId,
+    localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
+  });
+
+  const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
+  const currentList = options?.currentItems ?? [];
+
+  const items: BrainstormChecklistItem[] = studio.items.map((it) => {
+    const rawItem = rawById.get(it.id);
+    const rawType = rawItem?.type;
+    const itemType = rawType && rawType !== 'Title' ? rawType : undefined;
+    const idAndLabel = `${it.id} ${it.label}`;
+    const zoneId = mapStudioZoneToUiZone(it.zoneId, idAndLabel, rawType);
+    const scopes = inferItemScopes(zoneId, idAndLabel, rawType);
+    const preserved = findPreservedHumanEdit(it.id, currentList);
+
+    if (preserved) {
+      return {
+        ...preserved,
+        itemType: preserved.itemType ?? itemType,
+        evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
+        note:
+          it.status === 'conflict'
+            ? `${preserved.note} (Hinweis aus Neu-Analyse: ${it.note})`
+            : preserved.note,
+      };
+    }
+
+    const shortValue =
+      itemType === 'Signature' && it.status !== 'filled'
+        ? 'Unterschrift manuell erforderlich'
+        : it.shortValue;
+
+    return {
+      id: it.id,
+      zoneId,
+      scopes,
+      itemType,
+      label: it.label,
+      shortValue,
+      value: it.value,
+      status: it.status,
+      evidenceIds: it.evidenceIds,
+      photoProposal: it.photoProposal,
+      transcriptProposal: it.transcriptProposal,
+      note: it.note,
+      humanEdited: it.humanEdited,
+      required: it.required,
+    };
+  });
+
+  const evidenceMap: Record<string, BrainstormEvidence> = {};
+  for (const [key, ev] of Object.entries(studio.evidenceMap)) {
+    evidenceMap[key] = {
+      id: ev.id,
+      type: ev.type,
+      title: ev.title,
+      slotLabel: ev.slotLabel,
+      customImageUrl: ev.customImageUrl,
+      illustrationKind: ev.illustrationKind,
+      box_2d: ev.box_2d,
+      boxLabel: ev.boxLabel,
+      boxTone: ev.boxTone,
+      timestamp: ev.timestamp,
+      speaker: ev.speaker,
+      excerpt: ev.excerpt,
+      highlightPhrase: ev.highlightPhrase,
+    };
+  }
+
+  const risks: BrainstormRisk[] = studio.risks.map((r) => ({
+    id: r.id,
+    relatedItemId: r.relatedItemId,
+    severity: r.severity,
+    title: r.title,
+    explanation: r.explanation,
+    costMinEur: r.costMinEur,
+    costMaxEur: r.costMaxEur,
+    normCode: r.normCode,
+    normSnippet: r.normSnippet,
+    normUrl: r.normUrl,
+    normSource: r.normSource,
+  }));
+
+  return {
+    items,
+    evidenceMap,
+    risks,
+    sourceLabel:
+      options?.sourceLabel ??
+      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Live · Deterministisch'),
+    mode: result.mode,
+    isSnapshot: Boolean(options?.isSnapshot),
+  };
+}
+
+export async function checkBackendHealth(): Promise<{
+  connected: boolean;
+  partners?: Record<string, boolean>;
+  cases?: ServerTestCaseSummary[];
+}> {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) return { connected: false };
+    const health = (await res.json()) as { ok?: boolean; partners?: Record<string, boolean> };
+    const cases = await fetchTestCasesViaServer().catch(() => []);
+    return { connected: Boolean(health.ok), partners: health.partners, cases };
+  } catch {
+    return { connected: false };
+  }
+}
+
+export async function loadPipelineCaseForUi(params: {
+  testCaseId: string;
+  note?: string;
+  currentItems?: BrainstormChecklistItem[];
+}): Promise<MappedUiPipelineState> {
+  const code = shortCaseCode(params.testCaseId);
+  try {
+    const { result } = await analyzeTestCaseViaServer({
+      testCaseId: params.testCaseId,
+      note: params.note,
+      useCache: true,
+    });
+    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Live (Fallback)';
+    return adaptPipelineResultForUi(result, {
+      testCaseId: params.testCaseId,
+      currentItems: params.currentItems,
+      sourceLabel: `${modeTag} · ${code}`,
+      isSnapshot: false,
+    });
+  } catch (err) {
+    const snapshot = SNAPSHOT_BY_CASE_ID[params.testCaseId];
+    if (snapshot) {
+      return adaptPipelineResultForUi(snapshot, {
+        testCaseId: params.testCaseId,
+        currentItems: params.currentItems,
+        sourceLabel: `Snapshot · ${code} (Offline)`,
+        isSnapshot: true,
+      });
+    }
+    const reason = err instanceof Error ? err.message : 'Server nicht erreichbar';
+    throw new Error(
+      `Fall ${code} konnte nicht geladen werden (${reason}). Kein Offline-Snapshot hinterlegt.`,
+    );
+  }
+}
+
+export async function analyzeUploadedPayloadsForUi(params: {
+  photos: InputPhoto[];
+  localUrlsByFileName: Record<string, string>;
+  transcriptNotes: InputTranscriptSegment[];
+  visitId?: string;
+  testCaseId?: string;
+  sourceLabel?: string;
+  currentItems?: BrainstormChecklistItem[];
+}): Promise<MappedUiPipelineState> {
+  const res = await fetch('/api/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      visitId:
+        params.visitId ||
+        (params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined),
+      testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
+      photos: params.photos,
+      transcript: params.transcriptNotes,
+      useCache: false,
+    }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || `HTTP ${res.status}`);
+  }
+  const result = (await res.json()) as SiteVisitPipelineResult;
+  return adaptPipelineResultForUi(result, {
+    testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
+    localPhotoUrlsByFileName: params.localUrlsByFileName,
+    currentItems: params.currentItems,
+    sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
+    isSnapshot: false,
+  });
+}
+
+export async function analyzeLocalCapturesForUi(params: {
+  files: File[];
+  localUrlsByFileName: Record<string, string>;
+  transcriptNotes: InputTranscriptSegment[];
+  visitId?: string;
+  testCaseId?: string;
+  currentItems?: BrainstormChecklistItem[];
+}): Promise<MappedUiPipelineState> {
+  const photos = await filesToInputPhotos(params.files);
+  return analyzeUploadedPayloadsForUi({
+    photos,
+    localUrlsByFileName: params.localUrlsByFileName,
+    transcriptNotes: params.transcriptNotes,
+    visitId: params.visitId,
+    testCaseId: params.testCaseId,
+    currentItems: params.currentItems,
+  });
+}

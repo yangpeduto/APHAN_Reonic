@@ -12,6 +12,11 @@ const TOPIC_QUERIES: Record<NormTopic, string> = {
   beaver_tail: 'ZVDH Photovoltaik Biberschwanz Doppeldeckung Blechziegel Montageaufwand',
   heat_pump_noise: 'TA Lärm Wärmepumpe Abstand Nachbar 3 Meter R290 Schutzbereich',
   hot_water_tank: 'VDI 4645 Wärmepumpe Trinkwarmwasserspeicher statt Durchlauferhitzer',
+  inconsistency: 'Photovoltaik Wärmepumpe Baustellenaufnahme Widerspruch Nachtrag Angebot VOB',
+  heritage_protection: '§ 2 EEG Photovoltaik Denkmalschutz Ensembleschutz Genehmigung Auflagen',
+  narrow_access: 'VDI 4645 Wärmepumpe Innengerät Einbringung Türbreite Kellertreppe Mindestmaß',
+  solar_thermal: 'Photovoltaik bestehende Solarthermie Rückbau oder Einbindung Wärmepumpe',
+  existing_pv: 'VDE-AR-N 4105 Balkonkraftwerk Steckersolargerät neue PV Anlage MaStR Anmeldung',
 };
 
 const normCache = new Map<NormTopic, NormCitation>();

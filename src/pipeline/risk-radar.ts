@@ -1,4 +1,5 @@
 import type {
+  InconsistencyFinding,
   InputTranscriptSegment,
   NormCitation,
   PhotoFactObservation,
@@ -8,6 +9,7 @@ import type {
   RiskLevel,
   RiskRadarItem,
 } from './types.ts';
+import { parsePassageMinDimensionsCm } from './verifier.ts';
 
 export type NormTopic =
   | 'asbestos'
@@ -17,7 +19,12 @@ export type NormTopic =
   | 'scaffolding'
   | 'beaver_tail'
   | 'heat_pump_noise'
-  | 'hot_water_tank';
+  | 'hot_water_tank'
+  | 'inconsistency'
+  | 'heritage_protection'
+  | 'narrow_access'
+  | 'solar_thermal'
+  | 'existing_pv';
 
 export type NormLookupFn = (topic: NormTopic) => Promise<NormCitation>;
 
@@ -86,6 +93,47 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
       'Für effizienten Wärmepumpenbetrieb muss geklärt sein, ob ein wärmepumpentauglicher Trinkwarmwasserspeicher aktiv eingebunden ist oder neu eingeplant werden muss.',
     source: 'curated-fallback',
   },
+  inconsistency: {
+    normCode: 'VOB/B & BGB § 631',
+    title: 'VOB/B — Klärung widersprüchlicher Bestandsangaben vor verbindlicher Angebotsfreigabe',
+    url: 'https://www.gesetze-im-internet.de/bgb/__631.html',
+    snippet:
+      'Widersprüche zwischen Kundenaussagen, Begehungsfotos oder technischen Checklistenfeldern sind vor Angebotslegung aufzulösen, um Nachträge und Baustellen-Stillstand zu vermeiden.',
+    source: 'curated-fallback',
+  },
+  heritage_protection: {
+    normCode: '§ 2 EEG / LandesdenkmalschutzG',
+    title: '§ 2 EEG & Denkmalschutz — Genehmigungspflicht bei PV auf geschützten Fassaden/Dächern',
+    url: 'https://www.gesetze-im-internet.de/eeg_2014/__2.html',
+    snippet:
+      'Bei Einzel- oder Ensembleschutz ist eine denkmalrechtliche Erlaubnis erforderlich; Auflagen (z. B. matte Vollblack- oder Indachmodule) verlängern die Vorlaufzeit und beeinflussen die Kalkulation.',
+    source: 'curated-fallback',
+  },
+  narrow_access: {
+    normCode: 'VDI 4645 / Einbringung',
+    title: 'VDI 4645 — Einbringmaße und Aufstellraum für Wärmepumpen-Innengeräte & Speicher',
+    url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
+    snippet:
+      'Durchgangsbreiten unter 70 cm oder lichte Höhen unter 185 cm verhindern den Standardtransport von Innengerät/Speicher und erfordern Split-Geräte, Demontage oder Sondertransport.',
+    source: 'curated-fallback',
+  },
+  solar_thermal: {
+    normCode: 'VDI 4645 / GEG',
+    title: 'VDI 4645 & GEG — Bestandskollektoren (Solarthermie) bei PV- & Wärmepumpenplanung',
+    url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
+    snippet:
+      'Vorhandene Solarthermie-Kollektoren reduzieren die nutzbare PV-Dachfläche und erfordern vor Angebotsfreigabe die Entscheidung zwischen Rückbau oder hydraulischer Einbindung (bivalenter Speicher).',
+    source: 'curated-fallback',
+  },
+  existing_pv: {
+    normCode: 'VDE-AR-N 4105 / MaStR',
+    title:
+      'VDE-AR-N 4105 & Marktstammdatenregister — Bestands-PV inkl. Steckersolargeräte (Balkonkraftwerk)',
+    url: 'https://www.marktstammdatenregister.de/',
+    snippet:
+      'Bestehende PV-Anlagen inkl. 800-W-Steckersolargeräten und 2.8.0-Zweirichtungszähler müssen bei Netzanschlussbegehren, Messkonzept und Leistungsbilanz berücksichtigt werden.',
+    source: 'curated-fallback',
+  },
 };
 
 export function getDefaultCitation(topic: NormTopic): NormCitation {
@@ -135,9 +183,17 @@ export async function buildEuroRiskRadar(params: {
   photoFacts: PhotoFactObservation[];
   photoTriage?: PhotoTriageItem[];
   transcript?: InputTranscriptSegment[];
+  inconsistencies?: InconsistencyFinding[];
   lookupNorm?: NormLookupFn;
 }): Promise<{ risks: RiskRadarItem[]; totalRiskMinEur: number; totalRiskMaxEur: number }> {
-  const { items, photoFacts, photoTriage = [], transcript = [], lookupNorm } = params;
+  const {
+    items,
+    photoFacts,
+    photoTriage = [],
+    transcript = [],
+    inconsistencies = [],
+    lookupNorm,
+  } = params;
   const resolveNorm: NormLookupFn = lookupNorm ?? (async (t) => getDefaultCitation(t));
   const pending: PendingRisk[] = [];
 
@@ -485,7 +541,224 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
-  // 10. Clean baseline confirmation when zero high/medium risks and modern electrics + standard roof are verified
+  // 10. Transcript ↔ Transcript contradiction -> INCONSISTENCY_TRANSCRIPT_CONTRADICTION (high, 800–2,400 €)
+  const transcriptConflicts = items.filter(
+    (i) =>
+      !i.hiddenByCondition &&
+      i.status === 'conflict' &&
+      i.conflictKind === 'transcript-vs-transcript',
+  );
+  if (transcriptConflicts.length > 0) {
+    const labels = transcriptConflicts.map((c) => c.label).join(', ');
+    pending.push({
+      id: 'risk-transcript-contradiction',
+      code: 'INCONSISTENCY_TRANSCRIPT_CONTRADICTION',
+      level: 'high',
+      category: 'inconsistency',
+      title:
+        transcriptConflicts.length === 1
+          ? `Widersprüchliche Aussage im Gespräch (${transcriptConflicts[0].label})`
+          : `${transcriptConflicts.length} widersprüchliche Aussagen im Gespräch klären`,
+      explanation: `Im Gespräch widersprechen sich Angaben bei: ${labels}. Beide Originalzitate sind hinterlegt — vor verbindlichem Angebot schriftlich mit dem Kunden abstimmen.`,
+      costMinEur: 800,
+      costMaxEur: 2400,
+      costBasis: 'dach-guideline',
+      relatedItemId: transcriptConflicts[0].id,
+      normTopic: 'inconsistency',
+    });
+  }
+
+  // 11. Photo ↔ Photo contradiction -> INCONSISTENCY_PHOTO_CONTRADICTION (high, 1,200–3,800 €)
+  const photoConflicts = items.filter(
+    (i) => !i.hiddenByCondition && i.status === 'conflict' && i.conflictKind === 'photo-vs-photo',
+  );
+  if (photoConflicts.length > 0) {
+    const labels = photoConflicts.map((c) => c.label).join(', ');
+    pending.push({
+      id: 'risk-photo-contradiction',
+      code: 'INCONSISTENCY_PHOTO_CONTRADICTION',
+      level: 'high',
+      category: 'inconsistency',
+      title:
+        photoConflicts.length === 1
+          ? `Widerspruch zwischen Begehungsfotos (${photoConflicts[0].label})`
+          : `${photoConflicts.length} Widersprüche zwischen Begehungsfotos klären`,
+      explanation: `Mehrere scharfe Fotos desselben Besuchs zeigen unterschiedliche Befunde bei: ${labels}. Beide Aufnahmen nebeneinander prüfen (z. B. Hauptdach vs. Anbau, Ost- vs. Südtraufe, Unterverteilung vs. Hauptzähler).`,
+      costMinEur: 1200,
+      costMaxEur: 3800,
+      costBasis: 'dach-guideline',
+      relatedItemId: photoConflicts[0].id,
+      normTopic: 'inconsistency',
+    });
+  }
+
+  // 12. Solar thermal conflict -> CONFLICT_SOLAR_THERMAL_EVIDENCE (high, 1,500–3,500 €)
+  const solarThermalItem = findItem(
+    (_id, label, it) =>
+      it.type === 'Radio' && (label.includes('solar thermal') || label.includes('solarthermie')),
+  );
+  const hasCrossSolarThermal = inconsistencies.some((i) => i.id === 'inc-cross-solar-thermal');
+  if (solarThermalItem?.status === 'conflict' || hasCrossSolarThermal) {
+    pending.push({
+      id: 'risk-solar-thermal-conflict',
+      code: 'CONFLICT_SOLAR_THERMAL_EVIDENCE',
+      level: 'high',
+      category: 'solar_thermal',
+      title: 'Widerspruch Solarthermie — Kollektoren auf Dachfoto trotz Verneinung',
+      explanation:
+        'Auf dem Dachfoto sind Solarthermie-Kollektoren sichtbar, obwohl im Gespräch keine Solarthermie angegeben wurde. Rückbau oder hydraulische Einbindung sowie reduzierte PV-Dachfläche vor Angebot klären.',
+      costMinEur: 1500,
+      costMaxEur: 3500,
+      costBasis: 'dach-guideline',
+      relatedItemId: solarThermalItem?.id,
+      normTopic: 'solar_thermal',
+    });
+  }
+
+  // 13. Other Photo ↔ Transcript conflicts (generic catch-all beyond hot water & solar thermal)
+  const otherPhotoTranscriptConflicts = items.filter(
+    (i) =>
+      !i.hiddenByCondition &&
+      i.status === 'conflict' &&
+      i.conflictKind === 'photo-vs-transcript' &&
+      i.id !== hwItem?.id &&
+      i.id !== solarThermalItem?.id,
+  );
+  if (otherPhotoTranscriptConflicts.length > 0) {
+    const labels = otherPhotoTranscriptConflicts.map((c) => c.label).join(', ');
+    pending.push({
+      id: 'risk-photo-transcript-conflict',
+      code: 'INCONSISTENCY_PHOTO_VS_TRANSCRIPT',
+      level: 'high',
+      category: 'inconsistency',
+      title: `Widerspruch Foto ↔ Gespräch (${labels})`,
+      explanation: `Foto-Befund und Gesprächsangabe widersprechen sich bei: ${labels}. Beide Originalquellen prüfen und verbindlichen Wert festlegen.`,
+      costMinEur: 800,
+      costMaxEur: 2200,
+      costBasis: 'dach-guideline',
+      relatedItemId: otherPhotoTranscriptConflicts[0].id,
+      normTopic: 'inconsistency',
+    });
+  }
+
+  // 14. Cross-field semantic/technical inconsistencies -> INCONSISTENCY_CROSS_FIELD (high, 600–2,200 €)
+  const crossFieldFindings = inconsistencies.filter(
+    (i) => i.kind === 'cross-field' && i.id !== 'inc-cross-solar-thermal',
+  );
+  if (crossFieldFindings.length > 0) {
+    const first = crossFieldFindings[0];
+    pending.push({
+      id: 'risk-cross-field-inconsistency',
+      code: 'INCONSISTENCY_CROSS_FIELD',
+      level: 'high',
+      category: first.id === 'inc-cross-existing-pv' ? 'existing_pv' : 'inconsistency',
+      title: first.title,
+      explanation: crossFieldFindings.map((f) => f.explanation).join(' '),
+      costMinEur: 600,
+      costMaxEur: 2200,
+      costBasis: 'dach-guideline',
+      relatedItemId: first.itemIds[0],
+      normTopic: first.id === 'inc-cross-existing-pv' ? 'existing_pv' : 'inconsistency',
+    });
+  }
+
+  // 15. Heritage protection / Listed building -> HERITAGE_PROTECTION_PERMIT (high, 800–2,500 €)
+  const listedItem = findItem(
+    (id, label, it) =>
+      it.type === 'Radio' &&
+      (id === 'e38f2040-5ad2-462f-8bc6-6a44b1dc9762' ||
+        id === 'listed_building' ||
+        label.includes('heritage') ||
+        label.includes('listed') ||
+        label.includes('denkmalschutz')),
+  );
+  const heritageYesOrConflicted =
+    hazardSet.has('heritage_listed_building') ||
+    (listedItem?.status === 'filled' && isYes(listedItem.value)) ||
+    (listedItem?.status === 'conflict' &&
+      (isYes(listedItem.value) || Boolean(listedItem.conflictingValues?.some(isYes))));
+  if (heritageYesOrConflicted) {
+    pending.push({
+      id: 'risk-heritage-protection',
+      code: 'HERITAGE_PROTECTION_PERMIT',
+      level: 'high',
+      category: 'heritage_protection',
+      title: 'Denkmalschutz / Ensembleschutz — Genehmigung & Modulauflagen prüfen',
+      explanation:
+        'Hinweis auf Einzel- oder Ensembleschutz (Denkmalschutz). Vor Montage ist eine denkmalrechtliche Genehmigung einzuholen; Auflagen zu Optik/Vollblack-Modulen und längere Lieferfristen einkalkulieren.',
+      costMinEur: 800,
+      costMaxEur: 2500,
+      costBasis: 'dach-guideline',
+      relatedItemId: listedItem?.id ?? 'listed_building',
+      normTopic: 'heritage_protection',
+    });
+  }
+
+  // 16. Narrow passage / stairs for heat pump indoor unit -> NARROW_PASSAGE_INDOOR_UNIT (high, 600–1,800 €)
+  const passageItem = findItem(
+    (id, label) =>
+      id === '4de79312-09c1-4786-af04-56ff91d32a12' ||
+      label.includes('narrowest and lowest passage') ||
+      label.includes('durchgang') ||
+      label.includes('einbring'),
+  );
+  const passageDims = passageItem?.value.length
+    ? parsePassageMinDimensionsCm(passageItem.value.join(' '))
+    : {};
+  const isNarrowPassage =
+    hazardSet.has('narrow_access_stairs') ||
+    (passageDims.minWidthCm !== undefined && passageDims.minWidthCm < 70) ||
+    (passageDims.minHeightCm !== undefined && passageDims.minHeightCm < 185);
+  if (isNarrowPassage) {
+    const dimHint = [
+      passageDims.minWidthCm ? `Breite ${passageDims.minWidthCm} cm` : '',
+      passageDims.minHeightCm ? `Höhe ${passageDims.minHeightCm} cm` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    pending.push({
+      id: 'risk-narrow-passage',
+      code: 'NARROW_PASSAGE_INDOOR_UNIT',
+      level: 'high',
+      category: 'narrow_access',
+      title: `Enger Einbringweg für Wärmepumpen-Innengerät (${dimHint || '< 70 cm'})`,
+      explanation:
+        'Durchgangsbreite unter 70 cm oder lichte Höhe unter 185 cm auf dem Weg zum Aufstellraum. Standard-Innengerät/Speicher passt nicht unzerlegt — schmaleres Modell, Demontage oder Sondertransport einplanen.',
+      costMinEur: 600,
+      costMaxEur: 1800,
+      costBasis: 'dach-guideline',
+      relatedItemId: passageItem?.id,
+      normTopic: 'narrow_access',
+    });
+  }
+
+  // 17. Sealed / unreadable HAK with no visible amperage label -> SEALED_HAK_UNREADABLE (medium, 0–450 €)
+  const hasKnownHakAmperage =
+    Boolean(mainFuseItem?.status === 'filled' && mainFuseItem.value.length > 0) ||
+    /\b(?:25|35|40|50|63|80|100)\s*a\b/i.test(allObsText) ||
+    /\b(?:25|35|40|50|63|80|100)\s*(?:a|amps|ampere)\b/i.test(transcriptText);
+  const hasSealedUnreadableHak =
+    hazardSet.has('sealed_hak_unreadable') ||
+    photoFacts.some((f) => f.closedOrUnreadable) ||
+    photoTriage.some((t) => t.qualityPassed && t.qualityIssues.includes('closed_cover'));
+  if (hasSealedUnreadableHak && !hasKnownHakAmperage) {
+    pending.push({
+      id: 'risk-sealed-hak',
+      code: 'SEALED_HAK_UNREADABLE',
+      level: 'medium',
+      category: 'sealed_hak',
+      title: 'Verplombter Hausanschlusskasten ohne Leistungsangabe — beim VNB klären',
+      explanation:
+        'Der Hausanschlusskasten (HAK) ist ordnungsgemäß verplombt und trägt kein äußeres Typenschild (Plombe darf nicht geöffnet werden). Absicherung (35 A vs. 63 A) beim Netzbetreiber oder aus Netzanschlussunterlagen prüfen.',
+      costMinEur: 0,
+      costMaxEur: 450,
+      costBasis: 'dach-guideline',
+      relatedItemId: mainFuseItem?.id ?? hakItem?.id,
+      normTopic: 'hak_tab',
+    });
+  }
+
+  // 18. Clean baseline confirmation when zero high/medium risks and modern electrics + standard roof are verified
   if (
     pending.length === 0 &&
     meterItem?.status === 'filled' &&

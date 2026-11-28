@@ -1,0 +1,312 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronRight, Copy, Download, X } from 'lucide-react';
+import {
+  formatEurRange,
+  type BrainstormChecklistItem,
+  type BrainstormEvidence,
+  type BrainstormRisk,
+} from './brainstormingData';
+import {
+  buildHandoverFileName,
+  buildHandoverSummaryText,
+  buildVisitHandover,
+  type VisitHandoverDocument,
+  type VisitHandoverMetaInput,
+} from './visitHandover';
+import './visitSummarySheet.css';
+
+export type VisitSummarySheetProps = {
+  open: boolean;
+  visit: VisitHandoverMetaInput;
+  sourceLabel: string;
+  items: BrainstormChecklistItem[];
+  evidenceMap: Record<string, BrainstormEvidence>;
+  risks: BrainstormRisk[];
+  localFileNamesByUrl?: Record<string, string>;
+  onClose: () => void;
+  onSelectOpenItem: (item: BrainstormChecklistItem) => void;
+  onCompleteVisit: (doc: VisitHandoverDocument) => void;
+};
+
+function openStatusSubtitle(item: BrainstormChecklistItem): string {
+  if (item.status === 'conflict') return 'Widerspruch · Foto vs. Aussage';
+  if (item.status === 'needs_human') return 'Fachprüfung erforderlich';
+  return item.shortValue || 'Offen · Beleg fehlt';
+}
+
+export function VisitSummarySheet({
+  open,
+  visit,
+  sourceLabel,
+  items,
+  evidenceMap,
+  risks,
+  localFileNamesByUrl,
+  onClose,
+  onSelectOpenItem,
+  onCompleteVisit,
+}: VisitSummarySheetProps) {
+  const [completedDoc, setCompletedDoc] = useState<VisitHandoverDocument | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setCompletedDoc(null);
+      setFeedback(null);
+    }
+  }, [open]);
+
+  const previewDoc = useMemo(
+    () =>
+      buildVisitHandover({
+        visit,
+        sourceLabel,
+        items,
+        evidenceMap,
+        risks,
+        localFileNamesByUrl,
+      }),
+    [visit, sourceLabel, items, evidenceMap, risks, localFileNamesByUrl],
+  );
+
+  const openChecklistItems = useMemo(() => {
+    const rank = (s: BrainstormChecklistItem['status']) =>
+      s === 'conflict' ? 0 : s === 'needs_human' ? 1 : 2;
+    return items
+      .filter((i) => i.status !== 'filled')
+      .sort((a, b) => rank(a.status) - rank(b.status));
+  }, [items]);
+
+  if (!open) return null;
+
+  const doc = completedDoc ?? previewDoc;
+  const { counts } = doc;
+  const fileName = buildHandoverFileName(doc);
+
+  function handleConfirmAndHandover() {
+    const finalDoc = buildVisitHandover({
+      visit,
+      sourceLabel,
+      items,
+      evidenceMap,
+      risks,
+      localFileNamesByUrl,
+    });
+    setCompletedDoc(finalDoc);
+    setFeedback(null);
+    onCompleteVisit(finalDoc);
+  }
+
+  function handleDownloadJson() {
+    try {
+      if (typeof URL.createObjectURL !== 'function') {
+        throw new Error('createObjectURL nicht verfügbar');
+      }
+      const json = JSON.stringify(doc, null, 2);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setFeedback({ tone: 'ok', message: `Datei heruntergeladen: ${fileName}` });
+    } catch {
+      setFeedback({
+        tone: 'error',
+        message: 'Download im Browser nicht möglich. Bitte „Zusammenfassung kopieren“ nutzen.',
+      });
+    }
+  }
+
+  async function handleCopySummary() {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Zwischenablage nicht verfügbar');
+      }
+      await navigator.clipboard.writeText(buildHandoverSummaryText(doc));
+      setFeedback({ tone: 'ok', message: 'Zusammenfassung in die Zwischenablage kopiert.' });
+    } catch {
+      setFeedback({
+        tone: 'error',
+        message: 'Zwischenablage im Browser gesperrt. Bitte „Übergabe herunterladen“ nutzen.',
+      });
+    }
+  }
+
+  return (
+    <div
+      className="ap-summary-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={completedDoc ? 'Übergabe bereit' : 'Übergabe prüfen'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="ap-summary-sheet">
+        <div className="ap-summary-grabber" aria-hidden="true" />
+
+        <div className="ap-summary-head">
+          <div className="ap-summary-head-copy">
+            <div className="ap-summary-kicker-row">
+              <span className="ap-summary-eyebrow">
+                {completedDoc ? 'Übergabe bereit' : 'Übergabe an Planung'}
+              </span>
+              <span className="ap-summary-source-pill" title={doc.meta.sourceLabel}>
+                {doc.meta.sourceLabel}
+              </span>
+            </div>
+            <h3 className="ap-summary-title">
+              {completedDoc ? 'Hausbesuch abgeschlossen' : doc.meta.customer}
+            </h3>
+            <p className="ap-summary-sub">
+              {doc.meta.address} · {doc.meta.visitReason}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="ap-summary-close"
+            onClick={onClose}
+            aria-label="Übersicht schließen"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {!completedDoc ? (
+          <>
+            <div className="ap-summary-body">
+              <div className="ap-summary-counts-card">
+                <p className="ap-summary-counts-line">
+                  {counts.filled} belegt · {counts.missing} offen · {counts.needsHuman} Fachprüfung
+                  · {counts.conflict} Widerspruch
+                </p>
+                <p className="ap-summary-human-line">
+                  {counts.humanEdited === 1
+                    ? '1 Antwort durch Mensch bestätigt oder eingegeben'
+                    : `${counts.humanEdited} Antworten durch Mensch bestätigt oder eingegeben`}
+                </p>
+              </div>
+
+              <div className="ap-summary-section">
+                <p className="ap-summary-section-label">
+                  {openChecklistItems.length > 0
+                    ? `Offene Punkte (${openChecklistItems.length})`
+                    : 'Offene Punkte'}
+                </p>
+                {openChecklistItems.length > 0 ? (
+                  <div className="ap-summary-list">
+                    {openChecklistItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="ap-summary-open-row"
+                        onClick={() => onSelectOpenItem(item)}
+                      >
+                        <span className="ap-summary-open-copy">
+                          <span className="ap-summary-open-title">{item.label}</span>
+                          <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
+                        </span>
+                        <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="ap-summary-all-clear">Alle Punkte sind mit Belegen verknüpft.</p>
+                )}
+              </div>
+
+              {doc.risks.length > 0 && (
+                <div className="ap-summary-section">
+                  <p className="ap-summary-section-label">
+                    Kalkulationsrisiken · {formatEurRange(doc.totalRiskMinEur, doc.totalRiskMaxEur)}
+                  </p>
+                  <div className="ap-summary-list">
+                    {doc.risks.map((risk) => (
+                      <div key={risk.id} className="ap-summary-risk-card">
+                        <span className="ap-summary-risk-title">{risk.title}</span>
+                        <span className="ap-summary-risk-range">
+                          {formatEurRange(risk.costMinEur, risk.costMaxEur)} · {risk.normCode}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="ap-summary-honesty">
+                Offene Punkte bleiben in der Übergabe offen · Mediendateien werden nicht
+                eingebettet.
+              </p>
+            </div>
+
+            <div className="ap-summary-actions">
+              <button
+                type="button"
+                className="ap-summary-primary"
+                onClick={handleConfirmAndHandover}
+              >
+                <Check size={16} strokeWidth={2.4} aria-hidden="true" />
+                <span>Abschließen &amp; übergeben</span>
+              </button>
+              <button type="button" className="ap-summary-secondary" onClick={onClose}>
+                <span>Weiter erfassen</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="ap-summary-body">
+              <div className="ap-summary-counts-card">
+                <p className="ap-summary-counts-line">
+                  {counts.filled} belegt · {counts.missing} offen · {counts.needsHuman} Fachprüfung
+                  · {counts.conflict} Widerspruch
+                </p>
+                <p className="ap-summary-human-line">
+                  {counts.humanEdited === 1
+                    ? '1 Antwort durch Mensch bestätigt oder eingegeben'
+                    : `${counts.humanEdited} Antworten durch Mensch bestätigt oder eingegeben`}
+                </p>
+              </div>
+
+              <div className="ap-summary-file-box">
+                <span className="ap-summary-file-name">{fileName}</span>
+                <span className="ap-summary-file-note">{doc.meta.mediaNotice}</span>
+              </div>
+
+              {feedback && (
+                <p
+                  className={`ap-summary-feedback ${feedback.tone === 'error' ? 'is-error' : ''}`}
+                  role={feedback.tone === 'error' ? 'alert' : 'status'}
+                >
+                  {feedback.message}
+                </p>
+              )}
+            </div>
+
+            <div className="ap-summary-actions">
+              <button type="button" className="ap-summary-primary" onClick={handleDownloadJson}>
+                <Download size={16} strokeWidth={2.2} aria-hidden="true" />
+                <span>Übergabe herunterladen</span>
+              </button>
+              <button
+                type="button"
+                className="ap-summary-secondary"
+                onClick={() => void handleCopySummary()}
+              >
+                <Copy size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>Zusammenfassung kopieren</span>
+              </button>
+              <button type="button" className="ap-summary-quiet" onClick={onClose}>
+                <span>Zurück zu Termine</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
