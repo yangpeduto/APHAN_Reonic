@@ -6,6 +6,9 @@ dist/
 coverage/
 test-results/
 data/private/
+data/reonic-challenge/
+*.key
+*.pem
 *.zip
 *.mp4
 *.mov

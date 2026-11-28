@@ -10,6 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Guard against secrets and raw Reonic challenge data
+        run: |
+          if git ls-files | grep -E '(^\.env($|\.(?!example))|\.key$|\.pem$|^data/reonic-challenge/|^data/private/)'; then
+            echo "ERROR: Secret file or protected Reonic challenge data tracked in git!"
+            exit 1
+          fi
+          if grep -rnE 'VITE_[A-Z0-9_]*(KEY|SECRET|PASSWORD|TOKEN)=' src/ .env.example 2>/dev/null; then
+            echo "ERROR: Never expose API keys via client-side VITE_* variables!"
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

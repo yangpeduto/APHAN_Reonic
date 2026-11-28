@@ -1,0 +1,37 @@
+# Strikte Dateizonen gegen Merge-Konflikte (Big Berlin Hack 2026 — APHAN Reonic)
+# Standardbranch: team
+# Zone 1 (Pipeline, Server-KI, Partner-APIs, Eval) -> @yangpeduto
+# Zone 2 (UI, Offline-Capture, Prüfansicht) -> @saschaalexanderwirth
+# Zone 3 (Demo, Video, Pitch) -> @saschaalexanderwirth
+# Zone 4 (Gemeinsamer Vertrag & Abgabe) -> @yangpeduto @saschaalexanderwirth
+
+* @yangpeduto @saschaalexanderwirth
+
+# --- Zone 1: Backend, KI-Pipeline, Partner & Tests (Yang) ---
+/src/pipeline/ @yangpeduto
+/server/ @yangpeduto
+/tests/pipeline/ @yangpeduto
+/data/test-cases/ @yangpeduto
+
+# --- Zone 2: Oberfläche, Offline-Speicher & UX (Sascha) ---
+/src/App.tsx @saschaalexanderwirth
+/src/components/ @saschaalexanderwirth
+/src/styles.css @saschaalexanderwirth
+/src/storage.ts @saschaalexanderwirth
+
+# --- Zone 3: Demo, Video & Pitch (Sascha) ---
+/docs/DEMO.md @saschaalexanderwirth
+/docs/DESIGN.md @saschaalexanderwirth
+/docs/vision.html @saschaalexanderwirth
+/docs/pitch/ @saschaalexanderwirth
+
+# --- Zone 4: Gemeinsamer Datenvertrag & Organisation (nur nach kurzer Absprache!) ---
+/src/domain.ts @yangpeduto @saschaalexanderwirth
+/docs/CONTRACT.md @yangpeduto @saschaalexanderwirth
+/docs/PLAN.md @yangpeduto @saschaalexanderwirth
+/docs/BRANCHES-UND-AUFGABEN.md @yangpeduto @saschaalexanderwirth
+/docs/SUBMISSION-CHECKLIST.md @yangpeduto @saschaalexanderwirth
+/README.md @yangpeduto @saschaalexanderwirth
+/CONTRIBUTING.md @yangpeduto @saschaalexanderwirth
+/AGENTS.md @yangpeduto @saschaalexanderwirth
+/.github/ @yangpeduto @saschaalexanderwirth

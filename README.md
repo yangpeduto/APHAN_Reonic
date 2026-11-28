@@ -48,8 +48,11 @@ git switch -c feat/meine-aufgabe
 npm ci
 ```
 
+- [Zusammenarbeit & Branch-Regeln](CONTRIBUTING.md)
+- [Aufgaben- & Branch-Übersicht (Wer macht was?)](docs/BRANCHES-UND-AUFGABEN.md)
 - [Arbeitsplan und Zuständigkeiten](docs/PLAN.md)
 - [Datenvertrag für Frontend und Pipeline](docs/CONTRACT.md)
+- [Abgabe- & Regel-Checkliste (BBH + Reonic)](docs/SUBMISSION-CHECKLIST.md)
 - [Produktvision](docs/vision.html) — lokal im Browser öffnen; auf GitHub wird der Quelltext gezeigt.
 - [Demo und Testfälle](docs/DEMO.md)
 - [Gestaltung](docs/DESIGN.md)

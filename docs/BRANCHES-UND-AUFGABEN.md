@@ -1,0 +1,43 @@
+# Aufgaben- & Branch-Übersicht — APHAN Reonic
+
+Stand: **Sa. 28.11.2026, 14:55 CET** · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
+Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat** · Standardbranch: **`team`**)
+
+---
+
+## 1. Grobe Aufgabenstruktur (Wer übernimmt was?)
+
+| Block                                           | Zuständig             | Branch-Präfix         | Konkrete Arbeitspakete                                                                                                                                                                                                                                                                                                                                                                                | Dateien / Ordner                                                                 |
+| ----------------------------------------------- | --------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| **Block 1 · Daten, KI-Pipeline & Partner**      | **Yang**              | `pipeline/*`          | **P1** Reonic-Datenpaket lokal sichten & Adapter für `schema.json` bauen<br>**P2** Mehrstufige Server-Pipeline (Foto-Sortierung → Foto-Fakten + Transkript-Fakten getrennt → Cross-Check & Flags)<br>**P3** Mind. 4+ Partner anbinden (**Gemini**, **Gradium**, **Tavily**, **Vonage**, **ClickHouse**)<br>**P4** 3–4 eigene End-to-End-Testfälle mit Soll-Antworten & Messwerten (`tests/pipeline/`) | `src/pipeline/`, `server/`, `tests/pipeline/`, `data/test-cases/`                |
+| **Block 2 · Offline-Erfassung & Copilot-UI**    | **Sascha**            | `ui/*`                | **U1** Lokaler Foto-Qualitätscheck im Browser (Dunkelheit/Unschärfe im Keller sofort melden, 0 KB Netz)<br>**U2** Prüfansicht an echte Analyse-Antworten anbinden (Originalfoto + Transkript-Zitat je Feld, 1-Klick-Korrektur, fehlendes Foto nachreichen)<br>**U3** _(Optional Prio 2 nach stabilem Kern)_ Visueller Haus-Zonen-Überblick (Dach, Keller, Wohnraum, Außen)                            | `src/App.tsx`, `src/components/`, `src/styles.css`, `src/storage.ts`             |
+| **Block 3 · Story, Pocket-Clip, Video & Pitch** | **Sascha** _(+ Yang)_ | `pitch/*`             | **S1** 45s Vor-Ort-Aufnahme (Osmo Pocket / Handy) + Reonic-Mentor-Feedback einholen<br>**S2** **2-Minuten-Abgabevideo** (Walkthrough aller 4 Reonic-Akte) + **kurzes Pitch-Deck** (Problem, Pipeline, eigene Testfälle, Nutzen)                                                                                                                                                                       | `docs/DEMO.md`, `docs/pitch/`, `docs/vision.html`                                |
+| **Block 4 · Datenvertrag, Security & Abgabe**   | **Gemeinsam**         | `shared/*` / `orga/*` | **O1** Gemeinsamen Datenvertrag (`src/domain.ts`, `docs/CONTRACT.md`) stabil halten<br>**O2** So 11:00 Code-Freeze → Repo auf **`public`** schalten → **Aikido-Scan** (0 Findings + Screenshot ins `README.md`) → **So 13:00 Einreichung** durch Team-Captain                                                                                                                                         | `src/domain.ts`, `docs/CONTRACT.md`, `README.md`, `docs/SUBMISSION-CHECKLIST.md` |
+
+---
+
+## 2. Aktive Branches im Blick behalten
+
+> Trag hier kurz deinen Branch ein, sobald du startest (oder prüfe `git branch -r` / offene PRs auf GitHub), damit wir jederzeit sehen, woran der andere gerade baut:
+
+| Branch                                   | Wer / Tool | Paket                                                       | Berührte Pfade                                     | Status         |
+| ---------------------------------------- | ---------- | ----------------------------------------------------------- | -------------------------------------------------- | -------------- |
+| `team`                                   | Beide      | Geschützter Hauptstand (Tests + Build + Offline-Shell grün) | Gesamtes Repo                                      | 🟢 Stabil      |
+| `pipeline/schema-and-server` _(frei)_    | Yang       | P1 + P2 (Server-Endpunkt + Gemini-Stufen)                   | `src/pipeline/`, `server/`, `tests/pipeline/`      | ⏳ Startbereit |
+| `ui/offline-quality-and-review` _(frei)_ | Sascha     | U1 + U2 (Lokaler Blur/Licht-Check + Prüfansicht)            | `src/App.tsx`, `src/components/`, `src/styles.css` | ⏳ Startbereit |
+| `pitch/story-and-deck` _(frei)_          | Sascha     | S1 + S2 (Demo-Drehbuch & Pitch-Deck)                        | `docs/DEMO.md`, `docs/pitch/`                      | ⏳ Später      |
+
+---
+
+## 3. Zeitplan bis Sonntag 14:00 CET
+
+| Zeitfenster                  | Yang (`pipeline/*`)                                                                                                           | Sascha (`ui/*` & `pitch/*`)                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **Sa 15:00–15:30**           | Reonic-ZIP lokal nach `data/reonic-challenge/` legen, Partner-Vouchers im Dashboard prüfen                                    | GitHub-Invite annehmen, Repo klonen (`npm ci && npm run dev`), 3 Fragen am Reonic-Stand klären      |
+| **Sa 15:30–18:30**           | Server-Route + mehrstufige Gemini-Auswertung (Sortierung, Fakten, Konflikte, Asbest/Zählerschrank)                            | Lokaler Dunkelheits-/Schärfe-Check bei Datei-Import + saubere Konflikt-/Beleg-Darstellung in der UI |
+| **Sa 18:30–19:30**           | Drinks & Pizza — ersten echten Durchlauf gemeinsam zusammenstecken (`shared/*` falls nötig) + kurzen Osmo-Pocket-Clip drehen  | ← gemeinsam                                                                                         |
+| **Sa 19:30–23:00**           | Zusatzpartner einbinden (**Gradium**, **Tavily**, **Vonage**, **ClickHouse**) + 3–4 eigene Ground-Truth-Testfälle durchmessen | Frontend mit Live-Analyse verheiraten, Fehler-/Offline-Zustände polieren, Demo-Klickpfad festlegen  |
+| **So 08:30–11:00**           | Edge-Cases härten (`needs_human` bei geschlossener Klappe), Plan-B-Fallback sichern                                           | Pitch-Deck bauen, mobile/Desktop-Ansicht final prüfen                                               |
+| **So 11:00**                 | **CODE-FREEZE**                                                                                                               | **CODE-FREEZE**                                                                                     |
+| **So 11:00–13:00**           | Secrets-Check, Repo auf **`public`** schalten, **Aikido-Scan** (0 Findings + Screenshot ins `README.md`)                      | **2-Min-Abgabevideo** aufnehmen, schneiden, hochladen & im Inkognito-Tab prüfen                     |
+| **So 13:00** _(Frist 14:00)_ | **Abgabe durch Team-Captain** (gleiche Luma-Mail, Track **Reonic** + alle genutzten Side Challenges ankreuzen!)               | **15:30 Final-Pitches · 16:30 Preisverleihung**                                                     |
