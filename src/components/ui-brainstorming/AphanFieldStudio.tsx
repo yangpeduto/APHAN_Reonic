@@ -83,6 +83,7 @@ import {
   type RecordingConsentMode,
 } from './RecordingConsentSheet';
 import {
+  CONNECTED_CASE_PRESETS,
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
@@ -236,6 +237,8 @@ export function AphanFieldStudio({
   const pendingOfflineVideosRef = useRef<File[]>([]);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
+  // Suffix for customer-request visit ids (see `requestCustomerViaServer`).
+  const visitSessionRef = useRef<string>(crypto.randomUUID().slice(0, 8));
   const [toast, setToast] = useState('');
 
   const [listRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
@@ -563,16 +566,35 @@ export function AphanFieldStudio({
     return filtered.length > 0 ? filtered : items;
   }, [items, activeScopes]);
 
+  // A field a cost risk points to needs attention even when its value is filled
+  // (e.g. "Meter cabinet replacement: Yes" → 2.500 – 4.500 €), until a human has decided it.
+  const riskItemIds = useMemo(() => new Set(risks.map((r) => r.relatedItemId)), [risks]);
+  const hasOpenRisk = (item: BrainstormChecklistItem) =>
+    riskItemIds.has(item.id) && !item.humanEdited;
+  const needsAttention = (item: BrainstormChecklistItem) =>
+    item.status !== 'filled' || hasOpenRisk(item);
+
   const visibleItems = useMemo(() => {
+    const openRisk = (item: BrainstormChecklistItem) =>
+      riskItemIds.has(item.id) && !item.humanEdited;
     const filtered = scopedItems.filter((item) => {
       if (activeZone !== 'all' && item.zoneId !== activeZone) return false;
-      if (listFilter === 'open') return item.status !== 'filled';
+      if (listFilter === 'open') return item.status !== 'filled' || openRisk(item);
       return true;
     });
-    const statusRank = (s: BrainstormChecklistItem['status']) =>
-      s === 'conflict' ? 0 : s === 'needs_human' ? 1 : s === 'missing' ? 2 : 3;
-    return [...filtered].sort((a, b) => statusRank(a.status) - statusRank(b.status));
-  }, [scopedItems, activeZone, listFilter]);
+    // Conflicts first, then fields with a Euro risk, then the rest of the open ones.
+    const rank = (item: BrainstormChecklistItem) =>
+      item.status === 'conflict'
+        ? 0
+        : openRisk(item)
+          ? 1
+          : item.status === 'needs_human'
+            ? 2
+            : item.status === 'missing'
+              ? 3
+              : 4;
+    return [...filtered].sort((a, b) => rank(a) - rank(b));
+  }, [scopedItems, activeZone, listFilter, riskItemIds]);
 
   const selectedItem =
     scopedItems.find((i) => i.id === selectedItemId) ??
@@ -685,7 +707,7 @@ export function AphanFieldStudio({
     }
   }
 
-  const openCount = scopedItems.filter((i) => i.status !== 'filled').length;
+  const openCount = scopedItems.filter(needsAttention).length;
 
   // Live open count per appointment (only for visits already loaded into visitStatesRef or active).
   const openCountByAppointmentId = useMemo(() => {
@@ -820,6 +842,72 @@ export function AphanFieldStudio({
       setBackendConnected(true);
     } catch {
       // Quietly keep local checklist state if backend is unreachable
+    } finally {
+      setPipelineBusy(false);
+    }
+  }
+
+  /**
+   * Loads one of the prepared test visits (TC-01 … TC-05: photos + conversation) through the
+   * live pipeline, with the stored snapshot as fallback when the server is offline. This is the
+   * repeatable path for the jury demo: conflict (TC-04), old meter cabinet (TC-03), asbestos
+   * (TC-02), gaps (TC-05). It is a different visit, so nothing of the previous one is kept.
+   */
+  async function loadTestVisit(caseId: string) {
+    if (pipelineBusy) return;
+    setPipelineBusy(true);
+    notify(`Testbesuch ${caseId} wird ausgewertet …`);
+    try {
+      const mapped = await loadPipelineCaseForUi({ testCaseId: caseId });
+
+      setLocalCaptures([]);
+      setIngestedVideoPhotos([]);
+      setIngestedVideoUrls({});
+      setVoiceNotes([]);
+      setPendingSmsTicket(null);
+      visitSessionRef.current = crypto.randomUUID().slice(0, 8);
+
+      // A test visit replaces the checklist of the open appointment: it counts as loaded
+      // (saved, not re-fetched) and spoken answers of the previous checklist are dropped.
+      loadRequestSeqRef.current += 1;
+      visitLoadedRef.current = true;
+      setCaseLoading(false);
+      setCaseLoadError(null);
+      setPendingAnswers((prev) => prev.filter((p) => p.visitId !== activeAppointment.id));
+      setAskAgainItemId(null);
+
+      itemsRef.current = mapped.items;
+      evidenceMapRef.current = mapped.evidenceMap;
+      setItems(mapped.items);
+      setEvidenceMap(mapped.evidenceMap);
+      setRisks(mapped.risks);
+      setDataSourceLabel(mapped.sourceLabel);
+      setActiveZone('all');
+      setListFilter('all');
+      setActiveCaptureId(null);
+      if (!mapped.sourceLabel.startsWith('Snapshot')) setBackendConnected(true);
+
+      // Open on what costs money first: a conflict, then the field of the most expensive risk.
+      const topRisk = [...mapped.risks].sort((a, b) => b.costMaxEur - a.costMaxEur)[0];
+      const focus =
+        mapped.items.find((i) => i.status === 'conflict' && i.evidenceIds.length > 0) ??
+        mapped.items.find((i) => i.id === topRisk?.relatedItemId) ??
+        mapped.items.find((i) =>
+          i.evidenceIds.some((id) => mapped.evidenceMap[id]?.type === 'photo'),
+        ) ??
+        mapped.items[0];
+      if (focus) {
+        setSelectedItemId(focus.id);
+        if (focus.evidenceIds[0]) setActiveEvidenceId(focus.evidenceIds[0]);
+      }
+
+      const count = (s: BrainstormChecklistItem['status']) =>
+        mapped.items.filter((i) => i.status === s).length;
+      notify(
+        `${caseId}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken (${mapped.sourceLabel})`,
+      );
+    } catch (e) {
+      notify(`Testbesuch nicht geladen: ${(e as Error).message}`);
     } finally {
       setPipelineBusy(false);
     }
@@ -1224,12 +1312,19 @@ export function AphanFieldStudio({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          visitId: activeAppointment.id,
+          // The server allows 3 requests per visit. With the bare appointment id the 4th request
+          // of a whole server run failed (also across rehearsals), so add the page session.
+          visitId: `${activeAppointment.id}-${visitSessionRef.current}`.slice(0, 100),
           itemId: item.id,
-          itemLabel: item.label,
+          itemLabel: item.label.slice(0, 120),
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        // Show the real reason (limit reached, too many requests) instead of "not connected".
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(`SMS-Anfrage nicht gesendet: ${err.error ?? `HTTP ${res.status}`}`);
+        return;
+      }
       const data = (await res.json()) as {
         token: string;
         targetMasked?: string;
@@ -1244,10 +1339,13 @@ export function AphanFieldStudio({
       });
       setBackendConnected(true);
       notify(
-        `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+        data.deliveryMode === 'demo-outbox'
+          ? // No SMS leaves the server in this mode: do not claim one was sent.
+            `Anfrage für „${item.label}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
+          : `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
-      notify(`SMS-Anfrage für „${item.label}“ vorbereitet (Server nicht verbunden · Demo)`);
+      notify(`SMS-Anfrage für „${item.label}“ nicht gesendet: Server nicht erreichbar`);
     }
   }
 
@@ -1259,8 +1357,10 @@ export function AphanFieldStudio({
           code: pendingSmsTicket.demoCodeHint || '000000',
         });
         setPendingSmsTicket(null);
-      } catch {
-        // Fallback to local demo fill if token expired
+      } catch (e) {
+        // A code that was not confirmed must never fill the field.
+        notify(`Code nicht bestätigt: ${(e as Error).message}`);
+        return;
       }
     }
     simulateSmsFill(item);
@@ -1281,6 +1381,28 @@ export function AphanFieldStudio({
   }
 
   function simulateSmsFill(item: BrainstormChecklistItem) {
+    // There is no customer upload page yet, so no real photo arrives here. In the local example
+    // visit the drawn sample scene stands in. On a real / test visit the step is shown as what
+    // it is, a simulation: no sample picture as "customer photo", no invented value.
+    const isExampleVisit = dataSourceLabel === 'Beispielfall';
+    if (!isExampleVisit) {
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === item.id
+            ? {
+                ...x,
+                status: 'needs_human',
+                shortValue: 'Demo: Kundenfoto simuliert',
+                value: [],
+                note: 'Demo-Simulation: Der Code wurde bestätigt, aber es wurde kein echtes Kundenfoto übertragen. Im echten Ablauf lädt der Hausbesitzer hier sein Foto hoch.',
+              }
+            : x,
+        ),
+      );
+      notify(`Demo: Rückweg für „${item.label}“ simuliert (kein echtes Kundenfoto)`);
+      return;
+    }
+
     const fallbackEvId = item.id.includes('hak') ? 'ev-photo-hak' : 'ev-photo-plate';
     setEvidenceMap((prev) => ({
       ...INITIAL_EVIDENCE,
@@ -1299,13 +1421,13 @@ export function AphanFieldStudio({
                   : `${item.label} per Kunden-Upload dokumentiert`,
               ],
               evidenceIds: [fallbackEvId],
-              note: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht.',
+              note: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Beispielfall).',
             }
           : x,
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen`);
+    notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
   }
 
   const conflictSources = selectedItem
@@ -1452,6 +1574,18 @@ export function AphanFieldStudio({
                 >
                   Lokale Daten löschen
                 </button>
+                <span className="ap-demo-menu-label">Testbesuch laden (Pipeline)</span>
+                {CONNECTED_CASE_PRESETS.filter((preset) => preset.id !== 'demo').map((preset) => (
+                  <button
+                    type="button"
+                    key={preset.id}
+                    disabled={pipelineBusy}
+                    title={preset.title}
+                    onClick={() => void loadTestVisit(preset.id)}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                ))}
               </div>
             </details>
           )}
@@ -1790,6 +1924,7 @@ export function AphanFieldStudio({
 
                       const pendingAnswer = visitPendingAnswers.find((x) => x.itemId === item.id);
                       const subtitle = getChecklistRowSubtitle(item, risk, pendingAnswer);
+                      const riskOpen = hasOpenRisk(item);
 
                       return (
                         <button
@@ -1798,10 +1933,16 @@ export function AphanFieldStudio({
                           className={`ap-row ${isCurrent ? 'active' : ''}`}
                           onClick={() => openItem(item, true)}
                         >
-                          <span className={`ap-check ${item.status}`} aria-hidden="true">
-                            {item.status === 'filled' ? (
+                          {/* A filled point with an undecided cost risk still needs attention. */}
+                          <span
+                            className={`ap-check ${riskOpen && item.status === 'filled' ? 'needs_human' : item.status}`}
+                            aria-hidden="true"
+                          >
+                            {item.status === 'filled' && !riskOpen ? (
                               <Check size={15} strokeWidth={2.5} />
-                            ) : item.status === 'conflict' || item.status === 'needs_human' ? (
+                            ) : riskOpen ||
+                              item.status === 'conflict' ||
+                              item.status === 'needs_human' ? (
                               <span className="ap-bang">!</span>
                             ) : null}
                           </span>
