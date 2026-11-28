@@ -446,7 +446,11 @@ export function ZoomablePhotoStage({
 
   const usingRealImage = Boolean(customImageUrl && !imgFailed);
   const src = usingRealImage ? customImageUrl! : generatedSrc;
-  const detectionTag = getDetectionTagLabel(kind, boxLabel);
+  // The canned tags ("HAK · 63 A", "Diazed · kein ÜSS", …) describe the drawn example scenes only.
+  // A real photo must carry what the pipeline actually observed in it, never a sample value.
+  const detectionTag = usingRealImage
+    ? boxLabel?.trim() || 'Markierter Bereich'
+    : getDetectionTagLabel(kind, boxLabel);
 
   useEffect(() => {
     if (!zoomRef.current) return;
