@@ -160,19 +160,6 @@
   cursor: default;
 }
 
-/* Conflict Card Source Detail Line */
-.ap-choice-detail {
-  font-size: 12.5px;
-  line-height: 1.38;
-  opacity: 0.78;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-}
-
 /* Offline Snapshot Photo Unavailable Stage & Thumbnail */
 .ap-stage-offline {
   min-height: 196px;

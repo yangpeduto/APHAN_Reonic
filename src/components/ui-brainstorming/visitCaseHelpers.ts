@@ -268,11 +268,17 @@ export function pickInitialSelectedItem(
 }
 
 export type ResolvedConflictSources = {
+  /** Short meta line shown on the card, e.g. "Foto". Never a raw file name. */
   photoSourceLabel: string;
+  /** Original file name of the photo evidence, kept for traceability (tooltip), not shown as text. */
+  photoFileName?: string;
   photoValue: string;
+  /** Only a short German observation that adds context beyond the value. */
   photoDetail?: string;
+  /** Short meta line shown on the card, e.g. "Gespräch · 01:59". */
   transcriptSourceLabel: string;
   transcriptValue: string;
+  /** Only a German quote that adds context beyond the value; English raw excerpts are hidden. */
   transcriptDetail?: string;
 };
 
@@ -286,6 +292,102 @@ function cleanPhotoTitle(ev: BrainstormEvidence): { fileLabel: string; observati
     };
   }
   return { fileLabel: ev.slotLabel || raw, observation: ev.boxLabel };
+}
+
+/*
+ * Function words and domain nouns that only occur in English model output or
+ * English transcripts. German product text must not show these raw strings, and
+ * we may not translate a quote ourselves (no invented citations), so we hide it.
+ */
+const ENGLISH_MARKERS = new Set([
+  'the',
+  'and',
+  'with',
+  'beside',
+  'of',
+  'is',
+  'are',
+  'we',
+  'our',
+  'have',
+  'has',
+  'there',
+  'this',
+  'that',
+  'it',
+  'its',
+  'next',
+  'to',
+  'for',
+  'from',
+  'at',
+  'on',
+  'under',
+  'behind',
+  'showing',
+  'present',
+  'visible',
+  'water',
+  'heater',
+  'tank',
+  'boiler',
+  'storage',
+  'hot',
+  'cylinder',
+  'cylindrical',
+  'freestanding',
+  'instantaneous',
+  'wall',
+  'hung',
+  'mounted',
+  'room',
+  'overview',
+  'meter',
+  'cabinet',
+  'roof',
+  'tiles',
+  'close',
+  'view',
+  'domestic',
+  'heating',
+  'system',
+]);
+
+function looksEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-zäöüß]+/g) ?? [];
+  if (words.length === 0) return false;
+  if (/[äöüß]/.test(text.toLowerCase())) return false;
+  const hits = words.filter((w) => ENGLISH_MARKERS.has(w)).length;
+  return hits > 0 && hits / words.length >= 0.3;
+}
+
+function normalizeForCompare(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[„“”"'‚‘’«»()[\].,;:!?…·\-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Returns the detail only when it is German and tells the planner something the
+ * value does not already say. Otherwise the card stays quiet.
+ */
+export function conflictDetailWorthShowing(
+  detail: string | undefined,
+  value: string,
+  maxLength = 140,
+): string | undefined {
+  const trimmed = detail?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > maxLength) return undefined;
+  if (looksEnglish(trimmed)) return undefined;
+  const a = normalizeForCompare(trimmed);
+  const b = normalizeForCompare(value);
+  if (!a) return undefined;
+  // A detail that merely restates the value (plus a word or two) adds nothing.
+  const restatesValue = a === b || ((a.includes(b) || b.includes(a)) && a.length <= b.length + 12);
+  return restatesValue ? undefined : trimmed;
 }
 
 export function resolveConflictSources(
@@ -310,19 +412,21 @@ export function resolveConflictSources(
     transcriptEvidences[0];
 
   const photoMeta = photoEv ? cleanPhotoTitle(photoEv) : undefined;
-  const photoSourceLabel = photoMeta ? `Foto · ${photoMeta.fileLabel}` : 'Foto-Beleg';
+  const transcriptTime = transcriptEv
+    ? (transcriptEv.timestamp ?? transcriptEv.slotLabel.replace(/^Ton\s*·?\s*/i, '')).trim()
+    : '';
 
-  const transcriptSourceLabel = transcriptEv
-    ? `Gespräch · ${transcriptEv.timestamp ?? transcriptEv.slotLabel.replace(/^Ton\s*/i, '')}${transcriptEv.speaker ? ` (${transcriptEv.speaker})` : ''}`
-    : 'Gesprächs-Zitat';
+  const photoValue = item.photoProposal || item.value[0] || 'Foto-Befund';
+  const transcriptValue = item.transcriptProposal || item.value[1] || 'Gesprächsaussage';
 
   return {
-    photoSourceLabel,
-    photoValue: item.photoProposal || item.value[0] || 'Foto-Befund',
-    photoDetail: photoMeta?.observation,
-    transcriptSourceLabel,
-    transcriptValue: item.transcriptProposal || item.value[1] || 'Gesprächsaussage',
-    transcriptDetail: transcriptEv?.excerpt,
+    photoSourceLabel: 'Foto',
+    photoFileName: photoMeta?.fileLabel,
+    photoValue,
+    photoDetail: conflictDetailWorthShowing(photoMeta?.observation, photoValue, 90),
+    transcriptSourceLabel: transcriptTime ? `Gespräch · ${transcriptTime}` : 'Gespräch',
+    transcriptValue,
+    transcriptDetail: conflictDetailWorthShowing(transcriptEv?.excerpt, transcriptValue),
   };
 }
 

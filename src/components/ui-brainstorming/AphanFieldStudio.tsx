@@ -2403,7 +2403,9 @@ export function AphanFieldStudio({
                                   ? 'Vom Planer bestätigt'
                                   : 'Mit Originalquelle belegt'}
                     </span>
-                    <span className="ap-demo-tag">{dataSourceLabel}</span>
+                    {selectedItem.status !== 'conflict' && (
+                      <span className="ap-demo-tag">{dataSourceLabel}</span>
+                    )}
                   </div>
 
                   <h3>{selectedItem.label}</h3>
@@ -2414,10 +2416,20 @@ export function AphanFieldStudio({
                       onAskAgain={() => askAgainForPendingAnswer(selectedPendingAnswer)}
                     />
                   )}
-                  <p className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}>
-                    {selectedPendingAnswer && selectedItem.note ? 'Vorher: ' : ''}
-                    {selectedItem.note}
-                  </p>
+                  {/* An empty open point needs no extra sentence: the eyebrow already says what is missing.
+                      A conflict needs none either: the two source cards below say it. */}
+                  {selectedItem.note &&
+                    selectedItem.status !== 'conflict' &&
+                    !(
+                      selectedItem.status === 'missing' && selectedItem.evidenceIds.length === 0
+                    ) && (
+                      <p
+                        className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}
+                      >
+                        {selectedPendingAnswer ? 'Vorher: ' : ''}
+                        {selectedItem.note}
+                      </p>
+                    )}
 
                   {/* Filled value: one clean line (the eyebrow already says who confirmed it) */}
                   {selectedItem.status === 'filled' && (
@@ -2435,12 +2447,12 @@ export function AphanFieldStudio({
                       embedded
                       title={selectedItem.label}
                       photoSourceLabel={conflictSources.photoSourceLabel}
+                      photoFileName={conflictSources.photoFileName}
                       photoValue={conflictSources.photoValue}
                       photoDetail={conflictSources.photoDetail}
                       transcriptSourceLabel={conflictSources.transcriptSourceLabel}
                       transcriptValue={conflictSources.transcriptValue}
                       transcriptDetail={conflictSources.transcriptDetail}
-                      sourceTag={dataSourceLabel}
                       onResolve={resolveConflict}
                     />
                   )}

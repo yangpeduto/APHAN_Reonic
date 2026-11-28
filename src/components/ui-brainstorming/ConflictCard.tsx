@@ -1,116 +1,110 @@
 import { Camera, Mic } from 'lucide-react';
+import type { ReactNode } from 'react';
+import './conflictCard.css';
 
 export type ConflictCardProps = {
   title: string;
   photoSourceLabel: string;
+  /** Original file name, only exposed as a tooltip for traceability. */
+  photoFileName?: string;
   photoValue: string;
   photoDetail?: string;
   transcriptSourceLabel: string;
   transcriptValue: string;
   transcriptDetail?: string;
-  sourceTag?: string;
   embedded?: boolean;
   onResolve: (choiceLabel: string) => void;
 };
 
+type ChoiceProps = {
+  icon: ReactNode;
+  sourceLabel: string;
+  sourceTitle?: string;
+  value: string;
+  detail?: string;
+  quote?: boolean;
+  actionLabel: string;
+  onChoose: () => void;
+};
+
+function ConflictChoice({
+  icon,
+  sourceLabel,
+  sourceTitle,
+  value,
+  detail,
+  quote = false,
+  actionLabel,
+  onChoose,
+}: ChoiceProps) {
+  return (
+    <div className="ap-conflict-choice" role="group" aria-label={`${sourceLabel}: ${value}`}>
+      <span className="ap-conflict-source" title={sourceTitle}>
+        {icon}
+        <span>{sourceLabel}</span>
+      </span>
+      <strong className="ap-conflict-value">{value}</strong>
+      {detail && <p className="ap-conflict-detail">{quote ? `„${detail}“` : detail}</p>}
+      <button
+        type="button"
+        className="ap-conflict-action"
+        aria-label={`${actionLabel}: ${value}`}
+        onClick={onChoose}
+      >
+        {actionLabel}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Two equal, separately confirmable sources (photo vs. conversation).
+ * Nothing is resolved until the planner taps one of the two buttons.
+ */
 export function ConflictCard({
   title,
   photoSourceLabel,
+  photoFileName,
   photoValue,
   photoDetail,
   transcriptSourceLabel,
   transcriptValue,
   transcriptDetail,
-  sourceTag,
   embedded = false,
   onResolve,
 }: ConflictCardProps) {
-  const grid = (
-    <div className="ap-conflict-grid" style={{ minWidth: 0 }}>
-      <button
-        type="button"
-        className="ap-choice-card primary"
-        style={{
-          boxSizing: 'border-box',
-          minWidth: 0,
-          background: '#111113',
-          color: '#ffffff',
-          borderColor: '#111113',
-          cursor: 'pointer',
-        }}
-        onClick={() => onResolve(photoValue)}
-      >
-        <span
-          className="ap-choice-kicker"
-          style={{ color: '#d4d4d8', opacity: 1, overflowWrap: 'anywhere' }}
-        >
-          <Camera size={13} strokeWidth={2} />
-          <span>{photoSourceLabel}</span>
-        </span>
-        <strong style={{ overflowWrap: 'anywhere' }}>{photoValue}</strong>
-        {photoDetail && (
-          <span className="ap-choice-detail" style={{ color: '#e4e4e7' }}>
-            {photoDetail}
-          </span>
-        )}
-        <span className="ap-choice-cta" style={{ color: '#ffffff' }}>
-          Foto bestätigen →
-        </span>
-      </button>
-
-      <button
-        type="button"
-        className="ap-choice-card"
-        style={{
-          boxSizing: 'border-box',
-          minWidth: 0,
-          background: '#ffffff',
-          color: '#09090b',
-          borderColor: 'rgba(9, 9, 11, 0.16)',
-          cursor: 'pointer',
-        }}
-        onClick={() => onResolve(transcriptValue)}
-      >
-        <span
-          className="ap-choice-kicker"
-          style={{ color: '#52525b', opacity: 1, overflowWrap: 'anywhere' }}
-        >
-          <Mic size={13} strokeWidth={2} />
-          <span>{transcriptSourceLabel}</span>
-        </span>
-        <strong style={{ overflowWrap: 'anywhere' }}>{transcriptValue}</strong>
-        {transcriptDetail && (
-          <span className="ap-choice-detail" style={{ color: '#52525b' }}>
-            {transcriptDetail}
-          </span>
-        )}
-        <span className="ap-choice-cta" style={{ color: '#09090b' }}>
-          Aussage bestätigen →
-        </span>
-      </button>
+  const choices = (
+    <div className="ap-conflict-choices">
+      <ConflictChoice
+        icon={<Camera size={14} strokeWidth={2} aria-hidden="true" />}
+        sourceLabel={photoSourceLabel}
+        sourceTitle={photoFileName}
+        value={photoValue}
+        detail={photoDetail}
+        actionLabel="Foto übernehmen"
+        onChoose={() => onResolve(photoValue)}
+      />
+      <ConflictChoice
+        icon={<Mic size={14} strokeWidth={2} aria-hidden="true" />}
+        sourceLabel={transcriptSourceLabel}
+        value={transcriptValue}
+        detail={transcriptDetail}
+        quote
+        actionLabel="Aussage übernehmen"
+        onChoose={() => onResolve(transcriptValue)}
+      />
     </div>
   );
 
   if (embedded) {
-    return grid;
+    return choices;
   }
 
   return (
-    <div
-      className="ap-detail-card"
-      style={{
-        boxSizing: 'border-box',
-        minWidth: 0,
-      }}
-    >
-      <div className="ap-detail-meta">
-        <span className="ap-eyebrow">Widerspruch</span>
-        {sourceTag && <span className="ap-demo-tag">{sourceTag}</span>}
-      </div>
-
-      <h3 style={{ marginBottom: 14, overflowWrap: 'anywhere' }}>{title}</h3>
-
-      {grid}
+    <div className="ap-detail-card">
+      <span className="ap-eyebrow">Widerspruch</span>
+      <h3>{title}</h3>
+      {choices}
     </div>
   );
 }

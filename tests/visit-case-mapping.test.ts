@@ -18,6 +18,7 @@ import {
 import {
   DEFAULT_APPOINTMENT,
   WEEK_DAYS,
+  conflictDetailWorthShowing,
   getAppointmentOpenCount,
   getChecklistRowSubtitle,
   getEmptyStageCopy,
@@ -135,11 +136,15 @@ test('row subtitles, empty stages, conflict sources, and initial item selection 
   assert.ok(tc04Initial);
   assert.equal(tc04Initial.status, 'conflict');
   const sources = resolveConflictSources(tc04Initial, tc04.evidenceMap);
-  assert.match(sources.photoSourceLabel, /04_gas_boiler_with_hot_water_tank\.jpg/);
+  // The card shows a calm meta line; the raw file name stays only for traceability.
+  assert.equal(sources.photoSourceLabel, 'Foto');
+  assert.match(sources.photoFileName ?? '', /04_gas_boiler_with_hot_water_tank\.jpg/);
   assert.equal(sources.photoValue, 'Hot water storage tank');
-  assert.match(sources.transcriptSourceLabel, /01:59/);
+  assert.equal(sources.transcriptSourceLabel, 'Gespräch · 01:59');
   assert.equal(sources.transcriptValue, 'Instantaneous water heater');
-  assert.ok(sources.transcriptDetail?.includes('instantaneous water heater'));
+  // Raw English observations and excerpts are hidden, never translated into fake quotes.
+  assert.equal(sources.photoDetail, undefined);
+  assert.equal(sources.transcriptDetail, undefined);
 
   // TC-03 picks the high-risk meter cabinet item first and shows EUR risk even when filled
   const tc03Initial = pickInitialSelectedItem(tc03.items, tc03.risks, ['solar', 'heatpump']);
@@ -240,4 +245,25 @@ test('loadPipelineCaseForUi falls back honestly to bundled snapshot when /api fa
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('conflict card details only show German context that the value does not already say', () => {
+  // English raw output stays hidden.
+  assert.equal(
+    conflictDetailWorthShowing(
+      'Freestanding cylindrical hot-water storage tank beside boiler',
+      'Warmwasserspeicher',
+    ),
+    undefined,
+  );
+  assert.equal(
+    conflictDetailWorthShowing('instantaneous water heater', 'Durchlauferhitzer'),
+    undefined,
+  );
+  // A quote that only repeats the value adds nothing.
+  assert.equal(conflictDetailWorthShowing('„Durchlauferhitzer“', 'Durchlauferhitzer'), undefined);
+  // A real German quote with new context is kept verbatim.
+  const quote = 'Für Warmwasser haben wir nur einen kleinen Durchlauferhitzer unter der Spüle.';
+  assert.equal(conflictDetailWorthShowing(quote, 'Durchlauferhitzer'), quote);
+  assert.equal(conflictDetailWorthShowing(undefined, 'Durchlauferhitzer'), undefined);
 });
