@@ -8,10 +8,11 @@ import { hasOfficialReonicSchema, loadAllServerSchemas } from '../../server/reon
 import { loadGroundTruthTestCases } from '../../server/test-case-loader.ts';
 import { mergeProposals } from '../../src/domain.ts';
 import { runSiteVisitPipeline } from '../../src/pipeline/analyze.ts';
-import { mapPipelineResultToStudioView } from '../../src/pipeline/client.ts';
+import { filesToInputPhotos, mapPipelineResultToStudioView } from '../../src/pipeline/client.ts';
 import { runBenchmarkSuite } from '../../src/pipeline/eval.ts';
 import { PV_HEATPUMP_SCHEMA, WALLBOX_ELECTRICAL_SCHEMA } from '../../src/pipeline/schema.ts';
 import {
+  mergePipelineAnswersPreservingEdits,
   toDomainAnswers,
   type ChecklistSchema,
   type GroundedEvidence,
@@ -754,4 +755,407 @@ test('German TTS pronunciation replacement expands technical acronyms for Anton 
   assert.ok(spoken.includes('Zählerschrank'));
   assert.ok(spoken.includes('Schraubsicherungen'));
   assert.ok(spoken.includes('Wärmepumpe'));
+});
+
+test('required expanded ImagePart is never filled by parent/sibling aggregate photo assignment', async () => {
+  const schema: ChecklistSchema = {
+    id: 'test-image-parts',
+    name: 'ImagePart Strictness',
+    version: '1.0',
+    source: 'custom-template',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'Heizung',
+        segments: [
+          {
+            id: 's1',
+            title: 'Fotos',
+            items: [
+              {
+                id: 'heating::part-overview',
+                parentItemId: 'heating',
+                partId: 'part-overview',
+                label: 'Heizung Übersicht',
+                type: 'Image',
+                required: true,
+              },
+              {
+                id: 'heating::part-nameplate',
+                parentItemId: 'heating',
+                partId: 'part-nameplate',
+                label: 'Typenschild Heizung',
+                type: 'Image',
+                required: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-img-part',
+    schema,
+    photos: [
+      {
+        id: 'p-boiler',
+        fileName: 'boiler.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'),
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-boiler',
+            fileName: 'boiler.jpg',
+            assignedSlotItemIds: ['heating', 'heating::part-overview'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Heizkessel Übersicht',
+          },
+        ],
+        facts: [],
+      }),
+    },
+  });
+
+  assert.equal(res.items.find((i) => i.id === 'heating::part-overview')?.status, 'filled');
+  const nameplate = res.items.find((i) => i.id === 'heating::part-nameplate');
+  assert.equal(nameplate?.status, 'missing');
+  assert.deepEqual(nameplate?.value, []);
+});
+
+test('warned uploads cannot bypass the deterministic photo-evidence quality gate', async () => {
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-warned-upload',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-glare-roof',
+        fileName: 'dach_frankfurt_pan.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Süddach mit Frankfurter Pfanne, Gerüst frei stellbar',
+        quality: {
+          sharpness: 82,
+          brightness: 145,
+          status: 'warn',
+          issues: ['glare'],
+          glareRatio: 0.34,
+        },
+      },
+    ],
+    transcript: [],
+  });
+
+  const triage = res.photoTriage.find((t) => t.photoId === 'p-glare-roof');
+  assert.equal(triage?.qualityPassed, false);
+  assert.notEqual(res.items.find((i) => i.id === 'roof_tile_type')?.status, 'filled');
+  assert.notEqual(res.items.find((i) => i.id === 'scaffolding_possible')?.status, 'filled');
+  assert.equal(res.items.find((i) => i.id === 'photos_roof_surfaces')?.status, 'needs_human');
+});
+
+test('metadata-only photos cannot produce filled visual evidence in live mode, while deterministic mode stays clearly labelled', async () => {
+  const metadataOnlyPhoto = {
+    id: 'p-meta-only',
+    fileName: 'dach_sued.jpg',
+    mimeType: 'image/jpeg',
+    visualCaptionHint: 'Süddach mit Frankfurter Pfanne, Gerüst frei stellbar',
+    quality: { sharpness: 90, brightness: 150 },
+  };
+
+  const liveRes = await runSiteVisitPipeline({
+    visitId: 'v-meta-live',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [metadataOnlyPhoto],
+    transcript: [
+      {
+        id: 't1',
+        speaker: 'homeowner',
+        startSeconds: 5,
+        timestamp: '00:05',
+        text: 'Wir möchten sofort starten.',
+      },
+    ],
+    hooks: {
+      extractTranscriptFactsWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        facts: [
+          {
+            itemId: 'implementation_timeline',
+            segmentId: 't1',
+            proposedValues: ['Sofort (ASAP)'],
+            verbatimQuote: 'Wir möchten sofort starten.',
+            confidence: 0.95,
+          },
+        ],
+      }),
+    },
+  });
+
+  assert.equal(liveRes.mode, 'live-gemini');
+  assert.equal(liveRes.photoTriage.find((t) => t.photoId === 'p-meta-only')?.qualityPassed, false);
+  assert.equal(liveRes.items.find((i) => i.id === 'photos_roof_surfaces')?.status, 'missing');
+  assert.equal(liveRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'missing');
+
+  const detRes = await runSiteVisitPipeline({
+    visitId: 'v-meta-det',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [metadataOnlyPhoto],
+    transcript: [],
+  });
+  assert.equal(detRes.mode, 'demo-fallback');
+  assert.equal(detRes.steps.find((s) => s.step === '1-photo-triage')?.mode, 'deterministic');
+  assert.equal(detRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'filled');
+});
+
+test('risk radar never treats incomplete required evidence as a safe 0 EUR baseline', async () => {
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-incomplete-baseline',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-roof',
+        fileName: 'dach.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
+        quality: { sharpness: 88, brightness: 150 },
+      },
+      {
+        id: 'p-meter',
+        fileName: 'zaehler.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Moderner Zählerschrank mit SLS vorhanden',
+        quality: { sharpness: 88, brightness: 150 },
+      },
+      {
+        id: 'p-hak',
+        fileName: 'hak_63a.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Hausanschlusskasten HAK mit Hauptsicherung 63 A lesbar',
+        quality: { sharpness: 88, brightness: 150 },
+      },
+    ],
+    transcript: [],
+  });
+
+  assert.equal(
+    res.risks.some((r) => r.code === 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS'),
+    false,
+  );
+  assert.equal(
+    res.risks.some((r) => r.code === 'INCOMPLETE_REQUIRED_EVIDENCE'),
+    true,
+  );
+  assert.ok(res.totalRiskMinEur > 0);
+  assert.ok(res.totalRiskMaxEur > 0);
+});
+
+test('conditional re-analysis preserves protected humanEdited answers even when conditionalAction hides the item', async () => {
+  const condSchema: ChecklistSchema = {
+    id: 'cond-human-edit',
+    name: 'Conditional Edit Preservation',
+    version: '1.0',
+    source: 'custom-template',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'B1',
+        segments: [
+          {
+            id: 's1',
+            title: 'S1',
+            items: [
+              {
+                id: 'has_solar_thermal',
+                label: 'Solarthermie vorhanden?',
+                type: 'Radio',
+                options: ['Ja', 'Nein'],
+                optionParts: [
+                  { id: 'part-ja', text: 'Ja' },
+                  { id: 'part-nein', text: 'Nein' },
+                ],
+                required: true,
+              },
+              {
+                id: 'solar_thermal_notes',
+                label: 'Details Solarthermie',
+                type: 'Freetext',
+                required: false,
+                conditionalAction: {
+                  action: 'show',
+                  condition: {
+                    type: 'partFilled',
+                    filled: true,
+                    itemId: 'has_solar_thermal',
+                    partId: 'part-ja',
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const firstAnswers = toDomainAnswers([
+    {
+      id: 'has_solar_thermal',
+      label: 'Solarthermie vorhanden?',
+      type: 'Radio',
+      value: ['Ja'],
+      selectedPartIds: ['part-ja'],
+      status: 'filled',
+      confidence: 0.9,
+      evidence: [],
+      evidenceIds: ['ev-1'],
+      note: '',
+      humanEdited: false,
+    },
+    {
+      id: 'solar_thermal_notes',
+      label: 'Details Solarthermie',
+      type: 'Freetext',
+      value: ['2 Kollektoren bleiben erhalten (Planer-Freigabe)'],
+      status: 'filled',
+      confidence: 1,
+      evidence: [],
+      evidenceIds: [],
+      note: 'Manuell korrigiert',
+      humanEdited: true,
+    },
+  ]);
+
+  const secondRun = await runSiteVisitPipeline({
+    visitId: 'v-cond-reanalysis',
+    schema: condSchema,
+    photos: [],
+    transcript: [],
+  });
+  const hiddenItem = secondRun.items.find((i) => i.id === 'solar_thermal_notes');
+  assert.equal(hiddenItem?.hiddenByCondition, true);
+
+  const mergedViaHelper = mergePipelineAnswersPreservingEdits(firstAnswers, secondRun.items);
+  const mergedViaToDomain = toDomainAnswers(secondRun.items, firstAnswers);
+  for (const merged of [mergedViaHelper, mergedViaToDomain]) {
+    const kept = merged.find((a) => a.id === 'solar_thermal_notes');
+    assert.ok(kept, 'humanEdited item must survive conditional re-analysis');
+    assert.equal(kept.humanEdited, true);
+    assert.deepEqual(kept.value, ['2 Kollektoren bleiben erhalten (Planer-Freigabe)']);
+    assert.equal(kept.note, 'Manuell korrigiert');
+  }
+});
+
+test('duplicate upload filenames map evidence by unique photoId and never display the colliding filename URL', async () => {
+  const f1 = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'IMG_0001.jpg', {
+    type: 'image/jpeg',
+  });
+  const f2 = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'IMG_0001.jpg', {
+    type: 'image/jpeg',
+  });
+  const [p1] = await filesToInputPhotos([f1]);
+  const [p2] = await filesToInputPhotos([f2]);
+  assert.notEqual(p1.id, p2.id);
+
+  const syntheticResult: SiteVisitPipelineResult = {
+    visitId: 'v-dup-names',
+    schemaId: PV_HEATPUMP_SCHEMA.id,
+    schemaName: PV_HEATPUMP_SCHEMA.name,
+    mode: 'demo-fallback',
+    analyzedAt: new Date().toISOString(),
+    photoTriage: [
+      {
+        photoId: 'photo-roof',
+        fileName: 'IMG_0001.jpg',
+        assignedSlotItemIds: ['photos_roof_surfaces'],
+        qualityPassed: true,
+        qualityIssues: [],
+        summary: 'Dach',
+      },
+      {
+        photoId: 'photo-meter',
+        fileName: 'IMG_0001.jpg',
+        assignedSlotItemIds: ['photos_meter_cabinet'],
+        qualityPassed: true,
+        qualityIssues: [],
+        summary: 'Zählerschrank',
+      },
+    ],
+    items: [
+      {
+        id: 'photos_roof_surfaces',
+        label: 'Fotos der Dachflächen',
+        type: 'Image',
+        value: ['IMG_0001.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: ['ev-roof'],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photos_meter_cabinet',
+        label: 'Fotos vom Zählerschrank',
+        type: 'Image',
+        value: ['IMG_0001.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: ['ev-meter'],
+        note: '',
+        humanEdited: false,
+      },
+    ],
+    evidence: [
+      {
+        id: 'ev-roof',
+        type: 'photo',
+        photoId: 'photo-roof',
+        file: 'IMG_0001.jpg',
+        label: 'IMG_0001.jpg — Dach',
+        wholeImage: true,
+      },
+      {
+        id: 'ev-meter',
+        type: 'photo',
+        photoId: 'photo-meter',
+        file: 'IMG_0001.jpg',
+        label: 'IMG_0001.jpg — Zählerschrank',
+        wholeImage: true,
+      },
+    ],
+    risks: [],
+    totalRiskMinEur: 0,
+    totalRiskMaxEur: 0,
+    steps: [],
+  };
+
+  const mappedById = mapPipelineResultToStudioView(syntheticResult, {
+    localPhotoUrlsByPhotoId: {
+      'photo-roof': 'blob:roof-photo',
+      'photo-meter': 'blob:meter-photo',
+    },
+    localPhotoUrlsByFileName: {
+      'IMG_0001.jpg': 'blob:wrong-colliding-file',
+    },
+  });
+  assert.equal(mappedById.evidenceMap['ev-roof'].customImageUrl, 'blob:roof-photo');
+  assert.equal(mappedById.evidenceMap['ev-roof'].photoId, 'photo-roof');
+  assert.equal(mappedById.evidenceMap['ev-meter'].customImageUrl, 'blob:meter-photo');
+  assert.equal(mappedById.evidenceMap['ev-meter'].photoId, 'photo-meter');
+
+  const mappedNoId = mapPipelineResultToStudioView(syntheticResult, {
+    localPhotoUrlsByFileName: {
+      'IMG_0001.jpg': 'blob:wrong-colliding-file',
+    },
+  });
+  assert.equal(mappedNoId.evidenceMap['ev-roof'].customImageUrl, undefined);
+  assert.equal(mappedNoId.evidenceMap['ev-meter'].customImageUrl, undefined);
 });

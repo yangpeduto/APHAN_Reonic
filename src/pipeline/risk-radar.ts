@@ -758,9 +758,49 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
-  // 18. Clean baseline confirmation when zero high/medium risks and modern electrics + standard roof are verified
+  // 17b. Incomplete required evidence (missing or needs_human) -> never treat as safe 0 EUR baseline
+  const incompleteRequiredItems = items.filter(
+    (i) =>
+      !i.hiddenByCondition &&
+      i.type !== 'Title' &&
+      i.type !== 'Signature' &&
+      Boolean(i.required) &&
+      (i.status === 'missing' || i.status === 'needs_human'),
+  );
+  const coveredRiskItemIds = new Set(
+    pending.map((p) => p.relatedItemId).filter((id): id is string => Boolean(id)),
+  );
+  const uncoveredIncompleteRequired = incompleteRequiredItems.filter(
+    (i) => !coveredRiskItemIds.has(i.id),
+  );
+  if (uncoveredIncompleteRequired.length > 0) {
+    const previewLabels = uncoveredIncompleteRequired
+      .slice(0, 3)
+      .map((i) => i.label)
+      .join(', ');
+    const more =
+      uncoveredIncompleteRequired.length > 3
+        ? ` (+${uncoveredIncompleteRequired.length - 3} weitere)`
+        : '';
+    pending.push({
+      id: 'risk-incomplete-required-evidence',
+      code: 'INCOMPLETE_REQUIRED_EVIDENCE',
+      level: 'medium',
+      category: 'incomplete_evidence',
+      title: `Unvollständige Pflichtbelege (${uncoveredIncompleteRequired.length}) — Kostenrisiko offen`,
+      explanation: `Pflichtfelder ohne geprüften Beleg (${previewLabels}${more}) dürfen nicht als 0-€-Standardfall gewertet werden. Vor verbindlicher Angebotsfreigabe fehlende Nachweise ergänzen oder fachlich prüfen (DACH-Richtwert für Nachbearbeitung/Rückfrage).`,
+      costMinEur: 180,
+      costMaxEur: 350,
+      costBasis: 'dach-guideline',
+      relatedItemId: uncoveredIncompleteRequired[0].id,
+      normTopic: 'inconsistency',
+    });
+  }
+
+  // 18. Clean baseline confirmation ONLY when zero high/medium risks AND all required evidence is verified
   if (
     pending.length === 0 &&
+    incompleteRequiredItems.length === 0 &&
     meterItem?.status === 'filled' &&
     isNo(meterItem.value) &&
     roofItem?.status === 'filled'

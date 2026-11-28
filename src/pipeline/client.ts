@@ -1,4 +1,4 @@
-import { mergeProposals, type Answer, type Media, type Status, type Visit } from '../domain.ts';
+import { type Answer, type Media, type Status, type Visit } from '../domain.ts';
 import type {
   BoundingBox2D,
   ChecklistSchema,
@@ -11,7 +11,7 @@ import type {
   VideoIngestResponse,
   VoiceNoteResponse,
 } from './types.ts';
-import { toDomainAnswers } from './types.ts';
+import { mergePipelineAnswersPreservingEdits } from './types.ts';
 
 export type StudioZoneId = 'dach' | 'heizung' | 'elektro' | 'aufstellort';
 export type StudioSceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -19,6 +19,7 @@ export type StudioSceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
 export type StudioEvidenceItem = {
   id: string;
   type: 'photo' | 'transcript';
+  photoId?: string;
   title: string;
   slotLabel: string;
   customImageUrl?: string;
@@ -98,11 +99,13 @@ export async function mediaToInputPhotos(mediaList: Media[]): Promise<InputPhoto
   );
 }
 
+let uploadPhotoSeq = 0;
+
 export async function filesToInputPhotos(files: File[]): Promise<InputPhoto[]> {
   const images = files.filter((f) => f.type.startsWith('image/'));
   return Promise.all(
-    images.map(async (f, idx) => ({
-      id: `upload-${idx + 1}-${f.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+    images.map(async (f) => ({
+      id: `upload-${++uploadPhotoSeq}-${f.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
       fileName: f.name,
       mimeType: f.type || 'image/jpeg',
       base64Data: await blobToBase64(f),
@@ -178,6 +181,7 @@ export function mapPipelineResultToStudioView(
   result: SiteVisitPipelineResult,
   options?: {
     testCaseId?: string;
+    localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
   },
 ): {
@@ -188,13 +192,35 @@ export function mapPipelineResultToStudioView(
   const evidenceMap: Record<string, StudioEvidenceItem> = {};
   const itemStatusById = new Map(result.items.map((i) => [i.id, i.status]));
 
+  // Track unique photoIds per filename so duplicate upload filenames never mismatch a displayed photo.
+  const photoIdsByFileName = new Map<string, Set<string>>();
+  for (const tr of result.photoTriage) {
+    const set = photoIdsByFileName.get(tr.fileName) ?? new Set<string>();
+    set.add(tr.photoId);
+    photoIdsByFileName.set(tr.fileName, set);
+  }
+  for (const ev of result.evidence) {
+    if (ev.type === 'photo' && ev.file && ev.photoId) {
+      const set = photoIdsByFileName.get(ev.file) ?? new Set<string>();
+      set.add(ev.photoId);
+      photoIdsByFileName.set(ev.file, set);
+    }
+  }
+
   result.evidence.forEach((ev, idx) => {
     if (ev.type === 'photo') {
       const fileName = ev.file ?? `${ev.photoId ?? 'photo'}.jpg`;
-      const localUrl = options?.localPhotoUrlsByFileName?.[fileName];
+      const hasDuplicateFileName = (photoIdsByFileName.get(fileName)?.size ?? 0) > 1;
+      const localUrlById = ev.photoId ? options?.localPhotoUrlsByPhotoId?.[ev.photoId] : undefined;
+      const localUrlByFileName = !hasDuplicateFileName
+        ? options?.localPhotoUrlsByFileName?.[fileName]
+        : undefined;
+      const localUrl = localUrlById ?? localUrlByFileName;
       const serverUrl = options?.testCaseId
         ? `/api/test-case-photo/${encodeURIComponent(options.testCaseId)}/${encodeURIComponent(fileName)}`
-        : `/api/reonic-photo/${encodeURIComponent(fileName)}`;
+        : !hasDuplicateFileName
+          ? `/api/reonic-photo/${encodeURIComponent(fileName)}`
+          : undefined;
 
       const linkedItem = result.items.find((it) => it.evidenceIds.includes(ev.id));
       const linkedStatus = linkedItem ? itemStatusById.get(linkedItem.id) : 'filled';
@@ -206,6 +232,7 @@ export function mapPipelineResultToStudioView(
       evidenceMap[ev.id] = {
         id: ev.id,
         type: 'photo',
+        ...(ev.photoId ? { photoId: ev.photoId } : {}),
         title: ev.label,
         slotLabel: `Foto ${String(idx + 1).padStart(2, '0')} · ${fileName.slice(0, 22)}`,
         customImageUrl: localUrl ?? serverUrl,
@@ -321,10 +348,7 @@ export async function analyzeVisitViaServer(params: {
     throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
-  const proposed = toDomainAnswers(result.items);
-  const existingById = new Map(params.visit.answers.map((a) => [a.id, a]));
-  const alignedCurrent = proposed.map((p) => existingById.get(p.id) ?? p);
-  const mergedAnswers = mergeProposals(alignedCurrent, proposed);
+  const mergedAnswers = mergePipelineAnswersPreservingEdits(params.visit.answers, result.items);
 
   return { result, mergedAnswers };
 }
