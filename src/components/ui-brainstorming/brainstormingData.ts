@@ -2,12 +2,14 @@ import type { Status } from '../../domain';
 
 export type BoundingBox2D = [ymin: number, xmin: number, ymax: number, xmax: number]; // 0..1000
 
-export type ZoneId = 'dach' | 'heizung' | 'elektro' | 'aufstellort';
+export type ZoneId = 'dach' | 'keller' | 'wohnraum' | 'aussen';
+export type VisitScopeTag = 'solar' | 'heatpump';
 
 export type BrainstormZone = {
   id: ZoneId;
   title: string;
   subtitle: string;
+  scopes: VisitScopeTag[];
 };
 
 export type BrainstormEvidence = {
@@ -18,7 +20,6 @@ export type BrainstormEvidence = {
   customImageUrl?: string;
   illustrationKind?: 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
   box_2d?: BoundingBox2D;
-  wholeImage?: boolean;
   boxLabel?: string;
   boxTone?: 'ok' | 'warn' | 'conflict';
   timestamp?: string;
@@ -29,8 +30,6 @@ export type BrainstormEvidence = {
 
 export type BrainstormRisk = {
   id: string;
-  code?: string;
-  level?: 'high' | 'medium' | 'low';
   relatedItemId: string;
   severity: 'high' | 'medium';
   title: string;
@@ -46,6 +45,7 @@ export type BrainstormRisk = {
 export type BrainstormChecklistItem = {
   id: string;
   zoneId: ZoneId;
+  scopes: VisitScopeTag[];
   label: string;
   shortValue: string;
   value: string[];
@@ -70,10 +70,25 @@ export type BrainstormEvalCase = {
 };
 
 export const BRAINSTORM_ZONES: BrainstormZone[] = [
-  { id: 'dach', title: 'Dach', subtitle: 'Ziegel & Nebenfläche' },
-  { id: 'heizung', title: 'Heizung', subtitle: 'Bestand & Warmwasser' },
-  { id: 'elektro', title: 'Elektro', subtitle: 'Zähler & HAK' },
-  { id: 'aufstellort', title: 'Außen', subtitle: 'Aufstellort & Abstand' },
+  { id: 'dach', title: 'Dach', subtitle: 'Dachflächen, Ziegel & Gerüst', scopes: ['solar'] },
+  {
+    id: 'keller',
+    title: 'Keller',
+    subtitle: 'Zähler, HAK, Typenschild & Warmwasser',
+    scopes: ['solar', 'heatpump'],
+  },
+  {
+    id: 'wohnraum',
+    title: 'Wohnraum',
+    subtitle: 'Wärmeverteilung & Heizkörper',
+    scopes: ['heatpump'],
+  },
+  {
+    id: 'aussen',
+    title: 'Außen',
+    subtitle: 'Aufstellort Wärmepumpe',
+    scopes: ['heatpump'],
+  },
 ];
 
 export const INITIAL_EVIDENCE: Record<string, BrainstormEvidence> = {
@@ -164,7 +179,8 @@ export const INITIAL_EVIDENCE: Record<string, BrainstormEvidence> = {
 export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   {
     id: 'hot-water',
-    zoneId: 'heizung',
+    zoneId: 'keller',
+    scopes: ['heatpump'],
     label: 'Warmwasser',
     shortValue: 'Foto & Aussage widersprüchlich',
     value: ['Warmwasserspeicher (Foto)', 'Durchlauferhitzer (Aussage)'],
@@ -178,7 +194,8 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   },
   {
     id: 'hak-photo',
-    zoneId: 'elektro',
+    zoneId: 'keller',
+    scopes: ['solar', 'heatpump'],
     label: 'Hausanschlusskasten',
     shortValue: 'Foto fehlt',
     value: [],
@@ -190,7 +207,8 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   },
   {
     id: 'meter-cabinet',
-    zoneId: 'elektro',
+    zoneId: 'keller',
+    scopes: ['solar', 'heatpump'],
     label: 'Zählerschrank',
     shortValue: '1.500 – 3.500 € · Fachprüfung',
     value: ['Austauschbedarf durch Elektrofachkraft prüfen'],
@@ -202,7 +220,8 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   },
   {
     id: 'outdoor-location',
-    zoneId: 'aufstellort',
+    zoneId: 'aussen',
+    scopes: ['heatpump'],
     label: 'Aufstellort',
     shortValue: 'Foto fehlt',
     value: [],
@@ -214,7 +233,8 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   },
   {
     id: 'heat-distribution',
-    zoneId: 'heizung',
+    zoneId: 'wohnraum',
+    scopes: ['heatpump'],
     label: 'Wärmeverteilung',
     shortValue: 'Heizkörper',
     value: ['Heizkörper'],
@@ -225,7 +245,8 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   },
   {
     id: 'nameplate',
-    zoneId: 'heizung',
+    zoneId: 'keller',
+    scopes: ['heatpump'],
     label: 'Typenschild',
     shortValue: 'Vitocal 200-A · Bj. 2022',
     value: ['Viessmann Vitocal 200-A (Bj. 2022)'],
@@ -237,6 +258,7 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   {
     id: 'roof-main',
     zoneId: 'dach',
+    scopes: ['solar'],
     label: 'Dacheindeckung Hauptdach',
     shortValue: 'Frankfurter Pfanne',
     value: ['Frankfurter Pfanne (Betondachstein)'],
@@ -248,6 +270,7 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
   {
     id: 'roof-garage',
     zoneId: 'dach',
+    scopes: ['solar'],
     label: 'Nebendach Garage (PV-Erweiterung)',
     shortValue: 'Wellplatten · Asbest-Freigabe prüfen',
     value: ['Vor Belegung Schadstofffreiheit prüfen'],
@@ -312,7 +335,7 @@ export const SYNTHETIC_EVAL_PREVIEW: BrainstormEvalCase[] = [
     fieldsMatched: '6 / 7',
     conflictsMatched: '0 / 0',
     missingNoHallucination: '2 / 2 leer belassen',
-    knownLimit: 'Wert hinter Plombe bleibt needs_human (kein Raten)',
+    knownLimit: 'Wert hinter Plombe bleibt zur Prüfung offen (kein Raten)',
     passed: true,
   },
 ];

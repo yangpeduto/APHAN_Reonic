@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   TransformWrapper,
   TransformComponent,
   type ReactZoomPanPinchRef,
 } from 'react-zoom-pan-pinch';
+import { RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -109,20 +110,22 @@ function getRealisticSceneDataUrl(kind: SceneKind): string {
       ['Baujahr', '2022'],
       ['Anschluss', '400 V ~ 50 Hz · R290'],
     ];
-    rows.forEach(([k, v], i) => {
-      const y = py + 198 + i * 38;
-      ctx.fillStyle = '#383c3a';
-      ctx.font = '500 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText(k, px + 48, y);
-      ctx.fillStyle = '#141615';
-      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(v, px + 182, y);
-    });
-
-    // Crisp QR matrix bottom-right
     const qx = px + pw - 134;
     const qy = py + ph - 132;
     const qs = 84;
+    const valueX = px + 168;
+    const maxValueWidth = qx - valueX - 18;
+    rows.forEach(([k, v], i) => {
+      const y = py + 198 + i * 38;
+      ctx.fillStyle = '#383c3a';
+      ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(k, px + 48, y, 108);
+      ctx.fillStyle = '#141615';
+      ctx.font = '600 19px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(v, valueX, y, maxValueWidth);
+    });
+
+    // Crisp QR matrix bottom-right
     ctx.fillStyle = '#1b1d1c';
     const cells = 11;
     const cs = qs / cells;
@@ -197,16 +200,25 @@ function getRealisticSceneDataUrl(kind: SceneKind): string {
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    // Spec badge on cylinder
-    roundRect(ctx, 292, 236, 136, 60, 8);
-    ctx.fillStyle = '#232524';
+    // Spec badge on cylinder (generous width, centered typography, never clipped)
+    const badgeW = 196;
+    const badgeH = 68;
+    const badgeX = tx + (tw - badgeW) / 2;
+    const badgeY = 234;
+    const badgeCenterX = badgeX + badgeW / 2;
+    roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 10);
+    ctx.fillStyle = '#1c1d1e';
     ctx.fill();
-    ctx.fillStyle = '#EAE6DF';
-    ctx.font = '700 18px -apple-system, sans-serif';
-    ctx.fillText('VITOCELL 100', 306, 262);
-    ctx.fillStyle = '#b4b0a8';
-    ctx.font = '500 15px ui-monospace, monospace';
-    ctx.fillText('300 Liter · 58 °C', 306, 284);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f4f4f5';
+    ctx.font = '700 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('VITOCELL 100', badgeCenterX, badgeY + 23, badgeW - 20);
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '500 13.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('300 Liter · 58 °C', badgeCenterX, badgeY + 48, badgeW - 20);
+    ctx.restore();
   } else if (kind === 'cabinet') {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, '#252422');
@@ -233,9 +245,13 @@ function getRealisticSceneDataUrl(kind: SceneKind): string {
     roundRect(ctx, 232, 104, 256, 44, 5);
     ctx.fillStyle = '#e7e5de';
     ctx.fill();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = '#181816';
-    ctx.font = '700 26px ui-monospace, monospace';
-    ctx.fillText('0 2 7 5 1 9 , 4', 252, 135);
+    ctx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('0 2 7 5 1 9 , 4', 360, 127, 236);
+    ctx.restore();
 
     // Spinning rotor disc slot
     roundRect(ctx, 250, 172, 220, 18, 9);
@@ -263,9 +279,13 @@ function getRealisticSceneDataUrl(kind: SceneKind): string {
       ctx.fillStyle = '#9a6338';
       ctx.fill();
     });
-    ctx.fillStyle = '#c8c3b8';
-    ctx.font = '500 16px ui-monospace, monospace';
-    ctx.fillText('DIAZED II · 25A · BJ ~1978', 242, 394);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#d4d4d8';
+    ctx.font = '500 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText('DIAZED II · 25A · BJ ~1978', 360, 390, 320);
+    ctx.restore();
   } else if (kind === 'roof') {
     const sky = ctx.createLinearGradient(0, 0, 0, h);
     sky.addColorStop(0, '#3a4046');
@@ -324,9 +344,13 @@ function getRealisticSceneDataUrl(kind: SceneKind): string {
     roundRect(ctx, 244, 128, 232, 92, 8);
     ctx.fillStyle = '#f2efe8';
     ctx.fill();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = '#1e1d1b';
-    ctx.font = '700 26px -apple-system, sans-serif';
-    ctx.fillText('HAK · NH00 · 63 A', 266, 182);
+    ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('HAK · NH00 · 63 A', 360, 174, 208);
+    ctx.restore();
     // Lead seal (Plombe)
     ctx.strokeStyle = '#a88434';
     ctx.lineWidth = 3;
@@ -363,16 +387,40 @@ function roundRect(
 }
 
 export function SceneThumbnail({
-  kind = 'roof',
+  kind = 'nameplate',
   customImageUrl,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
 }) {
-  const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
+  const fallbackSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [customImageUrl]);
+
+  const src = customImageUrl && !imgFailed ? customImageUrl : fallbackSrc;
   return (
-    <img src={customImageUrl || generatedSrc} alt="" className="ap-thumb-img" loading="lazy" />
+    <img
+      src={src}
+      alt=""
+      className="ap-thumb-img"
+      loading="lazy"
+      onError={() => setImgFailed(true)}
+    />
   );
+}
+
+function getDetectionTagLabel(kind: SceneKind, boxLabel?: string): string {
+  if (kind === 'tank') return '300 l Speicher';
+  if (kind === 'nameplate') return 'Vitocal 200-A';
+  if (kind === 'cabinet') return 'Diazed · kein ÜSS';
+  if (kind === 'hak') return 'HAK · 63 A';
+  if (kind === 'roof') {
+    return boxLabel?.toLowerCase().includes('pfanne') ? 'Frankfurter Pfanne' : 'Wellplatten prüfen';
+  }
+  return boxLabel ?? 'Erkannt';
 }
 
 export function ZoomablePhotoStage({
@@ -380,37 +428,30 @@ export function ZoomablePhotoStage({
   customImageUrl,
   box2d,
   boxLabel,
-  boxTone = 'ok',
-  wholeImage,
   evidenceKey,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
   box2d?: BoundingBox2D;
   boxLabel?: string;
-  boxTone?: 'ok' | 'warn' | 'conflict';
-  wholeImage?: boolean;
   evidenceKey: string;
 }) {
   const zoomRef = useRef<ReactZoomPanPinchRef>(null);
   const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
-  const src = customImageUrl || generatedSrc;
-  const [imgAspect, setImgAspect] = useState<number>(1.6);
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
-    setImgAspect(1.6);
+    setImgFailed(false);
+  }, [customImageUrl, evidenceKey]);
+
+  const usingRealImage = Boolean(customImageUrl && !imgFailed);
+  const src = usingRealImage ? customImageUrl! : generatedSrc;
+  const detectionTag = getDetectionTagLabel(kind, boxLabel);
+
+  useEffect(() => {
     if (!zoomRef.current) return;
     zoomRef.current.resetTransform(160);
-  }, [evidenceKey, src]);
-
-  const strokeColor =
-    boxTone === 'conflict' ? '#fbbf24' : boxTone === 'warn' ? '#fb923c' : '#ffffff';
-  const fillTint =
-    boxTone === 'conflict'
-      ? 'rgba(251, 191, 36, 0.14)'
-      : boxTone === 'warn'
-        ? 'rgba(251, 146, 60, 0.14)'
-        : 'rgba(255, 255, 255, 0.10)';
+  }, [evidenceKey]);
 
   return (
     <div className="ap-stage-shell">
@@ -422,22 +463,14 @@ export function ZoomablePhotoStage({
               contentStyle={{ width: '100%', display: 'flex', justifyContent: 'center' }}
             >
               <div className="ap-stage-media">
-                <div
-                  className="ap-stage-frame"
-                  style={{ '--img-aspect': String(imgAspect) } as CSSProperties}
-                >
-                  <img
-                    src={src}
-                    alt={boxLabel ?? 'Belegaufnahme'}
-                    className="ap-stage-img"
-                    onLoad={(e) => {
-                      const el = e.currentTarget;
-                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                        setImgAspect(el.naturalWidth / el.naturalHeight);
-                      }
-                    }}
-                  />
-                  {box2d && !wholeImage && (
+                <img
+                  src={src}
+                  alt={boxLabel ?? 'Belegaufnahme'}
+                  className="ap-stage-img"
+                  onError={() => setImgFailed(true)}
+                />
+                {box2d && (
+                  <>
                     <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
                       <rect
                         id={`bbox-${evidenceKey}`}
@@ -445,34 +478,72 @@ export function ZoomablePhotoStage({
                         y={box2d[0]}
                         width={box2d[3] - box2d[1]}
                         height={box2d[2] - box2d[0]}
-                        rx={16}
-                        fill={fillTint}
-                        stroke={strokeColor}
-                        strokeWidth={2.8}
-                        strokeDasharray="10 6"
+                        rx={24}
+                        fill="rgba(255, 255, 255, 0.06)"
+                        stroke="rgba(255, 255, 255, 0.92)"
+                        strokeWidth={2}
+                        strokeDasharray="8 6"
                         vectorEffect="non-scaling-stroke"
-                        style={{ filter: 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85))' }}
                       />
                     </svg>
-                  )}
-                </div>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        top: `calc(${box2d[0] / 10}% + 8px)`,
+                        left: `calc(${box2d[1] / 10}% + 8px)`,
+                        maxWidth: `calc(${(box2d[3] - box2d[1]) / 10}% - 16px)`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        background: 'rgba(17, 17, 19, 0.86)',
+                        color: '#ffffff',
+                        border: '1px solid rgba(255, 255, 255, 0.24)',
+                        backdropFilter: 'blur(8px)',
+                        WebkitBackdropFilter: 'blur(8px)',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        letterSpacing: '0.01em',
+                        lineHeight: 1.2,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        pointerEvents: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 5,
+                          height: 5,
+                          borderRadius: '50%',
+                          background: '#ffffff',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {detectionTag}
+                      </span>
+                    </span>
+                  </>
+                )}
               </div>
             </TransformComponent>
 
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
-                {boxLabel
-                  ? customImageUrl
-                    ? boxLabel
-                    : `${boxLabel} · Illustration`
-                  : customImageUrl
-                    ? 'Originalaufnahme'
-                    : 'Beispielbeleg · Illustration'}
+                {usingRealImage
+                  ? (boxLabel ?? 'Originalaufnahme')
+                  : `${boxLabel ?? 'Beispielbeleg'} · Illustration`}
               </span>
               <div className="ap-stage-controls">
-                {box2d && !wholeImage && (
+                {box2d && (
                   <button
                     type="button"
+                    aria-label="Auf Markierung zoomen"
+                    title="Fokus"
                     onClick={() => {
                       const el = document.getElementById(`bbox-${evidenceKey}`);
                       if (el && zoomRef.current) {
@@ -480,17 +551,17 @@ export function ZoomablePhotoStage({
                       }
                     }}
                   >
-                    Fokus
+                    <ScanSearch size={15} strokeWidth={2} />
                   </button>
                 )}
                 <button type="button" onClick={() => zoomIn(0.4)} aria-label="Vergrößern">
-                  +
+                  <ZoomIn size={15} strokeWidth={2} />
                 </button>
                 <button type="button" onClick={() => zoomOut(0.4)} aria-label="Verkleinern">
-                  −
+                  <ZoomOut size={15} strokeWidth={2} />
                 </button>
                 <button type="button" onClick={() => resetTransform()} aria-label="Zurücksetzen">
-                  1×
+                  <RotateCcw size={14} strokeWidth={2} />
                 </button>
               </div>
             </div>

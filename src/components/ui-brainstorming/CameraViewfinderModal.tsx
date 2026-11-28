@@ -1,7 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ImagePlus, X } from 'lucide-react';
+import { assessRgbaPixels, type PhotoQualityReport } from '../photoQuality';
+import type { Status } from '../../domain';
 
 type CaptureMode = 'photo' | 'video';
+
+export type CameraTargetSlot = {
+  id: string;
+  label: string;
+  zoneLabel: string;
+  status: Status;
+  hint: string;
+  frameShape: 'plate' | 'tall' | 'wide';
+};
+
+export function inferCameraGuideForItem(item: {
+  id: string;
+  label: string;
+  zoneId?: string;
+  note?: string;
+}): { hint: string; frameShape: 'plate' | 'tall' | 'wide' } {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  if (s.includes('nameplate') || s.includes('typenschild')) {
+    return {
+      frameShape: 'plate',
+      hint: 'Modell, Seriennr. & Baujahr formatfüllend, leicht schräg gegen Blitzspiegelung',
+    };
+  }
+  if (s.includes('hak') || s.includes('hausanschluss') || s.includes('service connection')) {
+    return {
+      frameShape: 'tall',
+      hint: 'Verplombte Abdeckung geschlossen lassen — Sicherungswert & Zuleitung im Rahmen',
+    };
+  }
+  if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) {
+    return {
+      frameShape: 'tall',
+      hint: 'Schranktür öffnen: Zählerfeld, Sicherungen & unterer Anschlussraum komplett erfassen',
+    };
+  }
+  if (s.includes('outdoor') || s.includes('aufstellort') || s.includes('nachbar')) {
+    return {
+      frameShape: 'wide',
+      hint: 'Wandabstand, Lichtschacht/Fenster und Richtung Nachbargrenze zusammen zeigen',
+    };
+  }
+  if (s.includes('roof') || s.includes('dach') || s.includes('garag')) {
+    return {
+      frameShape: 'wide',
+      hint: 'Dachfläche inkl. Ziegelprofil, Dachfenster/Gauben oder Wellplatten aufnehmen',
+    };
+  }
+  if (
+    s.includes('water') ||
+    s.includes('warmwasser') ||
+    s.includes('boiler') ||
+    s.includes('tank')
+  ) {
+    return {
+      frameShape: 'tall',
+      hint: 'Speicher / Wärmeerzeuger komplett mit Rohranschlüssen ins Bild nehmen',
+    };
+  }
+  return {
+    frameShape: 'plate',
+    hint: 'Bauteil scharf und gut ausgeleuchtet im Rahmen ausrichten',
+  };
+}
 
 function drawFallbackNameplate(canvas: HTMLCanvasElement) {
   const w = 720;
@@ -11,7 +76,6 @@ function drawFallbackNameplate(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // Brushed dark appliance housing
   const bg = ctx.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0, '#52555a');
   bg.addColorStop(0.5, '#3b3e42');
@@ -19,7 +83,6 @@ function drawFallbackNameplate(canvas: HTMLCanvasElement) {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Metallic nameplate in center (matches reference photo "Heizkessel Modell: HK 24C")
   const px = 110;
   const py = 275;
   const pw = 500;
@@ -37,7 +100,6 @@ function drawFallbackNameplate(canvas: HTMLCanvasElement) {
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Corner rivets
   for (const [rx, ry] of [
     [px + 20, py + 20],
     [px + pw - 20, py + 20],
@@ -85,7 +147,6 @@ function drawFallbackNameplate(canvas: HTMLCanvasElement) {
     y += 34;
   }
 
-  // Barcode strip
   ctx.fillStyle = '#18191b';
   for (let bx = px + 115; bx < px + pw - 115; bx += 5) {
     const bw = (bx * 7) % 3 === 0 ? 3 : 1.5;
@@ -96,18 +157,28 @@ function drawFallbackNameplate(canvas: HTMLCanvasElement) {
 export function CameraViewfinderModal({
   open,
   targetLabel,
+  isOffline = false,
+  targetSlots = [],
+  activeSlotId,
+  onSelectSlot,
   onClose,
   onCaptureFiles,
 }: {
   open: boolean;
   targetLabel?: string;
+  isOffline?: boolean;
+  targetSlots?: CameraTargetSlot[];
+  activeSlotId?: string;
+  onSelectSlot?: (slotId: string) => void;
   onClose: () => void;
-  onCaptureFiles: (files: FileList | File[]) => void;
+  onCaptureFiles: (files: FileList | File[], targetSlotId?: string) => void;
 }) {
   const [mode, setMode] = useState<CaptureMode>('photo');
   const [liveReady, setLiveReady] = useState(false);
   const [recordingVideo, setRecordingVideo] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
+  const [liveQuality, setLiveQuality] = useState<PhotoQualityReport | null>(null);
+  const [capturedSlotIds, setCapturedSlotIds] = useState<string[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const fallbackCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -115,12 +186,24 @@ export function CameraViewfinderModal({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
+  const currentSlot = useMemo(() => {
+    if (!targetSlots.length) return undefined;
+    return targetSlots.find((s) => s.id === activeSlotId) ?? targetSlots[0];
+  }, [targetSlots, activeSlotId]);
+
+  const openPhotoSlotsCount = useMemo(
+    () =>
+      targetSlots.filter((s) => s.status !== 'filled' && !capturedSlotIds.includes(s.id)).length,
+    [targetSlots, capturedSlotIds],
+  );
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setLiveReady(false);
     setRecordingVideo(false);
     setRecordSec(0);
+    setCapturedSlotIds([]);
 
     if (fallbackCanvasRef.current) {
       drawFallbackNameplate(fallbackCanvasRef.current);
@@ -130,14 +213,8 @@ export function CameraViewfinderModal({
       navigator.mediaDevices
         .getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
-          audio: true,
+          audio: false,
         })
-        .catch(() =>
-          navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
-            audio: false,
-          }),
-        )
         .then((stream) => {
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());
@@ -166,6 +243,40 @@ export function CameraViewfinderModal({
     };
   }, [open]);
 
+  // Real-time 0 KB offline frame quality check directly inside the live camera viewfinder!
+  useEffect(() => {
+    if (!open) return;
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = 160;
+    probeCanvas.height = 120;
+    const ctx = probeCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const sampleNow = () => {
+      if (liveReady && videoRef.current && videoRef.current.videoWidth > 0) {
+        ctx.drawImage(videoRef.current, 0, 0, 160, 120);
+        const { data } = ctx.getImageData(0, 0, 160, 120);
+        setLiveQuality(
+          assessRgbaPixels(
+            data,
+            160,
+            120,
+            videoRef.current.videoWidth,
+            videoRef.current.videoHeight,
+          ),
+        );
+      } else if (fallbackCanvasRef.current) {
+        ctx.drawImage(fallbackCanvasRef.current, 0, 0, 160, 120);
+        const { data } = ctx.getImageData(0, 0, 160, 120);
+        setLiveQuality(assessRgbaPixels(data, 160, 120, 720, 960));
+      }
+    };
+
+    sampleNow();
+    const timer = window.setInterval(sampleNow, 400);
+    return () => window.clearInterval(timer);
+  }, [open, liveReady]);
+
   useEffect(() => {
     if (!recordingVideo) return;
     const t = window.setInterval(() => setRecordSec((s) => s + 1), 1000);
@@ -174,15 +285,33 @@ export function CameraViewfinderModal({
 
   if (!open) return null;
 
+  function advanceOrCloseAfterCapture(justCapturedId?: string) {
+    if (!justCapturedId || !targetSlots.length || !onSelectSlot) {
+      onClose();
+      return;
+    }
+    const nextCaptured = Array.from(new Set([...capturedSlotIds, justCapturedId]));
+    setCapturedSlotIds(nextCaptured);
+
+    const remainingOpen = targetSlots.find(
+      (s) => s.id !== justCapturedId && s.status !== 'filled' && !nextCaptured.includes(s.id),
+    );
+    if (remainingOpen) {
+      onSelectSlot(remainingOpen.id);
+    } else {
+      onClose();
+    }
+  }
+
   async function triggerShutter() {
+    const slotId = currentSlot?.id;
     if (mode === 'video') {
       if (recordingVideo) {
         setRecordingVideo(false);
         if (recorderRef.current && recorderRef.current.state !== 'inactive') {
           recorderRef.current.stop();
         } else {
-          // Fallback: save snapshot frame if MediaRecorder unavailable
-          await captureStillFrame('video-frame');
+          await captureStillFrame('video-frame', slotId);
         }
         return;
       }
@@ -198,7 +327,7 @@ export function CameraViewfinderModal({
           const file = new File([blob], `begehung-video-${Date.now()}.webm`, {
             type: blob.type || 'video/webm',
           });
-          onCaptureFiles([file]);
+          onCaptureFiles([file], slotId);
           onClose();
         };
         recorderRef.current = rec;
@@ -212,10 +341,10 @@ export function CameraViewfinderModal({
       return;
     }
 
-    await captureStillFrame('kamera');
+    await captureStillFrame(slotId || 'kamera', slotId);
   }
 
-  async function captureStillFrame(prefix: string) {
+  async function captureStillFrame(prefix: string, slotId?: string) {
     const outCanvas = document.createElement('canvas');
     if (liveReady && videoRef.current && videoRef.current.videoWidth > 0) {
       outCanvas.width = videoRef.current.videoWidth;
@@ -233,13 +362,20 @@ export function CameraViewfinderModal({
       outCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92),
     );
     if (!blob) return;
-    const file = new File([blob], `${prefix}-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    onCaptureFiles([file]);
-    onClose();
+    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const file = new File([blob], `${safePrefix}-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    onCaptureFiles([file], slotId);
+    advanceOrCloseAfterCapture(slotId);
   }
 
+  const liveBadgeText = liveQuality
+    ? liveQuality.status === 'good'
+      ? `Scharf & hell (${liveQuality.metrics.brightness})`
+      : liveQuality.summary
+    : 'Prüfe Licht & Fokus …';
+
   return (
-    <div className="ap-cam-overlay" role="dialog" aria-modal="true" aria-label="Kamera">
+    <div className="ap-cam-overlay" role="dialog" aria-modal="true" aria-label="Geführte Kamera">
       <div className="ap-cam-shell">
         {/* Top Bar inside Viewfinder */}
         <div className="ap-cam-topbar">
@@ -254,8 +390,12 @@ export function CameraViewfinderModal({
 
           <span className="ap-cam-target">
             {recordingVideo
-              ? `● 00:0${Math.min(recordSec, 9)}`
-              : targetLabel || 'Typenschild / Bauteil im Rahmen ausrichten'}
+              ? `● ${String(Math.floor(recordSec / 60)).padStart(2, '0')}:${String(recordSec % 60).padStart(2, '0')}`
+              : currentSlot
+                ? `${currentSlot.zoneLabel} · ${openPhotoSlotsCount > 0 ? `${openPhotoSlotsCount} offen` : 'Alle aufgenommen'}`
+                : targetLabel
+                  ? `${targetLabel} fotografieren`
+                  : 'Bauteil im Rahmen ausrichten'}
           </span>
 
           <label className="ap-cam-upload-btn" title="Vorhandene Datei auswählen">
@@ -267,7 +407,7 @@ export function CameraViewfinderModal({
               multiple
               onChange={(e) => {
                 if (e.target.files?.length) {
-                  onCaptureFiles(e.target.files);
+                  onCaptureFiles(e.target.files, currentSlot?.id);
                   onClose();
                 }
                 e.target.value = '';
@@ -276,7 +416,50 @@ export function CameraViewfinderModal({
           </label>
         </div>
 
-        {/* Live Viewfinder Stage + 4 Corner Brackets */}
+        {isOffline && (
+          <div
+            className="ap-cam-offline-banner"
+            role="status"
+            style={{
+              background: '#18181b',
+              color: '#d4d4d8',
+              fontSize: 12,
+              lineHeight: 1.3,
+              padding: '6px 16px',
+              textAlign: 'center',
+              borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            }}
+          >
+            Offline · Lokal gespeichert &amp; sofort geprüft
+          </div>
+        )}
+
+        {/* Guided Checklist Slot Strip directly inside Camera! */}
+        {targetSlots.length > 0 && (
+          <div className="ap-cam-slot-strip" role="tablist" aria-label="Zu fotografierende Punkte">
+            {targetSlots.map((slot) => {
+              const isSelected = currentSlot?.id === slot.id;
+              const isDone = slot.status === 'filled' || capturedSlotIds.includes(slot.id);
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`ap-cam-slot-chip ${isSelected ? 'active' : ''} ${isDone ? 'done' : ''}`}
+                  onClick={() => onSelectSlot?.(slot.id)}
+                >
+                  <span className="ap-cam-slot-dot" aria-hidden="true">
+                    {isDone ? <Check size={11} strokeWidth={2.8} /> : '○'}
+                  </span>
+                  <span>{slot.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Live Viewfinder Stage + Adaptive 4 Corner Brackets + Live Quality Pill */}
         <div className="ap-cam-stage">
           <video
             ref={videoRef}
@@ -289,16 +472,38 @@ export function CameraViewfinderModal({
             className={`ap-cam-fallback ${liveReady ? 'hidden' : ''}`}
           />
 
-          {/* White 4-Corner Scan Brackets (1:1 like Reference Photo) */}
-          <div className="ap-cam-frame" aria-hidden="true">
+          {/* Live 0 KB Offline Quality Indicator */}
+          <div
+            className={`ap-cam-live-quality ${liveQuality?.status === 'warn' ? 'warn' : 'ok'}`}
+            aria-live="polite"
+          >
+            <span className="ap-cam-quality-dot" aria-hidden="true" />
+            <span>{liveBadgeText}</span>
+          </div>
+
+          {/* Adaptive 4-Corner Scan Brackets (plate / tall / wide) */}
+          <div
+            className={`ap-cam-frame shape-${currentSlot?.frameShape ?? 'plate'}`}
+            aria-hidden="true"
+          >
             <span className="corner tl" />
             <span className="corner tr" />
             <span className="corner bl" />
             <span className="corner br" />
           </div>
+
+          {/* Calm 1-Line Shot Guidance inside Viewfinder */}
+          <div className="ap-cam-guide-banner">
+            <strong>
+              {currentSlot?.label ?? (targetLabel ? `${targetLabel} fotografieren` : 'Aufnahme')}
+            </strong>
+            <span>
+              {currentSlot?.hint ?? 'Bauteil ruhig und gut ausgeleuchtet im Rahmen ausrichten'}
+            </span>
+          </div>
         </div>
 
-        {/* Bottom Controls: Foto | Video Pill + Big Round White Shutter */}
+        {/* Bottom Controls: Foto | Video Pill + Big Round White Shutter + Done Shortcut */}
         <div className="ap-cam-controls">
           <div className="ap-cam-mode-pill" role="tablist" aria-label="Aufnahmemodus">
             <button
@@ -321,16 +526,22 @@ export function CameraViewfinderModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`ap-cam-shutter ${mode === 'video' ? 'video' : ''} ${recordingVideo ? 'recording' : ''}`}
-            onClick={() => void triggerShutter()}
-            aria-label={
-              mode === 'photo' ? 'Foto auslösen' : recordingVideo ? 'Stopp' : 'Video starten'
-            }
-          >
-            <span className="ap-cam-shutter-inner" />
-          </button>
+          <div className="ap-cam-shutter-row">
+            <span className="ap-cam-side-spacer" aria-hidden="true" />
+            <button
+              type="button"
+              className={`ap-cam-shutter ${mode === 'video' ? 'video' : ''} ${recordingVideo ? 'recording' : ''}`}
+              onClick={() => void triggerShutter()}
+              aria-label={
+                mode === 'photo' ? 'Foto auslösen' : recordingVideo ? 'Stopp' : 'Video starten'
+              }
+            >
+              <span className="ap-cam-shutter-inner" />
+            </button>
+            <button type="button" className="ap-cam-done-btn" onClick={onClose}>
+              Fertig
+            </button>
+          </div>
 
           <div className="ap-cam-homebar" aria-hidden="true" />
         </div>

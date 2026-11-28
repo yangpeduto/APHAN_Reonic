@@ -73,6 +73,7 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
   '/api/customer-request/verify': [30, 10 * 60_000],
   '/api/customer-request/upload': [20, 10 * 60_000],
   '/api/voice-note': [30, 10 * 60_000],
+  '/api/voice-live-turn': [120, 10 * 60_000],
   '/api/video-ingest': [10, 10 * 60_000],
   '/api/voice-warning': [30, 10 * 60_000],
 };
@@ -232,6 +233,91 @@ export function validateVideoIngestBody(body: Record<string, unknown>): {
 export function validateVoiceWarningBody(body: Record<string, unknown>): { text?: string } {
   const text = shortString(body.text, LIMITS.maxWarningChars, 'text');
   return { text };
+}
+
+export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
+  visitId: string;
+  audioBase64?: string;
+  mimeType?: string;
+  segmentText?: string;
+  startSeconds: number;
+  checklistItems: {
+    id: string;
+    label: string;
+    zoneId?: string;
+    status: 'filled' | 'missing' | 'conflict' | 'needs_human';
+    value: string[];
+    hasPhotoEvidence?: boolean;
+    photoProposal?: string;
+    humanEdited?: boolean;
+  }[];
+  recentSegments: { timestamp: string; speaker: string; text: string }[];
+} {
+  const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
+  const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
+  const rawMime = shortString(body.mimeType, 64, 'mimeType');
+  const mimeType = rawMime ? baseMimeType(rawMime) : undefined;
+  if (mimeType && !LIMITS.allowedAudioMime.test(mimeType)) {
+    throw new InputError('Nicht unterstütztes Audioformat.');
+  }
+  const segmentText = shortString(body.segmentText, LIMITS.maxSegmentChars, 'segmentText');
+  const rawSec = Number(body.startSeconds ?? 0);
+  const startSeconds = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0;
+
+  const rawItems = body.checklistItems ?? [];
+  if (!Array.isArray(rawItems) || rawItems.length > 100) {
+    throw new InputError('checklistItems muss eine Liste mit max. 100 Einträgen sein.');
+  }
+  const validStatuses = new Set(['filled', 'missing', 'conflict', 'needs_human']);
+  const checklistItems = rawItems.map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new InputError('Ungültiges Checklisten-Item.');
+    const r = raw as Record<string, unknown>;
+    const id = requiredString(r.id, LIMITS.maxIdChars, 'item.id');
+    const label = requiredString(r.label, LIMITS.maxLabelChars, 'item.label');
+    const statusRaw = String(r.status ?? 'missing');
+    const status = (validStatuses.has(statusRaw) ? statusRaw : 'missing') as
+      'filled' | 'missing' | 'conflict' | 'needs_human';
+    const value = Array.isArray(r.value)
+      ? r.value
+          .slice(0, 12)
+          .map((x) => String(x).slice(0, 240))
+          .filter(Boolean)
+      : [];
+    return {
+      id,
+      label,
+      zoneId: shortString(r.zoneId, 40, 'item.zoneId'),
+      status,
+      value,
+      hasPhotoEvidence: Boolean(r.hasPhotoEvidence),
+      photoProposal: shortString(r.photoProposal, 240, 'item.photoProposal'),
+      humanEdited: Boolean(r.humanEdited),
+    };
+  });
+
+  const rawRecent = body.recentSegments ?? [];
+  if (!Array.isArray(rawRecent) || rawRecent.length > 30) {
+    throw new InputError('recentSegments zu groß.');
+  }
+  const recentSegments = rawRecent.map((seg) => {
+    if (!seg || typeof seg !== 'object') throw new InputError('Ungültiges Kontext-Segment.');
+    const s = seg as Record<string, unknown>;
+    return {
+      timestamp: shortString(s.timestamp, 24, 'recent.timestamp') || '00:00',
+      speaker: shortString(s.speaker, 40, 'recent.speaker') || 'Sprecher',
+      text: requiredString(s.text, LIMITS.maxSegmentChars, 'recent.text'),
+    };
+  });
+
+  return {
+    visitId,
+    audioBase64,
+    mimeType,
+    segmentText,
+    startSeconds,
+    checklistItems,
+    recentSegments,
+  };
 }
 
 export function validateCustomerRequestBody(body: Record<string, unknown>): {
