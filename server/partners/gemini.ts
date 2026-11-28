@@ -8,26 +8,50 @@ export type GeminiInlinePart =
 
 export type ThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
 
+export type MediaResolution =
+  'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM' | 'MEDIA_RESOLUTION_HIGH';
+
 function extractJsonPayload(raw: string): unknown {
-  const trimmed = raw
+  let cleaned = raw
     .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
+    .replace(/^```(?:json)?/i, '')
     .trim();
-  return JSON.parse(trimmed);
+  if (cleaned.endsWith('```')) {
+    cleaned = cleaned.slice(0, -3).trim();
+  }
+  return JSON.parse(cleaned);
 }
+
+function enforceCacheCap(cacheDir: string, maxEntries = 300): void {
+  try {
+    const entries = fs.readdirSync(cacheDir);
+    if (entries.length <= maxEntries) return;
+    const toRemove = entries.slice(0, entries.length - maxEntries);
+    for (const f of toRemove) {
+      const p = path.resolve(cacheDir, f);
+      if (p.startsWith(cacheDir + path.sep)) {
+        fs.unlinkSync(p);
+      }
+    }
+  } catch {
+    // Non-critical cache housekeeping
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Multimodal Gemini 3/4 JSON client:
  * - Uses `thinkingConfig: { thinkingLevel }` (NEVER `thinkingBudget`, NEVER Gemini 2.5!)
- * - Header `x-goog-api-key`
- * - Filters `thought: true` parts before JSON parsing
- * - SHA-256 disk cache in `.cache/gemini/` so repeated runs don't burn quota
+ * - Supports `mediaResolution` with targeted fallback that preserves `thinkingConfig`
+ * - Retries transient Wi-Fi connect/503 errors quickly without starving fallback models
+ * - Fast incremental SHA-256 disk cache in `.cache/gemini/` (capped at 300 entries)
  */
 export async function generateGeminiJson<T>(params: {
   systemInstruction: string;
   parts: GeminiInlinePart[];
   thinkingLevel?: ThinkingLevel;
+  mediaResolution?: MediaResolution;
   responseJsonSchema?: Record<string, unknown>;
   timeoutMs?: number;
   useCache?: boolean;
@@ -38,16 +62,24 @@ export async function generateGeminiJson<T>(params: {
   }
 
   const thinkingLevel = params.thinkingLevel ?? 'LOW';
+  const mediaResolution = params.mediaResolution;
   const cacheEnabled = params.useCache !== false;
-  const cacheDir = path.join(process.cwd(), '.cache', 'gemini');
-  const hash = crypto
+  const cacheDir = path.resolve(process.cwd(), '.cache', 'gemini');
+
+  const hasher = crypto
     .createHash('sha256')
     .update(params.systemInstruction)
-    .update(thinkingLevel)
-    .update(JSON.stringify(params.parts))
-    .digest('hex')
-    .slice(0, 32);
-  const cacheFile = path.join(cacheDir, `${hash}.json`);
+    .update(`|t:${thinkingLevel}|m:${mediaResolution ?? 'DEFAULT'}|`);
+  for (const part of params.parts) {
+    if ('text' in part) {
+      hasher.update(part.text);
+    } else {
+      const d = part.inlineData.data;
+      hasher.update(`${part.inlineData.mimeType}:${d.length}:${d.slice(0, 128)}:${d.slice(-128)}`);
+    }
+  }
+  const hash = hasher.digest('hex').slice(0, 32);
+  const cacheFile = path.resolve(cacheDir, `${hash}.json`);
 
   if (cacheEnabled && fs.existsSync(cacheFile)) {
     try {
@@ -61,7 +93,9 @@ export async function generateGeminiJson<T>(params: {
     }
   }
 
+  const attemptTimeoutMs = params.timeoutMs ?? 18000;
   let lastErr: Error | null = null;
+
   for (const model of cfg.geminiModels) {
     if (/2\.5/i.test(model)) continue; // Hard rule: never use Gemini 2.5
 
@@ -72,73 +106,124 @@ export async function generateGeminiJson<T>(params: {
       ...(params.responseJsonSchema ? { responseJsonSchema: params.responseJsonSchema } : {}),
     };
 
-    try {
-      let res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': cfg.geminiKey,
-        },
-        signal: AbortSignal.timeout(params.timeoutMs ?? 28000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: params.systemInstruction }] },
-          contents: [{ role: 'user', parts: params.parts }],
-          generationConfig: {
-            ...baseGenConfig,
-            thinkingConfig: { thinkingLevel },
+    for (let retry = 0; retry < 2; retry++) {
+      try {
+        let res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cfg.geminiKey,
           },
-        }),
-      });
-
-      // Fallback without thinkingConfig if a fallback alias doesn't accept thinkingLevel
-      if (res.status === 400) {
-        const errBody = await res.text().catch(() => '');
-        if (/thinking/i.test(errBody)) {
-          res = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': cfg.geminiKey,
+          redirect: 'error',
+          signal: AbortSignal.timeout(attemptTimeoutMs),
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: params.systemInstruction }] },
+            contents: [{ role: 'user', parts: params.parts }],
+            generationConfig: {
+              ...baseGenConfig,
+              thinkingConfig: { thinkingLevel },
+              ...(mediaResolution ? { mediaResolution } : {}),
             },
-            signal: AbortSignal.timeout(params.timeoutMs ?? 28000),
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: params.systemInstruction }] },
-              contents: [{ role: 'user', parts: params.parts }],
-              generationConfig: baseGenConfig,
-            }),
-          });
-        } else {
-          lastErr = new Error(`Gemini ${model} HTTP 400: ${errBody.slice(0, 200)}`);
+          }),
+        });
+
+        // Targeted 400 fallback: preserve thinkingLevel if only mediaResolution was rejected!
+        if (res.status === 400) {
+          const errBody = await res.text().catch(() => '');
+          if (/mediaResolution|media_resolution/i.test(errBody) && !/thinking/i.test(errBody)) {
+            res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': cfg.geminiKey,
+              },
+              redirect: 'error',
+              signal: AbortSignal.timeout(attemptTimeoutMs),
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: params.systemInstruction }] },
+                contents: [{ role: 'user', parts: params.parts }],
+                generationConfig: {
+                  ...baseGenConfig,
+                  thinkingConfig: { thinkingLevel },
+                },
+              }),
+            });
+          } else if (/thinking/i.test(errBody) && thinkingLevel !== 'LOW') {
+            res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': cfg.geminiKey,
+              },
+              redirect: 'error',
+              signal: AbortSignal.timeout(attemptTimeoutMs),
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: params.systemInstruction }] },
+                contents: [{ role: 'user', parts: params.parts }],
+                generationConfig: {
+                  ...baseGenConfig,
+                  thinkingConfig: { thinkingLevel: 'LOW' },
+                  ...(mediaResolution ? { mediaResolution } : {}),
+                },
+              }),
+            });
+          } else if (/thinking/i.test(errBody)) {
+            res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': cfg.geminiKey,
+              },
+              redirect: 'error',
+              signal: AbortSignal.timeout(attemptTimeoutMs),
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: params.systemInstruction }] },
+                contents: [{ role: 'user', parts: params.parts }],
+                generationConfig: baseGenConfig,
+              }),
+            });
+          } else {
+            lastErr = new Error(`Gemini ${model} HTTP 400`);
+            break;
+          }
+        }
+
+        if ((res.status === 429 || res.status === 502 || res.status === 503) && retry === 0) {
+          await sleep(600);
+          continue;
+        }
+
+        if (!res.ok) {
+          lastErr = new Error(`Gemini ${model} HTTP ${res.status}`);
+          break;
+        }
+
+        const json = (await res.json()) as {
+          candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+        };
+        const text = (json.candidates?.[0]?.content?.parts ?? [])
+          .filter((p) => !p.thought)
+          .map((p) => p.text ?? '')
+          .join('');
+        if (!text.trim()) {
+          lastErr = new Error(`Gemini ${model} returned empty text`);
+          break;
+        }
+
+        const parsed = extractJsonPayload(text) as T;
+        if (cacheEnabled) {
+          fs.mkdirSync(cacheDir, { recursive: true });
+          enforceCacheCap(cacheDir, 300);
+          fs.writeFileSync(cacheFile, JSON.stringify({ data: parsed, modelUsed: model }));
+        }
+        return { data: parsed, modelUsed: model };
+      } catch (e) {
+        lastErr = e instanceof Error ? e : new Error(String(e));
+        if (retry === 0) {
+          await sleep(400);
           continue;
         }
       }
-
-      if (!res.ok) {
-        const body = (await res.text().catch(() => '')).slice(0, 200);
-        lastErr = new Error(`Gemini ${model} HTTP ${res.status}: ${body}`);
-        continue;
-      }
-
-      const json = (await res.json()) as {
-        candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
-      };
-      const text = (json.candidates?.[0]?.content?.parts ?? [])
-        .filter((p) => !p.thought)
-        .map((p) => p.text ?? '')
-        .join('');
-      if (!text.trim()) {
-        lastErr = new Error(`Gemini ${model} returned empty text`);
-        continue;
-      }
-
-      const parsed = extractJsonPayload(text) as T;
-      if (cacheEnabled) {
-        fs.mkdirSync(cacheDir, { recursive: true });
-        fs.writeFileSync(cacheFile, JSON.stringify({ data: parsed, modelUsed: model }));
-      }
-      return { data: parsed, modelUsed: model };
-    } catch (e) {
-      lastErr = e instanceof Error ? e : new Error(String(e));
     }
   }
   throw lastErr ?? new Error('All Gemini models failed');
@@ -152,7 +237,7 @@ export async function probeGeminiLive(): Promise<{ ok: boolean; model?: string; 
       systemInstruction: 'Return JSON {"status":"ok"}.',
       parts: [{ text: 'ping' }],
       thinkingLevel: 'LOW',
-      timeoutMs: 12000,
+      timeoutMs: 10000,
       useCache: false,
     });
     return {

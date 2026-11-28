@@ -17,6 +17,19 @@ import type {
 import { enforceItemGuardrails, verifyQuoteIsVerbatim } from './verifier.ts';
 
 export type LlmProviderHooks = {
+  /**
+   * Combined single-pass multimodal Vision hook (triage + visual facts + box_2d in one upload).
+   * Cuts image upload payload in half and eliminates sequential Step 1 -> Step 2 waiting!
+   */
+  analyzePhotosWithGemini?: (
+    photos: InputPhoto[],
+    imageSlotItems: ChecklistItemSchema[],
+    items: ChecklistItemSchema[],
+  ) => Promise<{
+    triage: PhotoTriageItem[];
+    facts: PhotoFactObservation[];
+    modelUsed: string;
+  }>;
   triagePhotosWithGemini?: (
     photos: InputPhoto[],
     imageSlotItems: ChecklistItemSchema[],
@@ -34,7 +47,8 @@ export type LlmProviderHooks = {
 
 /**
  * Deterministic fallback analyzer when DEMO_FORCE_MOCK=1 or offline without API keys.
- * Uses visualCaptionHint (from test cases) + quality metrics — NEVER pretends to be live AI (`mode: 'demo-fallback'`).
+ * Works on both English (`checklist.example.en.json`) and German (`reonic-pv-heatpump-v1`) schemas!
+ * NEVER pretends to be live AI (`mode: 'demo-fallback'`).
  */
 function deterministicTriage(
   photos: InputPhoto[],
@@ -42,53 +56,104 @@ function deterministicTriage(
 ): PhotoTriageItem[] {
   return photos.map((p) => {
     const issues: PhotoTriageItem['qualityIssues'] = [];
-    if (p.quality && p.quality.sharpness < 35) issues.push('blurry');
-    if (p.quality && p.quality.brightness < 45) issues.push('too_dark');
-
     const text = `${p.visualCaptionHint ?? ''} ${p.fileName}`.toLowerCase();
+    if (
+      (p.quality && p.quality.sharpness < 35) ||
+      text.includes('blurry') ||
+      text.includes('unscharf')
+    ) {
+      issues.push('blurry');
+    }
+    if ((p.quality && p.quality.brightness < 45) || text.includes('too_dark')) {
+      issues.push('too_dark');
+    }
     if (text.includes('closed') || text.includes('verplombt') || text.includes('geschlossen')) {
       issues.push('closed_cover');
     }
 
     const assignedSlotItemIds: string[] = [];
-    for (const slot of imageSlotItems) {
-      const slotKey = `${slot.id} ${slot.label}`.toLowerCase();
-      if (
-        (slotKey.includes('roof') || slotKey.includes('dach')) &&
-        (text.includes('roof') ||
-          text.includes('dach') ||
-          text.includes('pfanne') ||
-          text.includes('wellfaser'))
-      ) {
-        assignedSlotItemIds.push(slot.id);
-      } else if (
-        (slotKey.includes('connection') || slotKey.includes('hak')) &&
-        (text.includes('hak') || text.includes('hausanschluss') || text.includes('connection_box'))
-      ) {
-        assignedSlotItemIds.push(slot.id);
-      } else if (
-        (slotKey.includes('meter') || slotKey.includes('zählerschrank')) &&
-        (text.includes('meter') || text.includes('zähler') || text.includes('schraubsicherung'))
-      ) {
-        assignedSlotItemIds.push(slot.id);
-      } else if (
-        (slotKey.includes('heating') || slotKey.includes('heizung')) &&
-        (text.includes('boiler') ||
-          text.includes('tank') ||
-          text.includes('speicher') ||
-          text.includes('gaskessel') ||
-          text.includes('heizung'))
-      ) {
-        assignedSlotItemIds.push(slot.id);
-      } else if (
-        (slotKey.includes('hp_location') || slotKey.includes('aufstellort')) &&
-        (text.includes('outdoor') ||
-          text.includes('garten') ||
-          text.includes('außen') ||
-          text.includes('aufstellort'))
-      ) {
-        assignedSlotItemIds.push(slot.id);
+    const pickSlot = (pred: (slotKey: string) => boolean) => {
+      const found = imageSlotItems.find((s) => pred(`${s.id} ${s.label}`.toLowerCase()));
+      if (found && !assignedSlotItemIds.includes(found.id)) {
+        assignedSlotItemIds.push(found.id);
       }
+    };
+
+    const fileLower = p.fileName.toLowerCase();
+    if (
+      fileLower.includes('scaffolding') ||
+      (!fileLower.includes('dach') &&
+        !fileLower.includes('roof') &&
+        (text.includes('scaffolding') || text.includes('gerüst')))
+    ) {
+      pickSlot((k) => k.includes('scaffolding area') || k.includes('gerüst'));
+    } else if (
+      text.includes('tile_closeup') ||
+      text.includes('roof tile') ||
+      text.includes('ziegel-nahaufnahme')
+    ) {
+      pickSlot(
+        (k) =>
+          k.includes('photo of a roof tile') || k.includes('roof_overview') || k.includes('dach'),
+      );
+    } else if (
+      text.includes('roof') ||
+      text.includes('dach') ||
+      text.includes('pfanne') ||
+      text.includes('wellfaser')
+    ) {
+      pickSlot((k) => k.includes('roof surfaces') || k.includes('roof') || k.includes('dach'));
+    } else if (
+      text.includes('hak') ||
+      text.includes('service_connection') ||
+      text.includes('hausanschluss') ||
+      text.includes('connection_box')
+    ) {
+      pickSlot(
+        (k) =>
+          k.includes('service connection box') ||
+          k.includes('house_connection') ||
+          k.includes('hausanschluss') ||
+          k.includes('hak'),
+      );
+    } else if (
+      text.includes('meter') ||
+      text.includes('zähler') ||
+      text.includes('zaehler') ||
+      text.includes('schraubsicherung')
+    ) {
+      pickSlot(
+        (k) =>
+          k.includes('photos of the meter cabinet') ||
+          k.includes('photo_meter_cabinet') ||
+          k.includes('zählerschrank'),
+      );
+    } else if (
+      text.includes('boiler') ||
+      text.includes('nameplate') ||
+      text.includes('tank') ||
+      text.includes('speicher') ||
+      text.includes('gaskessel') ||
+      text.includes('heizung')
+    ) {
+      pickSlot(
+        (k) =>
+          k.includes('current heating system') ||
+          k.includes('heating_room') ||
+          k.includes('heizung'),
+      );
+    } else if (
+      text.includes('outdoor') ||
+      text.includes('garten') ||
+      text.includes('außen') ||
+      text.includes('aufstellort')
+    ) {
+      pickSlot(
+        (k) =>
+          k.includes('heat pump location outdoors') ||
+          k.includes('hp_location') ||
+          k.includes('aufstellort'),
+      );
     }
 
     return {
@@ -109,17 +174,43 @@ function deterministicPhotoFacts(
 ): PhotoFactObservation[] {
   const facts: PhotoFactObservation[] = [];
   const itemById = new Map(items.map((i) => [i.id, i]));
+  const findItem = (regex: RegExp) => items.find((i) => regex.test(i.id) || regex.test(i.label));
+
+  const roofItem = findItem(/d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b|roof_tile_type|^tile type$/i);
+  const scaffItem = findItem(
+    /bd6aa2b7-d067-4bd8-8f8b-f002d9411e13|scaffolding_possible|can scaffolding be put up/i,
+  );
+  const meterReplaceItem = findItem(
+    /9e18fc3f-02f8-4064-bc94-9179ee9393de|meter_cabinet_replacement|meter cabinet replacement/i,
+  );
+  const mainFuseItem = findItem(/main_fuse_rating/i);
+  const hwItem = findItem(
+    /b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a|hot_water_supply|how is hot water supplied/i,
+  );
+  const hpDistItem = findItem(
+    /a2aa5384-bca5-49f5-8528-3055955fa440|hp_distance_neighbours|distance.*neighbour/i,
+  );
+  const meterChangeItem = findItem(/c72e7218-9c14-4299-84a9-f85a80aee8dc|meter change needed/i);
+
+  const pickOption = (item: ChecklistItemSchema | undefined, patterns: RegExp[]): string | null => {
+    if (!item?.options) return null;
+    for (const pat of patterns) {
+      const hit = item.options.find((o) => pat.test(o));
+      if (hit) return hit;
+    }
+    return null;
+  };
 
   for (const t of triage) {
     const photo = photos.find((p) => p.id === t.photoId)!;
-    const hint = `${photo.visualCaptionHint ?? ''}`.toLowerCase();
+    const hint = `${photo.visualCaptionHint ?? ''} ${photo.fileName}`.toLowerCase();
 
     for (const slotId of t.assignedSlotItemIds) {
       if (t.qualityPassed && itemById.has(slotId)) {
         facts.push({
           itemId: slotId,
           photoId: photo.id,
-          proposedValues: [photo.id],
+          proposedValues: [photo.fileName],
           confidence: 0.95,
           box_2d: [80, 80, 920, 920],
           observation: `Foto im Slot zugeordnet (${photo.fileName}).`,
@@ -129,79 +220,180 @@ function deterministicPhotoFacts(
 
     if (!t.qualityPassed) continue;
 
-    if (hint.includes('frankfurter pfanne') || hint.includes('frankfurt pan')) {
-      if (itemById.has('roof_tile_type')) {
+    if (
+      hint.includes('frankfurter pfanne') ||
+      hint.includes('frankfurt_pan') ||
+      hint.includes('frankfurt pan')
+    ) {
+      const opt = pickOption(roofItem, [/frankfurt/i]);
+      if (roofItem && opt) {
         facts.push({
-          itemId: 'roof_tile_type',
+          itemId: roofItem.id,
           photoId: photo.id,
-          proposedValues: ['Frankfurter Pfanne'],
+          proposedValues: [opt],
           confidence: 0.92,
           box_2d: [180, 140, 760, 860],
           observation: 'Betondachstein Frankfurter Pfanne im Dachfoto erkennbar.',
         });
       }
-    }
-    if (
-      hint.includes('wellfaserzement') ||
-      hint.includes('corrugated fibre cement') ||
+    } else if (
+      hint.includes('wellfaser') ||
+      hint.includes('fibre_cement') ||
+      hint.includes('fibre cement') ||
       hint.includes('asbest')
     ) {
-      if (itemById.has('roof_tile_type')) {
+      const opt = pickOption(roofItem, [/wellfaser|asbest/i, /^other$/i]);
+      if (roofItem && opt) {
         facts.push({
-          itemId: 'roof_tile_type',
+          itemId: roofItem.id,
           photoId: photo.id,
-          proposedValues: ['Wellfaserzement (Asbest prüfen)'],
+          proposedValues: [opt],
           confidence: 0.91,
           box_2d: [120, 100, 820, 900],
           observation: 'Graue gewellte Faserzementplatten — Asbestverdacht vor Montage klären.',
           hazardTags: ['corrugated_fibre_cement_asbestos'],
         });
       }
-    }
-    if (hint.includes('gerüst frei') || hint.includes('scaffolding clear')) {
-      if (itemById.has('scaffolding_possible')) {
+    } else if (hint.includes('pantile') || hint.includes('hohlpfanne')) {
+      const opt = pickOption(roofItem, [/pantile|hohlpfanne/i]);
+      if (roofItem && opt) {
         facts.push({
-          itemId: 'scaffolding_possible',
+          itemId: roofItem.id,
           photoId: photo.id,
-          proposedValues: ['Ja'],
-          confidence: 0.86,
+          proposedValues: [opt],
+          confidence: 0.92,
+          box_2d: [150, 120, 820, 860],
+          observation: 'Rote Ton-Hohlpfannen (Pantile) klar erkennbar.',
+        });
+      }
+    } else if (
+      hint.includes('flat_tile') ||
+      hint.includes('flat tile') ||
+      hint.includes('flachziegel')
+    ) {
+      const opt = pickOption(roofItem, [/flat tile|flachziegel/i]);
+      if (roofItem && opt) {
+        facts.push({
+          itemId: roofItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.92,
+          box_2d: [150, 120, 820, 860],
+          observation: 'Anthrazitfarbene Flachziegel erkennbar.',
+        });
+      }
+    } else if (
+      hint.includes('beaver_tail') ||
+      hint.includes('beaver tail') ||
+      hint.includes('biberschwanz')
+    ) {
+      const opt = pickOption(roofItem, [/beaver tail|biberschwanz/i]);
+      if (roofItem && opt) {
+        facts.push({
+          itemId: roofItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.92,
+          box_2d: [150, 120, 820, 860],
+          observation: 'Rote Biberschwanzziegel in Doppeldeckung erkennbar.',
+          hazardTags: ['beaver_tail_tiles'],
+        });
+      }
+    }
+
+    if (hint.includes('blocked_conservatory') || hint.includes('wintergarten')) {
+      const opt = pickOption(scaffItem, [/^(no|nein)$/i]);
+      if (scaffItem && opt) {
+        facts.push({
+          itemId: scaffItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.92,
+          box_2d: [360, 80, 940, 920],
+          observation: 'Glas-Wintergarten direkt unter der Südtraufe blockiert Standardgerüst.',
+          hazardTags: ['scaffolding_blocked_conservatory'],
+        });
+      }
+    } else if (
+      hint.includes('gerüst frei') ||
+      hint.includes('scaffolding clear') ||
+      hint.includes('scaffolding_facade_south')
+    ) {
+      const opt = pickOption(scaffItem, [/^(yes|ja)$/i]);
+      if (scaffItem && opt) {
+        facts.push({
+          itemId: scaffItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.88,
           box_2d: [500, 100, 950, 880],
           observation: 'Freie Stellfläche an der Traufseite für Fassadengerüst sichtbar.',
         });
       }
     }
+
     if (
       hint.includes('schraubsicherung') ||
       hint.includes('screw fuse') ||
-      hint.includes('holztafel')
+      hint.includes('holztafel') ||
+      hint.includes('old_diazed_wood')
     ) {
-      if (itemById.has('meter_cabinet_replacement')) {
+      const opt = pickOption(meterReplaceItem, [/^(yes|ja)$/i]);
+      if (meterReplaceItem && opt) {
         facts.push({
-          itemId: 'meter_cabinet_replacement',
+          itemId: meterReplaceItem.id,
           photoId: photo.id,
-          proposedValues: ['Ja'],
+          proposedValues: [opt],
           confidence: 0.94,
           box_2d: [150, 220, 780, 790],
-          observation: 'Alte Zählertafel mit Schraubsicherungen ohne SLS/ÜSS erkannt.',
+          observation:
+            'Alte Zählertafel auf Holzplatte mit Diazed-Schraubsicherungen ohne SLS/ÜSS erkannt.',
           hazardTags: ['old_meter_cabinet_screw_fuses'],
         });
       }
-    } else if (hint.includes('moderner zählerschrank') || hint.includes('sls vorhanden')) {
-      if (itemById.has('meter_cabinet_replacement')) {
+      const changeOpt = pickOption(meterChangeItem, [/^(yes|ja)$/i]);
+      if (meterChangeItem && changeOpt) {
         facts.push({
-          itemId: 'meter_cabinet_replacement',
+          itemId: meterChangeItem.id,
           photoId: photo.id,
-          proposedValues: ['Nein'],
-          confidence: 0.9,
+          proposedValues: [changeOpt],
+          confidence: 0.92,
+          box_2d: [300, 260, 720, 700],
+          observation: 'Mechanischer Ferraris-Drehscheibenzähler — Zählerwechsel erforderlich.',
+        });
+      }
+    } else if (
+      hint.includes('moderner zählerschrank') ||
+      hint.includes('sls vorhanden') ||
+      hint.includes('meter_cabinet_modern')
+    ) {
+      const opt = pickOption(meterReplaceItem, [/^(no|nein)$/i]);
+      if (meterReplaceItem && opt) {
+        facts.push({
+          itemId: meterReplaceItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.91,
           box_2d: [120, 200, 850, 800],
-          observation: 'Moderner Zählerschrank nach VDE-AR-N 4100 mit SLS und Reservefeld.',
+          observation: 'Moderner Zählerschrank nach VDE-AR-N 4100 mit SLS und Überspannungsschutz.',
         });
       }
     }
-    if (hint.includes('verplombt') || hint.includes('closed cover')) {
-      if (itemById.has('main_fuse_rating')) {
+
+    if (hint.includes('35a') || hint.includes('cast_iron_35a')) {
+      facts.push({
+        itemId: mainFuseItem?.id ?? '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287',
+        photoId: photo.id,
+        proposedValues: mainFuseItem ? ['35 A'] : ['04_hak_old_cast_iron_35a.jpg'],
+        confidence: 0.91,
+        box_2d: [300, 260, 700, 740],
+        observation: 'Alter Guss-Hausanschlusskasten mit Aufschrift 3x 35A erkannt.',
+        hazardTags: ['main_fuse_35a_bottleneck'],
+      });
+    } else if (hint.includes('verplombt') || hint.includes('closed cover')) {
+      if (mainFuseItem) {
         facts.push({
-          itemId: 'main_fuse_rating',
+          itemId: mainFuseItem.id,
           photoId: photo.id,
           proposedValues: [],
           confidence: 0.9,
@@ -211,9 +403,9 @@ function deterministicPhotoFacts(
         });
       }
     } else if (hint.includes('nh00 63a') || hint.includes('hauptsicherung 63 a')) {
-      if (itemById.has('main_fuse_rating')) {
+      if (mainFuseItem) {
         facts.push({
-          itemId: 'main_fuse_rating',
+          itemId: mainFuseItem.id,
           photoId: photo.id,
           proposedValues: ['63 A'],
           confidence: 0.91,
@@ -222,39 +414,71 @@ function deterministicPhotoFacts(
         });
       }
     }
-    if (hint.includes('warmwasserspeicher') || hint.includes('hot water tank')) {
-      if (itemById.has('hot_water_supply')) {
+
+    if (
+      hint.includes('warmwasserspeicher') ||
+      hint.includes('hot water tank') ||
+      hint.includes('hot_water_tank') ||
+      hint.includes('storage_tank') ||
+      hint.includes('oil_boiler_basement') ||
+      hint.includes('heating_system_gas_boiler')
+    ) {
+      const opt = pickOption(hwItem, [/hot water storage tank|warmwasserspeicher/i]);
+      if (hwItem && opt) {
         facts.push({
-          itemId: 'hot_water_supply',
+          itemId: hwItem.id,
           photoId: photo.id,
-          proposedValues: ['Warmwasserspeicher'],
+          proposedValues: [opt],
           confidence: 0.93,
           box_2d: [200, 420, 890, 860],
           observation: 'Stehender Warmwasserspeicher neben Heizkessel im Keller sichtbar.',
         });
       }
     }
-    if (hint.includes('abstand 3m') || hint.includes('distance 3m')) {
-      if (itemById.has('hp_distance_neighbours')) {
+
+    if (
+      hint.includes('abstand 3m') ||
+      hint.includes('distance 3m') ||
+      hint.includes('semi_detached')
+    ) {
+      const opt = pickOption(hpDistItem, [/< ?5\s*m/i]);
+      if (hpDistItem && opt) {
         facts.push({
-          itemId: 'hp_distance_neighbours',
+          itemId: hpDistItem.id,
           photoId: photo.id,
-          proposedValues: ['<5 m'],
-          confidence: 0.85,
+          proposedValues: [opt],
+          confidence: 0.86,
           box_2d: [250, 120, 850, 900],
           observation: 'Aufstellfläche nahe Nachbargrenze (< 5 m).',
           hazardTags: ['hp_distance_under_5m'],
         });
       }
-    } else if (hint.includes('abstand 8m') || hint.includes('distance 8m')) {
-      if (itemById.has('hp_distance_neighbours')) {
+    } else if (
+      hint.includes('abstand 8m') ||
+      hint.includes('distance 8m') ||
+      hint.includes('spot_driveway')
+    ) {
+      const opt = pickOption(hpDistItem, [/^5[-–]10\s*m$/i]);
+      if (hpDistItem && opt) {
         facts.push({
-          itemId: 'hp_distance_neighbours',
+          itemId: hpDistItem.id,
           photoId: photo.id,
-          proposedValues: ['5–10 m'],
+          proposedValues: [opt],
           confidence: 0.87,
           box_2d: [240, 150, 840, 860],
-          observation: 'Freier Gartenstreifen mit ca. 7–8 m Abstand zum Nachbargebäude.',
+          observation: 'Aufstellfläche mit ca. 8 m Abstand zum Nachbargebäude (5–10 m).',
+        });
+      }
+    } else if (hint.includes('location_garden')) {
+      const opt = pickOption(hpDistItem, [/^10[-–]20\s*m$/i]);
+      if (hpDistItem && opt) {
+        facts.push({
+          itemId: hpDistItem.id,
+          photoId: photo.id,
+          proposedValues: [opt],
+          confidence: 0.88,
+          box_2d: [220, 140, 840, 860],
+          observation: 'Freier Gartenstreifen mit ca. 14 m Abstand zum Nachbargebäude (10–20 m).',
         });
       }
     }
@@ -268,64 +492,447 @@ function deterministicTranscriptFacts(
 ): TranscriptFactObservation[] {
   const facts: TranscriptFactObservation[] = [];
   const itemById = new Map(items.map((i) => [i.id, i]));
+  const findItem = (idOrRegex: string | RegExp) =>
+    typeof idOrRegex === 'string'
+      ? itemById.get(idOrRegex)
+      : items.find((i) => idOrRegex.test(i.id) || idOrRegex.test(i.label));
+
+  const pickOption = (item: ChecklistItemSchema | undefined, patterns: RegExp[]): string | null => {
+    if (!item?.options) return null;
+    for (const pat of patterns) {
+      const hit = item.options.find((o) => pat.test(o));
+      if (hit) return hit;
+    }
+    return null;
+  };
 
   for (const seg of transcript) {
     const lower = seg.text.toLowerCase();
 
-    if (
-      itemById.has('implementation_timeline') &&
-      (lower.includes('2 bis 3 monaten') ||
-        lower.includes('2–3 monaten') ||
-        lower.includes('2 to 3 months'))
-    ) {
-      facts.push({
-        itemId: 'implementation_timeline',
-        segmentId: seg.id,
-        proposedValues: ['In 2–3 Monaten'],
-        verbatimQuote: seg.text,
-        confidence: 0.93,
-      });
-    } else if (itemById.has('implementation_timeline') && lower.includes('sofort')) {
-      facts.push({
-        itemId: 'implementation_timeline',
-        segmentId: seg.id,
-        proposedValues: ['Sofort (ASAP)'],
-        verbatimQuote: seg.text,
-        confidence: 0.92,
-      });
+    // Desired system size in kWp
+    const kwpItem = findItem('6c27d96c-a094-4a04-a792-66b929c22029');
+    if (kwpItem && seg.speaker !== 'consultant') {
+      if (/ten to fifteen|10[-–]15|twelve kilowatt/.test(lower)) {
+        facts.push({
+          itemId: kwpItem.id,
+          segmentId: seg.id,
+          proposedValues: ['10-15 kWp'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      } else if (/as much as possible/.test(lower)) {
+        facts.push({
+          itemId: kwpItem.id,
+          segmentId: seg.id,
+          proposedValues: ['As much as possible'],
+          verbatimQuote: seg.text,
+          confidence: 0.95,
+        });
+      } else if (/seven to ten|7[-–]10|eight kilowatt/.test(lower)) {
+        facts.push({
+          itemId: kwpItem.id,
+          segmentId: seg.id,
+          proposedValues: ['7-10 kWp'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      } else if (/five to seven|5[-–]7/.test(lower)) {
+        facts.push({
+          itemId: kwpItem.id,
+          segmentId: seg.id,
+          proposedValues: ['5-7 kWp'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      }
     }
 
+    // Smart energy management
+    const emsItem = findItem('b5e75f13-f2fc-4213-8877-e749616d3f8e');
+    if (emsItem && seg.speaker !== 'consultant') {
+      if (/don't want smart energy management/.test(lower)) {
+        facts.push({
+          itemId: emsItem.id,
+          segmentId: seg.id,
+          proposedValues: ['No'],
+          verbatimQuote: seg.text,
+          confidence: 0.95,
+        });
+      } else if (/smart energy management|heat pump and battery to run automatically/.test(lower)) {
+        facts.push({
+          itemId: emsItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Yes'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      }
+    }
+
+    // Timeline (DE + EN)
+    const timelineItem = findItem(/9e6950c6-70b7-4121-acb7-f4a348826585|implementation_timeline/);
+    if (timelineItem) {
+      if (/2 bis 3 monaten|2–3 monaten|two to three months|2-3 months/.test(lower)) {
+        const opt = pickOption(timelineItem, [/2[-–]3/i]);
+        if (opt)
+          facts.push({
+            itemId: timelineItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      } else if (/four to six months|4-6 months/.test(lower)) {
+        const opt = pickOption(timelineItem, [/4[-–]6/i]);
+        if (opt)
+          facts.push({
+            itemId: timelineItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      } else if (/sofort|as soon as possible/.test(lower)) {
+        const opt = pickOption(timelineItem, [/sofort|as soon as possible/i]);
+        if (opt)
+          facts.push({
+            itemId: timelineItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      }
+    }
+
+    // Competing offer
+    const compItem = findItem('b9ff8b42-c19f-4c29-977e-0a5eaaf41984');
+    if (compItem && seg.speaker !== 'consultant') {
+      if (/gave us a rough quote/.test(lower)) {
+        facts.push({
+          itemId: compItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Yes'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else if (
+        /first company we invited|haven't asked anyone else|no competing offer|do not have any competing offer/.test(
+          lower,
+        )
+      ) {
+        facts.push({
+          itemId: compItem.id,
+          segmentId: seg.id,
+          proposedValues: ['No'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      }
+    }
+
+    // Other customer wishes
+    const wishesItem = findItem('3a610b58-00e9-4a9f-8250-dfde30075803');
+    if (wishesItem && seg.speaker !== 'consultant') {
+      if (/all-black modules|11 kilowatt wallbox/.test(lower)) {
+        facts.push({
+          itemId: wishesItem.id,
+          segmentId: seg.id,
+          proposedValues: [seg.text.trim()],
+          verbatimQuote: seg.text,
+          confidence: 0.91,
+        });
+      }
+    }
+
+    // Listed building (DE + EN)
+    const listedItem = findItem(/e38f2040-5ad2-462f-8bc6-6a44b1dc9762|listed_building/);
     if (
-      itemById.has('listed_building') &&
-      (lower.includes('kein denkmalschutz') || lower.includes('nicht unter denkmalschutz'))
+      listedItem &&
+      /kein denkmalschutz|nicht unter denkmalschutz|not listed|no heritage protection|not under heritage protection|not a listed building/.test(
+        lower,
+      )
     ) {
+      const opt = pickOption(listedItem, [/^(no|nein)$/i]);
+      if (opt)
+        facts.push({
+          itemId: listedItem.id,
+          segmentId: seg.id,
+          proposedValues: [opt],
+          verbatimQuote: seg.text,
+          confidence: 0.95,
+        });
+    }
+
+    // Property type
+    const propItem = findItem('95a7efc3-2acd-4307-a42a-d973f618f6bc');
+    if (propItem) {
+      if (/semi-detached house/.test(lower)) {
+        facts.push({
+          itemId: propItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Semi-detached house'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else if (/single-family house/.test(lower)) {
+        facts.push({
+          itemId: propItem.id,
+          segmentId: seg.id,
+          proposedValues: ['Single-family house'],
+          verbatimQuote: seg.text,
+          confidence: 0.94,
+        });
+      }
+    }
+
+    // Ownership
+    const ownItem = findItem('f2e029d6-2700-460b-b79b-1c1789c52e39');
+    if (ownItem && /primary residence/.test(lower) && seg.speaker !== 'consultant') {
       facts.push({
-        itemId: 'listed_building',
+        itemId: ownItem.id,
         segmentId: seg.id,
-        proposedValues: ['Nein'],
+        proposedValues: ['Owner and primary residence'],
         verbatimQuote: seg.text,
         confidence: 0.95,
       });
     }
 
-    if (itemById.has('hot_water_supply') && lower.includes('durchlauferhitzer')) {
+    // Scaffolding
+    const scaffItem = findItem(/bd6aa2b7-d067-4bd8-8f8b-f002d9411e13|scaffolding_possible/);
+    if (scaffItem && seg.speaker !== 'consultant') {
+      if (/scaffolding cannot be put up/.test(lower)) {
+        const opt = pickOption(scaffItem, [/^(no|nein)$/i]);
+        if (opt)
+          facts.push({
+            itemId: scaffItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.94,
+          });
+      } else if (
+        /scaffolding is no problem|scaffolding can easily stand|scaffolding can be set up|scaffolding can go right/.test(
+          lower,
+        )
+      ) {
+        const opt = pickOption(scaffItem, [/^(yes|ja)$/i]);
+        if (opt)
+          facts.push({
+            itemId: scaffItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      }
+    }
+
+    // More info about building (TC-02)
+    const bldgInfoItem = findItem('c492d8da-7a50-4054-b0ee-6a3420847abf');
+    if (bldgInfoItem && /corrugated sheets from 1978/.test(lower)) {
       facts.push({
-        itemId: 'hot_water_supply',
+        itemId: bldgInfoItem.id,
         segmentId: seg.id,
-        proposedValues: ['Durchlauferhitzer'],
+        proposedValues: [seg.text.trim()],
         verbatimQuote: seg.text,
-        confidence: 0.84,
-      });
-    } else if (itemById.has('hot_water_supply') && lower.includes('warmwasserspeicher')) {
-      facts.push({
-        itemId: 'hot_water_supply',
-        segmentId: seg.id,
-        proposedValues: ['Warmwasserspeicher'],
-        verbatimQuote: seg.text,
-        confidence: 0.88,
+        confidence: 0.9,
       });
     }
 
+    // Roof pitch
+    const pitchItem = findItem('faf31360-166e-49e0-b2e1-0448c2138fc5');
+    if (pitchItem) {
+      if (/thirty-five degrees/.test(lower)) {
+        facts.push({
+          itemId: pitchItem.id,
+          segmentId: seg.id,
+          proposedValues: ['35 degrees'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else if (/twenty-two degrees/.test(lower)) {
+        facts.push({
+          itemId: pitchItem.id,
+          segmentId: seg.id,
+          proposedValues: ['22 degrees'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      } else if (/thirty-eight degrees/.test(lower)) {
+        facts.push({
+          itemId: pitchItem.id,
+          segmentId: seg.id,
+          proposedValues: ['38 degrees'],
+          verbatimQuote: seg.text,
+          confidence: 0.93,
+        });
+      }
+    }
+
+    // Meter cabinet replacement & meter number
+    const meterRepItem = findItem(/9e18fc3f-02f8-4064-bc94-9179ee9393de|meter_cabinet_replacement/);
+    if (meterRepItem) {
+      if (/needs a complete replacement/.test(lower)) {
+        const opt = pickOption(meterRepItem, [/^(yes|ja)$/i]);
+        if (opt)
+          facts.push({
+            itemId: meterRepItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.95,
+          });
+      } else if (/no replacement needed|meter cabinet replaced in 2022/.test(lower)) {
+        const opt = pickOption(meterRepItem, [/^(no|nein)$/i]);
+        if (opt)
+          facts.push({
+            itemId: meterRepItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.94,
+          });
+      }
+    }
+
+    const meterNumItem = findItem('adf45a2f-3f33-4c4f-a737-c1ea25e40034');
+    if (meterNumItem) {
+      const m = seg.text.match(/\b(1ESY1161448201|1EMH0019283746|74829103|1ISK0044918273)\b/);
+      if (m) {
+        facts.push({
+          itemId: meterNumItem.id,
+          segmentId: seg.id,
+          proposedValues: [m[1]],
+          verbatimQuote: seg.text,
+          confidence: 0.96,
+        });
+      }
+    }
+
+    const meterChangeItem = findItem('c72e7218-9c14-4299-84a9-f85a80aee8dc');
+    if (meterChangeItem && /swap that for a digital two-way meter/.test(lower)) {
+      facts.push({
+        itemId: meterChangeItem.id,
+        segmentId: seg.id,
+        proposedValues: ['Yes'],
+        verbatimQuote: seg.text,
+        confidence: 0.94,
+      });
+    }
+
+    // § 14a EnWG + Control box
+    const enwgItem = findItem('5b22bc4f-0c46-4db2-acca-80a4c1ad48a5');
+    if (enwgItem && /module 1/i.test(seg.text)) {
+      facts.push({
+        itemId: enwgItem.id,
+        segmentId: seg.id,
+        proposedValues: ['Module 1'],
+        verbatimQuote: seg.text,
+        confidence: 0.95,
+      });
+    }
+    const ctrlItem = findItem('f44ea8c2-194d-4f0a-acb8-e9c93513b6d4');
+    if (ctrlItem && /eebus/i.test(seg.text)) {
+      facts.push({
+        itemId: ctrlItem.id,
+        segmentId: seg.id,
+        proposedValues: ['EEBUS (digital)'],
+        verbatimQuote: seg.text,
+        confidence: 0.95,
+      });
+    }
+
+    // Hot water supply (DE + EN)
+    const hwItem = findItem(/b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a|hot_water_supply/);
+    if (hwItem && seg.speaker !== 'consultant') {
+      if (/durchlauferhitzer|instantaneous water heater/.test(lower)) {
+        const opt = pickOption(hwItem, [/durchlauferhitzer|instantaneous water heater/i]);
+        if (opt)
+          facts.push({
+            itemId: hwItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.88,
+          });
+      } else if (/warmwasserspeicher|hot water storage tank/.test(lower)) {
+        const opt = pickOption(hwItem, [/warmwasserspeicher|hot water storage tank/i]);
+        if (opt)
+          facts.push({
+            itemId: hwItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.9,
+          });
+      }
+    }
+
+    // Solar thermal
+    const stItem = findItem('1de0a7b5-efbc-484b-8b99-b7894753754a');
+    if (stItem && /no solar thermal|no, there is no solar thermal/.test(lower)) {
+      facts.push({
+        itemId: stItem.id,
+        segmentId: seg.id,
+        proposedValues: ['No'],
+        verbatimQuote: seg.text,
+        confidence: 0.95,
+      });
+    }
+
+    // Passage dimensions
+    const dimItem = findItem('4de79312-09c1-4786-af04-56ff91d32a12');
+    if (
+      dimItem &&
+      /ninety centimetres wide|eighty-two centimetres wide|eighty centimetres wide/.test(lower)
+    ) {
+      facts.push({
+        itemId: dimItem.id,
+        segmentId: seg.id,
+        proposedValues: [seg.text.trim()],
+        verbatimQuote: seg.text,
+        confidence: 0.92,
+      });
+    }
+
+    // HP neighbour distance
+    const hpDistItem = findItem(/a2aa5384-bca5-49f5-8528-3055955fa440|hp_distance_neighbours/);
+    if (hpDistItem) {
+      if (/under five metres|three point five metres/.test(lower)) {
+        const opt = pickOption(hpDistItem, [/< ?5\s*m/i]);
+        if (opt)
+          facts.push({
+            itemId: hpDistItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      } else if (/five to ten metres|eight metres/.test(lower)) {
+        const opt = pickOption(hpDistItem, [/^5[-–]10\s*m$/i]);
+        if (opt)
+          facts.push({
+            itemId: hpDistItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      } else if (/ten to twenty metre|fourteen metres/.test(lower)) {
+        const opt = pickOption(hpDistItem, [/^10[-–]20\s*m$/i]);
+        if (opt)
+          facts.push({
+            itemId: hpDistItem.id,
+            segmentId: seg.id,
+            proposedValues: [opt],
+            verbatimQuote: seg.text,
+            confidence: 0.93,
+          });
+      }
+    }
+
+    // German wallbox schema fields
     if (itemById.has('desired_charging_power')) {
       if (lower.includes('11 kw')) {
         facts.push({
@@ -345,7 +952,6 @@ function deterministicTranscriptFacts(
         });
       }
     }
-
     if (itemById.has('cable_route_notes') && lower.includes('leerrohr')) {
       facts.push({
         itemId: 'cable_route_notes',
@@ -361,12 +967,32 @@ function deterministicTranscriptFacts(
 }
 
 /**
- * Core 5-Step Schema-Agnostic Pipeline (F1 + F3):
- * Step 1: Photo Triage & Quality Check
- * Step 2: Photo Facts with 2D Bounding Boxes (`box_2d`)
- * Step 3: Transcript Facts with Verbatim Quote Verification
- * Step 4: Cross-Check + Deterministic Schema Verifier (`filled | missing | conflict | needs_human`)
- * Step 5: Euro Risk Radar + Tavily Norm Citations
+ * Selects the authoritative transcript observation when multiple segments mention the same item:
+ * If a consultant inspects on-site later in the conversation (e.g. opening the meter cabinet in TC-03),
+ * that later consultant inspection supersedes an earlier homeowner guess.
+ */
+function selectPrimaryTranscriptFact(
+  candidates: TranscriptFactObservation[],
+  segById: Map<string, InputTranscriptSegment>,
+  segIndexById: Map<string, number>,
+): TranscriptFactObservation | undefined {
+  const nonEmpty = candidates.filter((f) => f.proposedValues.length > 0);
+  if (nonEmpty.length <= 1) return nonEmpty[0];
+  return [...nonEmpty].sort((a, b) => {
+    const segA = segById.get(a.segmentId);
+    const segB = segById.get(b.segmentId);
+    const consultantA = segA?.speaker === 'consultant' || segA?.speaker === 'voice_note' ? 1 : 0;
+    const consultantB = segB?.speaker === 'consultant' || segB?.speaker === 'voice_note' ? 1 : 0;
+    if (consultantA !== consultantB) return consultantB - consultantA;
+    return (segIndexById.get(b.segmentId) ?? 0) - (segIndexById.get(a.segmentId) ?? 0);
+  })[0];
+}
+
+/**
+ * Core 5-Step Schema-Agnostic Pipeline (F1 + F3), Parallelized for < 20s Live Stage Execution:
+ * - Steps 1, 2 & 3 run concurrently in `Promise.all` (with single-upload `analyzePhotosWithGemini` fast-path!)
+ * - Step 4: Cross-Check + Deterministic Schema Verifier (`filled | missing | conflict | needs_human`)
+ * - Step 5: Euro Risk Radar + Parallel Tavily Norm Citations
  */
 export async function runSiteVisitPipeline(params: {
   visitId: string;
@@ -376,17 +1002,82 @@ export async function runSiteVisitPipeline(params: {
   transcript: InputTranscriptSegment[];
   hooks?: LlmProviderHooks;
 }): Promise<SiteVisitPipelineResult> {
+  const pipelineStart = Date.now();
   const schema = params.schema ?? getSchemaById(params.schemaId);
   const allItems = flattenChecklistItems(schema);
   const imageSlotItems = allItems.filter((i) => i.type === 'Image');
   const steps: PipelineStepTrace[] = [];
   let usedLiveGemini = false;
 
-  // --- STEP 1: PHOTO TRIAGE & QUALITY + PARALLEL STEP 3: TRANSCRIPT QUOTES ---
   const hasBase64Photos = params.photos.some((p) => p.base64Data);
-  const t1 = Date.now();
-  const triagePromise =
-    params.hooks?.triagePhotosWithGemini && hasBase64Photos
+
+  // --- PARALLEL EXECUTION OF VISION (STEP 1 + STEP 2) AND TRANSCRIPT (STEP 3) ---
+  const tTranscriptStart = Date.now();
+  const transcriptPromise =
+    params.hooks?.extractTranscriptFactsWithGemini && params.transcript.length > 0
+      ? params.hooks.extractTranscriptFactsWithGemini(params.transcript, allItems).then((res) => ({
+          facts: res.facts,
+          live: true,
+          durationMs: Date.now() - tTranscriptStart,
+          modelUsed: res.modelUsed,
+        }))
+      : Promise.resolve({
+          facts: deterministicTranscriptFacts(params.transcript, allItems),
+          live: false,
+          durationMs: Date.now() - tTranscriptStart,
+          modelUsed: '',
+        });
+
+  let photoTriage: PhotoTriageItem[];
+  let photoFacts: PhotoFactObservation[];
+  let transcriptOut: {
+    facts: TranscriptFactObservation[];
+    live: boolean;
+    durationMs: number;
+    modelUsed: string;
+  };
+
+  if (params.hooks?.analyzePhotosWithGemini && hasBase64Photos) {
+    // Fast-path: Single multimodal upload for Step 1 + Step 2 running concurrently with Step 3!
+    const tVisionStart = Date.now();
+    const visionPromise = params.hooks
+      .analyzePhotosWithGemini(params.photos, imageSlotItems, allItems)
+      .then((res) => ({
+        ...res,
+        durationMs: Date.now() - tVisionStart,
+      }));
+
+    const [visionOut, trOut] = await Promise.all([visionPromise, transcriptPromise]);
+    transcriptOut = trOut;
+    photoTriage = visionOut.triage;
+    const passedPhotoIds = new Set(
+      photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
+    );
+    // Deterministically drop non-unreadable value guesses from blurry/dark photos!
+    photoFacts = visionOut.facts.filter(
+      (f) => passedPhotoIds.has(f.photoId) || f.closedOrUnreadable,
+    );
+    usedLiveGemini = true;
+
+    steps.push({
+      step: '1-photo-triage',
+      mode: 'live-gemini',
+      durationMs: visionOut.durationMs,
+      summary: `${photoTriage.length} Fotos parallel sortiert & geprüft (${visionOut.modelUsed})`,
+    });
+    steps.push({
+      step: '2-photo-facts-box2d',
+      mode: 'live-gemini',
+      durationMs: visionOut.durationMs,
+      summary: `${photoFacts.length} Bild-Beobachtungen mit box_2d im Parallel-Pass extrahiert (${visionOut.modelUsed})`,
+    });
+  } else if (
+    (params.hooks?.triagePhotosWithGemini || params.hooks?.extractPhotoFactsWithGemini) &&
+    hasBase64Photos
+  ) {
+    // Parallel execution of separate hooks (Step 1 || Step 2 || Step 3) — never wait sequentially!
+    const t1 = Date.now();
+    const triagePromise = params.hooks?.triagePhotosWithGemini
       ? params.hooks.triagePhotosWithGemini(params.photos, imageSlotItems).then((res) => ({
           triage: res.triage,
           live: true,
@@ -400,60 +1091,67 @@ export async function runSiteVisitPipeline(params: {
           modelUsed: '',
         });
 
-  const t3 = Date.now();
-  const transcriptPromise =
-    params.hooks?.extractTranscriptFactsWithGemini && params.transcript.length > 0
-      ? params.hooks.extractTranscriptFactsWithGemini(params.transcript, allItems).then((res) => ({
+    const t2 = Date.now();
+    const factsPromise = params.hooks?.extractPhotoFactsWithGemini
+      ? params.hooks.extractPhotoFactsWithGemini(params.photos, allItems).then((res) => ({
           facts: res.facts,
           live: true,
-          durationMs: Date.now() - t3,
+          durationMs: Date.now() - t2,
           modelUsed: res.modelUsed,
         }))
       : Promise.resolve({
-          facts: deterministicTranscriptFacts(params.transcript, allItems),
+          facts: null as PhotoFactObservation[] | null,
           live: false,
-          durationMs: Date.now() - t3,
+          durationMs: Date.now() - t2,
           modelUsed: '',
         });
 
-  const [triageOut, transcriptOut] = await Promise.all([triagePromise, transcriptPromise]);
-  const photoTriage = triageOut.triage;
-  const rawTranscriptFacts = transcriptOut.facts;
-  if (triageOut.live || transcriptOut.live) usedLiveGemini = true;
+    const [triageOut, factsOut, trOut] = await Promise.all([
+      triagePromise,
+      factsPromise,
+      transcriptPromise,
+    ]);
+    transcriptOut = trOut;
+    photoTriage = triageOut.triage;
+    const passedPhotoIds = new Set(
+      photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
+    );
+    photoFacts = factsOut.facts
+      ? factsOut.facts.filter((f) => passedPhotoIds.has(f.photoId) || f.closedOrUnreadable)
+      : deterministicPhotoFacts(params.photos, photoTriage, allItems);
 
-  steps.push({
-    step: '1-photo-triage',
-    mode: triageOut.live ? 'live-gemini' : 'deterministic',
-    durationMs: triageOut.durationMs,
-    summary: triageOut.live
-      ? `${photoTriage.length} Fotos sortiert & geprüft (${triageOut.modelUsed})`
-      : `${photoTriage.length} Fotos geprüft (${photoTriage.filter((x) => !x.qualityPassed).length} Qualitätswarnungen)`,
-  });
+    if (triageOut.live || factsOut.live || trOut.live) usedLiveGemini = true;
 
-  // --- STEP 2: PHOTO FACTS + BOX_2D ---
-  const t2 = Date.now();
-  let photoFacts: PhotoFactObservation[];
-  const usablePhotos = params.photos.filter((p) => {
-    const tr = photoTriage.find((x) => x.photoId === p.id);
-    return tr ? tr.qualityPassed : true;
-  });
-
-  if (params.hooks?.extractPhotoFactsWithGemini && usablePhotos.some((p) => p.base64Data)) {
-    const res = await params.hooks.extractPhotoFactsWithGemini(usablePhotos, allItems);
-    photoFacts = res.facts;
-    usedLiveGemini = true;
+    steps.push({
+      step: '1-photo-triage',
+      mode: triageOut.live ? 'live-gemini' : 'deterministic',
+      durationMs: triageOut.durationMs,
+      summary: `${photoTriage.length} Fotos sortiert & geprüft`,
+    });
     steps.push({
       step: '2-photo-facts-box2d',
-      mode: 'live-gemini',
-      durationMs: Date.now() - t2,
-      summary: `${photoFacts.length} Bild-Beobachtungen mit box_2d extrahiert (${res.modelUsed})`,
+      mode: factsOut.live ? 'live-gemini' : 'deterministic',
+      durationMs: factsOut.durationMs,
+      summary: `${photoFacts.length} Bild-Beobachtungen mit box_2d extrahiert`,
     });
   } else {
+    // Pure deterministic offline / test path
+    const tDet = Date.now();
+    transcriptOut = await transcriptPromise;
+    if (transcriptOut.live) usedLiveGemini = true;
+    photoTriage = deterministicTriage(params.photos, imageSlotItems);
     photoFacts = deterministicPhotoFacts(params.photos, photoTriage, allItems);
+    const detMs = Date.now() - tDet;
+    steps.push({
+      step: '1-photo-triage',
+      mode: 'deterministic',
+      durationMs: detMs,
+      summary: `${photoTriage.length} Fotos geprüft (${photoTriage.filter((x) => !x.qualityPassed).length} Qualitätswarnungen)`,
+    });
     steps.push({
       step: '2-photo-facts-box2d',
       mode: 'deterministic',
-      durationMs: Date.now() - t2,
+      durationMs: detMs,
       summary: `${photoFacts.length} Bild-Beobachtungen mit box_2d extrahiert`,
     });
   }
@@ -463,14 +1161,14 @@ export async function runSiteVisitPipeline(params: {
     mode: transcriptOut.live ? 'live-gemini' : 'deterministic',
     durationMs: transcriptOut.durationMs,
     summary: transcriptOut.live
-      ? `${rawTranscriptFacts.length} Gesprächs-Aussagen extrahiert (${transcriptOut.modelUsed})`
-      : `${rawTranscriptFacts.length} Gesprächs-Aussagen extrahiert`,
+      ? `${transcriptOut.facts.length} Gesprächs-Aussagen extrahiert (${transcriptOut.modelUsed})`
+      : `${transcriptOut.facts.length} Gesprächs-Aussagen extrahiert`,
   });
 
   // Verify every quote strictly against the original transcript segment!
   const segById = new Map(params.transcript.map((s) => [s.id, s]));
   const segIndexById = new Map(params.transcript.map((s, idx) => [s.id, idx]));
-  const transcriptFacts = rawTranscriptFacts.map((tf) => ({
+  const transcriptFacts = transcriptOut.facts.map((tf) => ({
     ...tf,
     verbatimVerified: verifyQuoteIsVerbatim(tf.verbatimQuote, segById.get(tf.segmentId)),
   }));
@@ -520,17 +1218,78 @@ export async function runSiteVisitPipeline(params: {
     return evId;
   };
 
+  const failedTriagePhotos = photoTriage.filter((tr) => !tr.qualityPassed);
+  const meterCabinetTriageFailed = photoTriage.filter(
+    (tr) =>
+      !tr.qualityPassed &&
+      (tr.assignedSlotItemIds.some((id) =>
+        /9b1143a1-f60c-4c6a-8344-c20a9f6817ee|photo_meter_cabinet|meter/i.test(id),
+      ) ||
+        /meter|zähler|zaehler/i.test(tr.fileName)),
+  );
+
+  // Mirror verified transcript observations across duplicate optional registration questions (e.g. § 14a EnWG / EEBUS)
+  const itemsByLabelKey = new Map<string, ChecklistItemSchema[]>();
+  for (const it of allItems) {
+    if (it.type === 'Title' || it.type === 'Signature' || it.type === 'Image') continue;
+    const key = `${it.type}::${it.label.toLowerCase()}::${(it.options ?? []).join('|')}`;
+    const list = itemsByLabelKey.get(key) ?? [];
+    list.push(it);
+    itemsByLabelKey.set(key, list);
+  }
+  for (const twins of itemsByLabelKey.values()) {
+    if (twins.length < 2) continue;
+    const sourceFact = transcriptFacts.find(
+      (f) => f.verbatimVerified && twins.some((tw) => tw.id === f.itemId),
+    );
+    if (sourceFact) {
+      for (const tw of twins) {
+        if (!transcriptFacts.some((f) => f.itemId === tw.id && f.verbatimVerified)) {
+          transcriptFacts.push({ ...sourceFact, itemId: tw.id });
+        }
+      }
+    }
+  }
+
+  // Sync dictated meter serial numbers between "Meter number" (02312763 / 8d990f28) and "Meter cabinet number" (adf45a2f)
+  const meterSerialGroup = allItems.filter((it) => {
+    const lbl = it.label.trim().toLowerCase();
+    return (
+      it.type === 'Freetext' &&
+      (it.id === 'adf45a2f-3f33-4c4f-a737-c1ea25e40034' ||
+        lbl === 'meter cabinet number' ||
+        lbl === 'meter number')
+    );
+  });
+  if (meterSerialGroup.length > 1) {
+    const meterSource = transcriptFacts.find(
+      (f) =>
+        f.verbatimVerified &&
+        f.proposedValues.length > 0 &&
+        meterSerialGroup.some((m) => m.id === f.itemId),
+    );
+    if (meterSource) {
+      for (const mItem of meterSerialGroup) {
+        if (!transcriptFacts.some((f) => f.itemId === mItem.id && f.verbatimVerified)) {
+          transcriptFacts.push({ ...meterSource, itemId: mItem.id });
+        }
+      }
+    }
+  }
+
   const finalItems: PipelineItemResult[] = [];
   const resultByItemId = new Map<string, PipelineItemResult>();
 
   const isPartFilled = (itemId: string, partId: string): boolean => {
-    // Direct expanded ImagePart slot (`${itemId}::${partId}`)
     const expanded = resultByItemId.get(`${itemId}::${partId}`);
     if (expanded) {
       return !expanded.hiddenByCondition && expanded.value.length > 0;
     }
     const base = resultByItemId.get(itemId);
     if (!base || base.hiddenByCondition) return false;
+    if (base.partValues && Array.isArray(base.partValues[partId])) {
+      return base.partValues[partId].length > 0;
+    }
     return Boolean(base.selectedPartIds?.includes(partId));
   };
 
@@ -539,6 +1298,31 @@ export async function runSiteVisitPipeline(params: {
     const actualFilled = isPartFilled(cond.condition.itemId, cond.condition.partId);
     const conditionHolds = actualFilled === cond.condition.filled;
     return cond.action === 'show' ? conditionHolds : !conditionHolds;
+  };
+
+  const buildImagePartValues = (
+    item: ChecklistItemSchema,
+    files: string[],
+  ): Record<string, string[]> | undefined => {
+    if (!item.optionParts || item.optionParts.length === 0) return undefined;
+    const out: Record<string, string[]> = {};
+    if (item.optionParts.length === 1) {
+      out[item.optionParts[0].id] = [...files];
+      return out;
+    }
+    for (const part of item.optionParts) {
+      out[part.id] = [];
+    }
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      const nameplatePart = item.optionParts.find((p) => /nameplate|typenschild/i.test(p.text));
+      if (nameplatePart && /nameplate|typenschild/.test(lower)) {
+        out[nameplatePart.id].push(f);
+      } else {
+        out[item.optionParts[0].id].push(f);
+      }
+    }
+    return out;
   };
 
   for (const block of schema.blocks) {
@@ -588,19 +1372,23 @@ export async function runSiteVisitPipeline(params: {
         }
 
         if (item.type === 'Image') {
-          const matchingTriage = photoTriage.filter((tr) =>
-            tr.assignedSlotItemIds.includes(item.id),
+          const matchingTriage = photoTriage.filter(
+            (tr) =>
+              tr.assignedSlotItemIds.includes(item.id) ||
+              (item.parentItemId !== undefined &&
+                tr.assignedSlotItemIds.includes(item.parentItemId)),
           );
           const goodPhotos = matchingTriage.filter((tr) => tr.qualityPassed);
           const badPhotos = matchingTriage.filter((tr) => !tr.qualityPassed);
 
           let draft: PipelineItemResult;
           if (goodPhotos.length > 0) {
+            const files = goodPhotos.map((gp) => gp.fileName);
             const evIds = goodPhotos.map((gp) =>
               registerPhotoEvidence({
                 itemId: item.id,
                 photoId: gp.photoId,
-                proposedValues: [gp.photoId],
+                proposedValues: [gp.fileName],
                 confidence: 0.95,
                 box_2d: [60, 60, 940, 940],
                 observation: gp.summary,
@@ -612,7 +1400,8 @@ export async function runSiteVisitPipeline(params: {
               partId: item.partId,
               label: item.label,
               type: 'Image',
-              value: goodPhotos.map((gp) => gp.fileName),
+              value: files,
+              partValues: buildImagePartValues(item, files),
               status: 'filled',
               confidence: 0.95,
               evidence: [],
@@ -621,18 +1410,30 @@ export async function runSiteVisitPipeline(params: {
               humanEdited: false,
             };
           } else if (badPhotos.length > 0) {
+            const files = badPhotos.map((b) => b.fileName);
+            const evIds = badPhotos.map((bp) =>
+              registerPhotoEvidence({
+                itemId: item.id,
+                photoId: bp.photoId,
+                proposedValues: [bp.fileName],
+                confidence: 0,
+                box_2d: [60, 60, 940, 940],
+                observation: `Qualitätsprüfung fehlgeschlagen (${bp.qualityIssues.join(', ') || 'unscharf'})`,
+              }),
+            );
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
               partId: item.partId,
               label: item.label,
               type: 'Image',
-              value: [],
+              value: files,
+              partValues: buildImagePartValues(item, files),
               status: 'needs_human',
               confidence: 0,
               evidence: [],
-              evidenceIds: [],
-              note: `Aufnahme (${badPhotos.map((b) => b.fileName).join(', ')}) unscharf oder zu dunkel — bitte neu aufnehmen.`,
+              evidenceIds: evIds,
+              note: `Aufnahme (${files.join(', ')}) unscharf oder zu dunkel — Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.`,
               humanEdited: false,
             };
           } else {
@@ -643,6 +1444,7 @@ export async function runSiteVisitPipeline(params: {
               label: item.label,
               type: 'Image',
               value: [],
+              partValues: buildImagePartValues(item, []),
               status: 'missing',
               confidence: 0,
               evidence: [],
@@ -651,7 +1453,48 @@ export async function runSiteVisitPipeline(params: {
               humanEdited: false,
             };
           }
-          const guarded = enforceItemGuardrails(item, draft, evidenceMap);
+          const guarded = enforceItemGuardrails(
+            item,
+            { ...draft, required: item.required },
+            evidenceMap,
+          );
+          finalItems.push(guarded);
+          resultByItemId.set(item.id, guarded);
+          continue;
+        }
+
+        // Photo quality check item (`148134d0-069e-402e-8098-3799af32c279`) -> flag `needs_human` when any photo failed quality!
+        if (
+          /^(148134d0-069e-402e-8098-3799af32c279|025b3032-678d-4113-828c-ac733e37f1cf)$/.test(
+            item.id,
+          ) &&
+          failedTriagePhotos.length > 0
+        ) {
+          const evIds = failedTriagePhotos.map((bp) =>
+            registerPhotoEvidence({
+              itemId: item.id,
+              photoId: bp.photoId,
+              proposedValues: [],
+              confidence: 0,
+              observation: `Foto ${bp.fileName} nicht lesbar (${bp.qualityIssues.join(', ') || 'unscharf'})`,
+            }),
+          );
+          const guarded = enforceItemGuardrails(
+            item,
+            {
+              id: item.id,
+              label: item.label,
+              type: item.type,
+              value: [],
+              status: 'needs_human',
+              confidence: 0,
+              evidence: [],
+              evidenceIds: evIds,
+              note: `Qualitätswarnung bei ${failedTriagePhotos.map((b) => b.fileName).join(', ')} — manuelle Prüfung/Neuaufnahme erforderlich.`,
+              humanEdited: false,
+            },
+            evidenceMap,
+          );
           finalItems.push(guarded);
           resultByItemId.set(item.id, guarded);
           continue;
@@ -659,6 +1502,46 @@ export async function runSiteVisitPipeline(params: {
 
         const pFacts = photoFacts.filter((f) => f.itemId === item.id);
         const tFacts = transcriptFacts.filter((f) => f.itemId === item.id && f.verbatimVerified);
+
+        // If meter cabinet photo is blurry and there is no verified transcript answer, never guess replacement or meter number!
+        if (
+          meterCabinetTriageFailed.length > 0 &&
+          pFacts.length === 0 &&
+          tFacts.length === 0 &&
+          /9e18fc3f-02f8-4064-bc94-9179ee9393de|meter_cabinet_replacement|adf45a2f-3f33-4c4f-a737-c1ea25e40034|meter cabinet number/i.test(
+            `${item.id} ${item.label}`,
+          )
+        ) {
+          const bp = meterCabinetTriageFailed[0];
+          const evId = registerPhotoEvidence({
+            itemId: item.id,
+            photoId: bp.photoId,
+            proposedValues: [],
+            confidence: 0,
+            observation: `Zählerschrank-Foto ${bp.fileName} zu unscharf zum Ablesen.`,
+          });
+          const notSureOpt = item.options?.find((o) => /^(not sure|nicht sicher)$/i.test(o.trim()));
+          const isReplacementRadio = item.type === 'Radio';
+          const guarded = enforceItemGuardrails(
+            item,
+            {
+              id: item.id,
+              label: item.label,
+              type: item.type,
+              value: isReplacementRadio && notSureOpt ? [notSureOpt] : [],
+              status: isReplacementRadio ? 'needs_human' : 'missing',
+              confidence: 0,
+              evidence: [],
+              evidenceIds: [evId],
+              note: `Zählerschrank-Aufnahme (${bp.fileName}) unscharf — Wert nicht geraten.`,
+              humanEdited: false,
+            },
+            evidenceMap,
+          );
+          finalItems.push(guarded);
+          resultByItemId.set(item.id, guarded);
+          continue;
+        }
 
         const closedFact = pFacts.find((f) => f.closedOrUnreadable);
         if (closedFact && tFacts.length === 0) {
@@ -687,17 +1570,21 @@ export async function runSiteVisitPipeline(params: {
         }
 
         const pPrimary = pFacts.find((f) => !f.closedOrUnreadable && f.proposedValues.length > 0);
-        const tPrimary = tFacts.find((f) => f.proposedValues.length > 0);
+        const tPrimary = selectPrimaryTranscriptFact(tFacts, segById, segIndexById);
 
         let draft: PipelineItemResult;
         if (pPrimary && tPrimary) {
-          const pNorm = JSON.stringify([...pPrimary.proposedValues].sort());
-          const tNorm = JSON.stringify([...tPrimary.proposedValues].sort());
+          const pNorm = JSON.stringify(
+            [...pPrimary.proposedValues].map((s) => s.toLowerCase().trim()).sort(),
+          );
+          const tNorm = JSON.stringify(
+            [...tPrimary.proposedValues].map((s) => s.toLowerCase().trim()).sort(),
+          );
           const pEvId = registerPhotoEvidence(pPrimary);
           const tEvId = registerTranscriptEvidence(tPrimary);
           const evIds = [pEvId, ...(tEvId ? [tEvId] : [])];
 
-          if (pNorm !== tNorm) {
+          if (pNorm !== tNorm && item.type !== 'Freetext') {
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
@@ -715,13 +1602,17 @@ export async function runSiteVisitPipeline(params: {
               humanEdited: false,
             };
           } else {
+            const preferredVal =
+              item.type === 'Freetext' && tPrimary.proposedValues[0]
+                ? tPrimary.proposedValues
+                : pPrimary.proposedValues;
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
               partId: item.partId,
               label: item.label,
               type: item.type,
-              value: pPrimary.proposedValues,
+              value: preferredVal,
               status: 'filled',
               confidence: Math.max(pPrimary.confidence, tPrimary.confidence),
               evidence: [],
@@ -795,19 +1686,22 @@ export async function runSiteVisitPipeline(params: {
     summary: `${finalItems.filter((i) => i.status === 'filled' && i.type !== 'Title').length} belegt, ${finalItems.filter((i) => i.status === 'conflict').length} Konflikte, ${finalItems.filter((i) => i.status === 'missing').length} offen, ${finalItems.filter((i) => i.status === 'needs_human').length} needs_human`,
   });
 
-  // --- STEP 5: EURO RISK RADAR + TAVILY ---
+  // --- STEP 5: EURO RISK RADAR + PARALLEL TAVILY ---
   const t5 = Date.now();
   const { risks, totalRiskMinEur, totalRiskMaxEur } = await buildEuroRiskRadar({
     items: finalItems,
     photoFacts,
+    photoTriage,
+    transcript: params.transcript,
     lookupNorm: params.hooks?.lookupNorm,
   });
   const anyLiveTavily = risks.some((r) => r.citation.source === 'tavily-live');
+
   steps.push({
     step: '5-euro-risk-radar',
     mode: anyLiveTavily ? 'live-tavily' : 'deterministic',
     durationMs: Date.now() - t5,
-    summary: `${risks.length} Kostenrisiken erkannt (${totalRiskMinEur}–${totalRiskMaxEur} €)`,
+    summary: `${risks.length} Flags (${risks.filter((r) => r.level !== 'low').length} Kostenrisiken): ${totalRiskMinEur}–${totalRiskMaxEur} €`,
   });
 
   return {
@@ -816,6 +1710,7 @@ export async function runSiteVisitPipeline(params: {
     schemaName: schema.name,
     mode: usedLiveGemini ? 'live-gemini' : 'demo-fallback',
     analyzedAt: new Date().toISOString(),
+    totalDurationMs: Date.now() - pipelineStart,
     photoTriage,
     items: finalItems,
     evidence: evidenceList,

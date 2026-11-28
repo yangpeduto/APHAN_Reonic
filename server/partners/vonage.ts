@@ -8,6 +8,7 @@ export type CustomerFollowUpTicket = {
   itemLabel: string;
   verifyCode: string;
   verified: boolean;
+  completed?: boolean;
   deliveryMode: 'live-sms-redirected' | 'demo-outbox';
   targetMasked: string;
   createdAt: string;
@@ -22,9 +23,32 @@ export class FollowUpError extends Error {
 const TICKET_TTL_MS = 15 * 60_000;
 const MAX_VERIFY_ATTEMPTS = 5;
 const MAX_REQUESTS_PER_VISIT = 3;
-const requestsPerVisit = new Map<string, number>();
+const MAX_TICKETS = 1000;
+const MAX_VISIT_COUNTERS = 2000;
 
+const requestsPerVisit = new Map<string, { count: number; resetAt: number }>();
 const tickets = new Map<string, CustomerFollowUpTicket>();
+
+function sweepState(now = Date.now()): void {
+  for (const [tok, t] of tickets) {
+    if (now - Date.parse(t.createdAt) > TICKET_TTL_MS || t.completed) {
+      tickets.delete(tok);
+    }
+  }
+  if (tickets.size >= MAX_TICKETS) {
+    const oldest = tickets.keys().next().value;
+    if (oldest !== undefined) tickets.delete(oldest);
+  }
+  if (requestsPerVisit.size >= MAX_VISIT_COUNTERS) {
+    for (const [k, v] of requestsPerVisit) {
+      if (v.resetAt <= now) requestsPerVisit.delete(k);
+    }
+    if (requestsPerVisit.size >= MAX_VISIT_COUNTERS) {
+      const oldest = requestsPerVisit.keys().next().value;
+      if (oldest !== undefined) requestsPerVisit.delete(oldest);
+    }
+  }
+}
 
 /**
  * F4 ("Beim Kunden anfragen" + Vonage 2FA Side Challenge):
@@ -36,30 +60,40 @@ export async function createCustomerMissingItemRequest(params: {
   itemId: string;
   itemLabel: string;
 }): Promise<CustomerFollowUpTicket> {
+  const now = Date.now();
+  sweepState(now);
+
   const cfg = getServerConfig();
-  const sent = requestsPerVisit.get(params.visitId) ?? 0;
-  if (sent >= MAX_REQUESTS_PER_VISIT) {
+  const safeVisitId = params.visitId.trim().slice(0, 120) || 'visit-demo';
+  const safeItemId = params.itemId.trim().slice(0, 120);
+  const safeLabel = params.itemLabel
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 120);
+
+  const visitEntry = requestsPerVisit.get(safeVisitId);
+  const currentSent = visitEntry && visitEntry.resetAt > now ? visitEntry.count : 0;
+  if (currentSent >= MAX_REQUESTS_PER_VISIT) {
     throw new FollowUpError(
       `Für diesen Besuch wurden schon ${MAX_REQUESTS_PER_VISIT} Anfragen gesendet.`,
     );
   }
-  requestsPerVisit.set(params.visitId, sent + 1);
-  const token = crypto.randomBytes(16).toString('hex');
-  const verifyCode =
-    cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo
-      ? String(crypto.randomInt(100000, 999999))
-      : '000000';
+  requestsPerVisit.set(safeVisitId, { count: currentSent + 1, resetAt: now + 60 * 60_000 });
 
+  const token = crypto.randomBytes(16).toString('hex');
+  let verifyCode = '000000';
   let deliveryMode: CustomerFollowUpTicket['deliveryMode'] = 'demo-outbox';
   let targetMasked = 'demo-outbox (Code 000000)';
 
   if (cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo) {
     const cleanPhone = cfg.smsRedirectTo.replace(/[^\d]/g, '');
     if (/^(49|43|41)\d{6,14}$/.test(cleanPhone)) {
-      const text = `[APHAN Reonic Demo] Bitte Foto nachreichen (${params.itemLabel}). 2FA-Code: ${verifyCode}`;
+      const candidateCode = String(crypto.randomInt(100000, 1_000_000));
+      const text = `[APHAN Reonic Demo] Bitte Foto nachreichen (${safeLabel}). 2FA-Code: ${candidateCode}`;
       const res = await fetch('https://rest.nexmo.com/sms/json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(10000),
         body: JSON.stringify({
           api_key: cfg.vonageKey,
@@ -71,6 +105,7 @@ export async function createCustomerMissingItemRequest(params: {
       }).catch(() => null);
 
       if (res?.ok) {
+        verifyCode = candidateCode;
         deliveryMode = 'live-sms-redirected';
         targetMasked = `***${cleanPhone.slice(-3)}`;
       }
@@ -79,23 +114,24 @@ export async function createCustomerMissingItemRequest(params: {
 
   const ticket: CustomerFollowUpTicket = {
     token,
-    visitId: params.visitId,
-    itemId: params.itemId,
-    itemLabel: params.itemLabel,
+    visitId: safeVisitId,
+    itemId: safeItemId,
+    itemLabel: safeLabel,
     verifyCode,
     verified: false,
     deliveryMode,
     targetMasked,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
   };
   tickets.set(token, ticket);
   return ticket;
 }
 
 export function verifyCustomerFollowUp2FA(token: string, code: string): CustomerFollowUpTicket {
+  const now = Date.now();
   const ticket = tickets.get(token);
   if (!ticket) throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
-  if (Date.now() - Date.parse(ticket.createdAt) > TICKET_TTL_MS) {
+  if (now - Date.parse(ticket.createdAt) > TICKET_TTL_MS) {
     tickets.delete(token);
     throw new FollowUpError('Code abgelaufen. Bitte neue Anfrage senden.');
   }
@@ -112,14 +148,39 @@ export function verifyCustomerFollowUp2FA(token: string, code: string): Customer
   return ticket;
 }
 
+export function completeCustomerPhotoUpload(token: string): CustomerFollowUpTicket {
+  const now = Date.now();
+  const ticket = tickets.get(token);
+  if (!ticket || now - Date.parse(ticket.createdAt) > TICKET_TTL_MS) {
+    tickets.delete(token);
+    throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
+  }
+  if (!ticket.verified) {
+    throw new FollowUpError('Bitte zuerst den 2FA-Bestätigungscode verifizieren.');
+  }
+  if (ticket.completed) {
+    throw new FollowUpError('Nachreichung wurde bereits abgeschlossen.');
+  }
+  ticket.completed = true;
+  tickets.delete(token);
+  return ticket;
+}
+
 export async function probeVonageLive(): Promise<{ ok: boolean; detail: string }> {
   const cfg = getServerConfig();
   if (!cfg.vonageKey || !cfg.vonageSecret) {
     return { ok: false, detail: 'No Vonage credentials configured' };
   }
   try {
-    const url = `https://rest.nexmo.com/account/get-balance?api_key=${encodeURIComponent(cfg.vonageKey)}&api_secret=${encodeURIComponent(cfg.vonageSecret)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    const auth = Buffer.from(`${cfg.vonageKey}:${cfg.vonageSecret}`).toString('base64');
+    const res = await fetch('https://rest.nexmo.com/account/get-balance', {
+      headers: {
+        Authorization: `Basic ${auth}`,
+        Accept: 'application/json',
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
     if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
     const data = (await res.json()) as { value?: number };
     return {

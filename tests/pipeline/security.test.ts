@@ -68,3 +68,40 @@ test('at most 3 customer requests per visit', async () => {
     /schon 3 Anfragen/,
   );
 });
+
+test('HTTP server blocks cross-site POST, path traversal on photo routes, and non-path URLs', async () => {
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+
+  try {
+    const crossSite = await fetch(`http://127.0.0.1:${port}/api/voice-warning`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+      body: JSON.stringify({ text: 'test' }),
+    });
+    assert.equal(crossSite.status, 403);
+
+    const traversal = await fetch(
+      `http://127.0.0.1:${port}/api/test-case-photo/TC-01-happy-path/..%2Fexpected.json`,
+    );
+    assert.equal(traversal.status, 404);
+
+    const reonicTraversal = await fetch(
+      `http://127.0.0.1:${port}/api/reonic-photo/..%2Fchecklist.example.en.json`,
+    );
+    assert.equal(reonicTraversal.status, 404);
+
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(health.status, 200);
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(health.headers.get('x-frame-options'), 'DENY');
+    assert.ok(health.headers.get('content-security-policy')?.includes("default-src 'none'"));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

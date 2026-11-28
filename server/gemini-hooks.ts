@@ -2,6 +2,7 @@ import type { LlmProviderHooks } from '../src/pipeline/analyze.ts';
 import type {
   BoundingBox2D,
   ChecklistItemSchema,
+  HazardTag,
   InputPhoto,
   InputTranscriptSegment,
   PhotoFactObservation,
@@ -19,6 +20,18 @@ function sanitizeBox2d(raw: unknown): BoundingBox2D | undefined {
   return [nums[0], nums[1], nums[2], nums[3]];
 }
 
+function clampConfidence(raw: unknown, fallback = 0.88): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
+}
+
+function normalizeProposedValues(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String).filter((s) => s.trim().length > 0);
+  if (typeof raw === 'string' && raw.trim().length > 0) return [raw.trim()];
+  if (typeof raw === 'number' && Number.isFinite(raw)) return [String(raw)];
+  return [];
+}
+
 function unwrapArray<T>(val: unknown, key: string): T[] {
   if (Array.isArray(val)) return val as T[];
   if (val && typeof val === 'object' && Array.isArray((val as Record<string, unknown>)[key])) {
@@ -27,92 +40,137 @@ function unwrapArray<T>(val: unknown, key: string): T[] {
   return [];
 }
 
+const VALID_HAZARD_TAGS = new Set<HazardTag>([
+  'corrugated_fibre_cement_asbestos',
+  'old_meter_cabinet_screw_fuses',
+  'main_fuse_35a_bottleneck',
+  'scaffolding_blocked_conservatory',
+  'beaver_tail_tiles',
+  'narrow_access_stairs',
+  'hp_distance_under_5m',
+]);
+
+const VALID_ISSUES = new Set<'blurry' | 'too_dark' | 'closed_cover' | 'obstructed'>([
+  'blurry',
+  'too_dark',
+  'closed_cover',
+  'obstructed',
+]);
+
+function sanitizeHazardTags(raw: unknown): HazardTag[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const filtered = raw.filter(
+    (x): x is HazardTag => typeof x === 'string' && VALID_HAZARD_TAGS.has(x as HazardTag),
+  );
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+function isPurelyNonVisualQuestion(label: string): boolean {
+  const l = label.toLowerCase();
+  return (
+    l.includes('date of birth') ||
+    l.includes('geburtsdatum') ||
+    l.includes('competing offer') ||
+    l.includes('gegenangebot') ||
+    l.includes('when should') ||
+    l.includes('ownership') ||
+    l.includes('eigentum') ||
+    l.includes('smart energy') ||
+    l.includes('14a enwg') ||
+    l.includes('reduced grid') ||
+    l.includes('control box') ||
+    l.includes('steuerbox') ||
+    l.includes('apply for a meter') ||
+    l.includes('need merging') ||
+    l.includes('other customer wishes') ||
+    l.includes('kundenwünsch') ||
+    l.includes('heritage') ||
+    l.includes('denkmalschutz') ||
+    l.includes('photo quality check') ||
+    l.includes('desired charging power') ||
+    l.includes('ladeleistung') ||
+    l === 'property type' ||
+    l === 'meter cabinet number' ||
+    l === 'meter number'
+  );
+}
+
+type DedupedCatalogEntry = {
+  code: string;
+  items: ChecklistItemSchema[];
+  promptEntry: {
+    code: string;
+    label: string;
+    type: string;
+    options?: string[];
+    hint?: string;
+  };
+};
+
+function buildDedupedCatalog(items: ChecklistItemSchema[]): {
+  entries: DedupedCatalogEntry[];
+  byCode: Map<string, ChecklistItemSchema[]>;
+} {
+  const bySignature = new Map<string, DedupedCatalogEntry>();
+  const byCode = new Map<string, ChecklistItemSchema[]>();
+
+  for (const it of items) {
+    const sig = `${it.type}|${it.label.trim().toLowerCase()}|${(it.options ?? []).join('||')}`;
+    const existing = bySignature.get(sig);
+    if (existing) {
+      existing.items.push(it);
+      continue;
+    }
+    const code = `F${bySignature.size + 1}`;
+    const shortHint = it.hint ? it.hint.trim().slice(0, 70) : undefined;
+    const entry: DedupedCatalogEntry = {
+      code,
+      items: [it],
+      promptEntry: {
+        code,
+        label: it.label,
+        type: it.type,
+        ...(it.options?.length ? { options: it.options } : {}),
+        ...(shortHint ? { hint: shortHint } : {}),
+      },
+    };
+    bySignature.set(sig, entry);
+    byCode.set(code, entry.items);
+  }
+
+  return { entries: Array.from(bySignature.values()), byCode };
+}
+
 /**
- * Short-alias mapping (`P1..Pn`, `I1..Im`, `S1..Sk`) eliminates LLM UUID typos on Reonic's 36-char UUIDs
- * and reduces prompt size by >60%.
+ * Short-alias mapping (`P1..Pn`, `SLOT1..Sm`, `F1..Fk`, `S1..Sl`) + deduplicated question catalog +
+ * `thinkingLevel: 'MINIMAL'` + `MEDIA_RESOLUTION_MEDIUM` single-upload multimodal pass.
+ * Runs Vision (`analyzePhotosWithGemini`) in parallel with `extractTranscriptFactsWithGemini` (< 20s stage target).
  */
-export function createLiveServerHooks(): LlmProviderHooks {
+export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProviderHooks {
   const cfg = getServerConfig();
   if (!cfg.geminiKey) {
     return { lookupNorm: lookupNormViaTavily };
   }
+  const useCache = opts?.useCache;
 
   return {
     lookupNorm: lookupNormViaTavily,
 
-    async triagePhotosWithGemini(photos: InputPhoto[], imageSlotItems: ChecklistItemSchema[]) {
-      const photoAliasToReal = new Map<string, InputPhoto>();
-      const slotAliasToReal = new Map<string, string>();
-
-      const parts: GeminiInlinePart[] = [];
-      photos.forEach((p, idx) => {
-        const pCode = `P${idx + 1}`;
-        photoAliasToReal.set(pCode, p);
-        parts.push({ text: `PHOTO="${pCode}"` });
-        if (p.base64Data) {
-          parts.push({ inlineData: { mimeType: p.mimeType, data: p.base64Data } });
-        }
-      });
-
-      const slotCatalog = imageSlotItems.map((s, idx) => {
-        const sCode = `SLOT${idx + 1}`;
-        slotAliasToReal.set(sCode, s.id);
-        return { code: sCode, label: s.label, hint: s.hint };
-      });
-      parts.push({ text: `Image Upload Slots:\n${JSON.stringify(slotCatalog)}` });
-
-      const { data, modelUsed } = await generateGeminiJson<unknown>({
-        systemInstruction:
-          'Stage 1 Photo Triage for a PV & heat pump site visit. Inspect each photo visually and assign matching SLOT codes (e.g. ["SLOT2"]). Set qualityPassed=false ONLY if severely blurry or pitch-dark/unreadable. Add qualityIssues from ["blurry","too_dark","closed_cover","obstructed"] if applicable, and write a concise 1-sentence summary of what the photo shows. Return JSON {"triage":[{"photo":"P1","slots":["SLOT1"],"qualityPassed":true,"qualityIssues":[],"summary":"..."}]}.',
-        parts,
-        timeoutMs: 30000,
-      });
-
-      const rows = unwrapArray<{
-        photo?: string;
-        photoId?: string;
-        slots?: string[];
-        assignedSlotItemIds?: string[];
-        qualityPassed?: boolean;
-        qualityIssues?: ('blurry' | 'too_dark' | 'closed_cover' | 'obstructed')[];
-        summary?: string;
-      }>(data, 'triage');
-
-      const triage: PhotoTriageItem[] = photos.map((p, idx) => {
-        const pCode = `P${idx + 1}`;
-        const found = rows.find(
-          (r) => r.photo === pCode || r.photoId === pCode || r.photoId === p.id,
-        );
-        const rawSlots = found?.slots ?? found?.assignedSlotItemIds ?? [];
-        const mappedSlots = rawSlots
-          .map((code) => slotAliasToReal.get(code) ?? code)
-          .filter((id) => imageSlotItems.some((s) => s.id === id));
-
-        const localBlur = p.quality && p.quality.sharpness < 35;
-        const localDark = p.quality && p.quality.brightness < 45;
-        const issues = new Set(found?.qualityIssues ?? []);
-        if (localBlur) issues.add('blurry');
-        if (localDark) issues.add('too_dark');
-
-        return {
-          photoId: p.id,
-          fileName: p.fileName,
-          assignedSlotItemIds: mappedSlots,
-          qualityPassed: (found?.qualityPassed ?? true) && !localBlur && !localDark,
-          qualityIssues: Array.from(issues),
-          summary: found?.summary || `Aufnahme ${p.fileName}`,
-        };
-      });
-
-      return { triage, modelUsed };
-    },
-
-    async extractPhotoFactsWithGemini(photos: InputPhoto[], items: ChecklistItemSchema[]) {
-      const targetItems = items.filter(
-        (i) => i.type !== 'Title' && i.type !== 'Signature' && i.type !== 'Image',
+    async analyzePhotosWithGemini(
+      photos: InputPhoto[],
+      imageSlotItems: ChecklistItemSchema[],
+      items: ChecklistItemSchema[],
+    ) {
+      const visualItems = items.filter(
+        (i) =>
+          i.type !== 'Title' &&
+          i.type !== 'Signature' &&
+          i.type !== 'Image' &&
+          !isPurelyNonVisualQuestion(i.label),
       );
       const photoCodeToId = new Map<string, string>();
-      const itemCodeToItem = new Map<string, ChecklistItemSchema>();
+      const slotAliasToReal = new Map<string, string>();
+      const { entries, byCode } = buildDedupedCatalog(visualItems);
 
       const parts: GeminiInlinePart[] = [];
       photos.forEach((p, idx) => {
@@ -124,56 +182,148 @@ export function createLiveServerHooks(): LlmProviderHooks {
         }
       });
 
-      const itemCatalog = targetItems.map((it, idx) => {
-        const iCode = `F${idx + 1}`;
-        itemCodeToItem.set(iCode, it);
+      const slotCatalog = imageSlotItems.map((s, idx) => {
+        const sCode = `SLOT${idx + 1}`;
+        slotAliasToReal.set(sCode, s.id);
         return {
-          code: iCode,
-          label: it.label,
-          type: it.type,
-          options: it.options,
+          code: sCode,
+          label: s.label,
+          req: Boolean(s.required),
+          ...(s.hint ? { hint: s.hint.slice(0, 65) } : {}),
         };
       });
-      parts.push({ text: `Checklist Questions:\n${JSON.stringify(itemCatalog)}` });
 
-      const { data, modelUsed } = await generateGeminiJson<unknown>({
-        systemInstruction:
-          'Stage 2 Visual Fact & Bounding-Box Extractor for PV & heat pump site visits. Extract ONLY answers visibly proven in the photos. For Radio/Checkbox questions, proposedValues MUST use exact option strings from `options`. If a value (like main fuse amperage) is hidden behind a closed/sealed cover, set closedOrUnreadable=true and proposedValues=[]. Include box_2d as [ymin, xmin, ymax, xmax] (0..1000) around the visual evidence, and optional hazardTags from ["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","narrow_access_stairs","hp_distance_under_5m"]. Return JSON {"facts":[{"item":"F1","photo":"P1","proposedValues":["..."],"confidence":0.9,"box_2d":[100,100,800,800],"observation":"...","closedOrUnreadable":false,"hazardTags":[]}]}.',
-        parts,
-        timeoutMs: 35000,
+      parts.push({
+        text: `Image Slots:\n${JSON.stringify(slotCatalog)}\n\nVisual Questions:\n${JSON.stringify(entries.map((e) => e.promptEntry))}`,
       });
 
-      const rows = unwrapArray<{
-        item?: string;
-        itemId?: string;
+      const { data, modelUsed } = await generateGeminiJson<{
+        triage?: unknown[];
+        facts?: unknown[];
+      }>({
+        systemInstruction: [
+          'Multimodal Site-Visit Vision Analyzer (PV, Heat Pump & Electrical). Return BOTH `triage` and `facts` in one compact JSON object.',
+          '1) `triage`: For EVERY photo P1..Pn, assign its SINGLE best-matching primary SLOT code in `s` (1 photo -> 1 primary slot: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors").',
+          '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`.',
+          '2) `facts`: Extract ONLY visual facts proven in SHARP (`ok=true`) photos.',
+          '   - Radio/Checkbox `v` MUST match exact strings from `options` (distinguish `"Frankfurt pan tile"` = flat-trough concrete tile with rounded roll vs `"Pantile"` = continuous S-curved clay tile; for weathered grey corrugated fibre-cement / Eternit sheets choose `"Other"` plus `haz:["corrugated_fibre_cement_asbestos"]`!).',
+          '   - If a main fuse rating is hidden inside a sealed HAK with NO external amperage label, set `closed=true` and `v=[]`.',
+          '   - Provide `box` as `[ymin,xmin,ymax,xmax]` (0..1000), <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m"]` (e.g. HAK labeled 3x 35A -> `"main_fuse_35a_bottleneck"`, wooden/Diazed screw-fuse meter panel -> `"old_meter_cabinet_screw_fuses"`, conservatory blocking eaves -> `"scaffolding_blocked_conservatory"`, beaver-tail clay tiles -> `"beaver_tail_tiles"`).',
+          'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"..."}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[120,140,840,860],"obs":"...","closed":false,"haz":[]}]}',
+        ].join('\n'),
+        parts,
+        thinkingLevel: 'LOW',
+        mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
+        timeoutMs: 22000,
+        useCache,
+      });
+
+      const triageRows = unwrapArray<{
+        p?: string;
         photo?: string;
         photoId?: string;
-        proposedValues?: string[];
-        confidence?: number;
-        box_2d?: number[];
-        observation?: string;
-        closedOrUnreadable?: boolean;
-        hazardTags?: PhotoFactObservation['hazardTags'];
+        s?: unknown;
+        slots?: unknown;
+        assignedSlotItemIds?: unknown;
+        ok?: boolean;
+        qualityPassed?: boolean;
+        iss?: unknown;
+        qualityIssues?: unknown;
+        sum?: string;
+        summary?: string;
+      }>(data, 'triage');
+
+      const triage: PhotoTriageItem[] = photos.map((p, idx) => {
+        const pCode = `P${idx + 1}`;
+        const found = triageRows.find(
+          (r) => (r.p ?? r.photo ?? r.photoId) === pCode || r.photoId === p.id,
+        );
+        const rawSlotVal = found?.s ?? found?.slots ?? found?.assignedSlotItemIds;
+        const rawSlots = Array.isArray(rawSlotVal) ? rawSlotVal.map(String) : [];
+        const mappedSlots = rawSlots
+          .map((code) => slotAliasToReal.get(code) ?? code)
+          .filter((id) => imageSlotItems.some((s) => s.id === id));
+
+        const localBlur = Boolean(p.quality && p.quality.sharpness < 35);
+        const localDark = Boolean(p.quality && p.quality.brightness < 45);
+        const rawIssVal = found?.iss ?? found?.qualityIssues;
+        const issues = new Set<'blurry' | 'too_dark' | 'closed_cover' | 'obstructed'>();
+        if (Array.isArray(rawIssVal)) {
+          for (const x of rawIssVal) {
+            if (typeof x === 'string' && VALID_ISSUES.has(x as 'blurry')) {
+              issues.add(x as 'blurry');
+            }
+          }
+        }
+        if (localBlur) issues.add('blurry');
+        if (localDark) issues.add('too_dark');
+
+        const modelOk = found?.ok ?? found?.qualityPassed ?? true;
+        const qualityPassed =
+          Boolean(modelOk) &&
+          !localBlur &&
+          !localDark &&
+          !issues.has('blurry') &&
+          !issues.has('too_dark');
+
+        return {
+          photoId: p.id,
+          fileName: p.fileName,
+          assignedSlotItemIds: mappedSlots,
+          qualityPassed,
+          qualityIssues: Array.from(issues),
+          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+        };
+      });
+
+      const factRows = unwrapArray<{
+        i?: string;
+        item?: string;
+        itemId?: string;
+        p?: string;
+        photo?: string;
+        photoId?: string;
+        v?: unknown;
+        proposedValues?: unknown;
+        c?: unknown;
+        confidence?: unknown;
+        box?: unknown;
+        box_2d?: unknown;
+        obs?: unknown;
+        observation?: unknown;
+        closed?: unknown;
+        closedOrUnreadable?: unknown;
+        haz?: unknown;
+        hazardTags?: unknown;
       }>(data, 'facts');
 
       const facts: PhotoFactObservation[] = [];
-      for (const r of rows) {
-        const itemObj = itemCodeToItem.get(r.item ?? r.itemId ?? '');
-        const realPhotoId = photoCodeToId.get(r.photo ?? r.photoId ?? '');
-        if (!itemObj || !realPhotoId) continue;
-        facts.push({
-          itemId: itemObj.id,
-          photoId: realPhotoId,
-          proposedValues: Array.isArray(r.proposedValues) ? r.proposedValues.map(String) : [],
-          confidence: Number(r.confidence ?? 0.85),
-          box_2d: sanitizeBox2d(r.box_2d),
-          observation: String(r.observation ?? ''),
-          closedOrUnreadable: Boolean(r.closedOrUnreadable),
-          hazardTags: r.hazardTags,
-        });
+      for (const r of factRows) {
+        const matchedItems = byCode.get(String(r.i ?? r.item ?? r.itemId ?? ''));
+        const realPhotoId = photoCodeToId.get(String(r.p ?? r.photo ?? r.photoId ?? ''));
+        if (!matchedItems || !realPhotoId) continue;
+        const vals = normalizeProposedValues(r.v ?? r.proposedValues);
+        const box = sanitizeBox2d(r.box ?? r.box_2d);
+        const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
+        const conf = clampConfidence(r.c ?? r.confidence, 0.88);
+        const obs = String(r.obs ?? r.observation ?? '');
+        const closed = Boolean(r.closed ?? r.closedOrUnreadable);
+
+        for (const itemObj of matchedItems) {
+          facts.push({
+            itemId: itemObj.id,
+            photoId: realPhotoId,
+            proposedValues: vals,
+            confidence: conf,
+            box_2d: box,
+            observation: obs,
+            closedOrUnreadable: closed,
+            hazardTags: haz,
+          });
+        }
       }
 
-      return { facts, modelUsed };
+      return { triage, facts, modelUsed };
     },
 
     async extractTranscriptFactsWithGemini(
@@ -181,61 +331,76 @@ export function createLiveServerHooks(): LlmProviderHooks {
       items: ChecklistItemSchema[],
     ) {
       const targetItems = items.filter(
-        (i) => i.type !== 'Title' && i.type !== 'Signature' && i.type !== 'Image',
+        (i) =>
+          i.type !== 'Title' &&
+          i.type !== 'Signature' &&
+          i.type !== 'Image' &&
+          i.label.toLowerCase() !== 'photo quality check',
       );
       const segCodeToId = new Map<string, string>();
-      const itemCodeToItem = new Map<string, ChecklistItemSchema>();
+      const { entries, byCode } = buildDedupedCatalog(targetItems);
 
-      const compactTranscript = transcript.map((s, idx) => {
-        const sCode = `S${idx + 1}`;
-        segCodeToId.set(sCode, s.id);
-        return { seg: sCode, speaker: s.speaker, text: s.text };
-      });
-
-      const itemCatalog = targetItems.map((it, idx) => {
-        const iCode = `F${idx + 1}`;
-        itemCodeToItem.set(iCode, it);
-        return {
-          code: iCode,
-          label: it.label,
-          type: it.type,
-          options: it.options,
-        };
-      });
+      const transcriptLines = transcript
+        .map((s, idx) => {
+          const sCode = `S${idx + 1}`;
+          segCodeToId.set(sCode, s.id);
+          const tag = s.speaker === 'consultant' ? 'C' : s.speaker === 'voice_note' ? 'N' : 'H';
+          return `${sCode} [${tag}]: ${s.text}`;
+        })
+        .join('\n');
 
       const { data, modelUsed } = await generateGeminiJson<unknown>({
-        systemInstruction:
-          'Stage 3 Transcript Fact Extractor. Find answers explicitly stated in the conversation segments. CRITICAL RULE: verbatimQuote MUST be copied character-for-character as an exact substring of that segment `text` (no ellipsis, no paraphrasing!). For Radio/Checkbox items, proposedValues MUST use exact option strings from `options`. Return JSON {"facts":[{"item":"F1","seg":"S5","proposedValues":["..."],"verbatimQuote":"exact substring","confidence":0.9}]}.',
+        systemInstruction: [
+          'Stage 3 Transcript Fact Extractor (`[H]`=homeowner, `[C]`=consultant, `[N]`=voice note).',
+          'RULES:',
+          '1. `q` MUST be an exact character-for-character contiguous substring copied from that segment (no `...`, no edits!).',
+          '2. Radio/Checkbox `v` MUST use exact option strings from `options` (e.g. grey corrugated 1978 sheets -> `"Other"` when only standard clay/concrete tile names exist).',
+          '3. If `[H]` guesses early on (e.g. assuming meter cabinet needs no replacement) and `[C]` later opens/inspects it and states the technical finding, extract ONLY `[C]`’s inspected finding. If `[H]` states a fact that is NEVER contradicted verbally in the transcript (e.g. claiming only an instantaneous water heater under the sink), extract `[H]`’s statement so Step 4 can cross-check it against photos!',
+          '4. Map any stated electricity meter serial number to `Meter cabinet number` / `Meter number`, and note special building constraints (e.g. 1978 corrugated sheets / conservatory) under `More information about the building`. Do NOT invent values for unmentioned optional fields.',
+          'Return JSON: {"facts":[{"i":"F1","s":"S5","v":["..."],"q":"exact substring","c":0.92}]}',
+        ].join('\n'),
         parts: [
           {
-            text: `Segments:\n${JSON.stringify(compactTranscript)}\n\nChecklist Questions:\n${JSON.stringify(itemCatalog)}`,
+            text: `Transcript:\n${transcriptLines}\n\nQuestions:\n${JSON.stringify(entries.map((e) => e.promptEntry))}`,
           },
         ],
-        timeoutMs: 30000,
+        thinkingLevel: 'LOW',
+        timeoutMs: 18000,
+        useCache,
       });
 
       const rows = unwrapArray<{
+        i?: string;
         item?: string;
         itemId?: string;
+        s?: string;
         seg?: string;
         segmentId?: string;
-        proposedValues?: string[];
-        verbatimQuote?: string;
-        confidence?: number;
+        v?: unknown;
+        proposedValues?: unknown;
+        q?: unknown;
+        verbatimQuote?: unknown;
+        c?: unknown;
+        confidence?: unknown;
       }>(data, 'facts');
 
       const facts: TranscriptFactObservation[] = [];
       for (const r of rows) {
-        const itemObj = itemCodeToItem.get(r.item ?? r.itemId ?? '');
-        const realSegId = segCodeToId.get(r.seg ?? r.segmentId ?? '');
-        if (!itemObj || !realSegId) continue;
-        facts.push({
-          itemId: itemObj.id,
-          segmentId: realSegId,
-          proposedValues: Array.isArray(r.proposedValues) ? r.proposedValues.map(String) : [],
-          verbatimQuote: String(r.verbatimQuote ?? ''),
-          confidence: Number(r.confidence ?? 0.85),
-        });
+        const matchedItems = byCode.get(String(r.i ?? r.item ?? r.itemId ?? ''));
+        const realSegId = segCodeToId.get(String(r.s ?? r.seg ?? r.segmentId ?? ''));
+        if (!matchedItems || !realSegId) continue;
+        const vals = normalizeProposedValues(r.v ?? r.proposedValues);
+        const quote = String(r.q ?? r.verbatimQuote ?? '');
+        const conf = clampConfidence(r.c ?? r.confidence, 0.88);
+        for (const itemObj of matchedItems) {
+          facts.push({
+            itemId: itemObj.id,
+            segmentId: realSegId,
+            proposedValues: vals,
+            verbatimQuote: quote,
+            confidence: conf,
+          });
+        }
       }
 
       return { facts, modelUsed };

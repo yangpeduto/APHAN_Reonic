@@ -1,5 +1,8 @@
+import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
+
+dns.setDefaultResultOrder('ipv4first');
 
 let loaded = false;
 

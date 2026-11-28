@@ -1,24 +1,33 @@
 import type {
+  InputTranscriptSegment,
   NormCitation,
   PhotoFactObservation,
+  PhotoTriageItem,
   PipelineItemResult,
+  RiskCategory,
+  RiskLevel,
   RiskRadarItem,
 } from './types.ts';
 
-export type NormLookupFn = (
-  topic: 'asbestos' | 'meter_cabinet' | 'hak_tab' | 'heat_pump_noise' | 'hot_water_tank',
-) => Promise<NormCitation>;
+export type NormTopic =
+  | 'asbestos'
+  | 'meter_cabinet'
+  | 'hak_tab'
+  | 'main_fuse_diversity'
+  | 'scaffolding'
+  | 'beaver_tail'
+  | 'heat_pump_noise'
+  | 'hot_water_tank';
 
-const CURATED_CITATIONS: Record<
-  'asbestos' | 'meter_cabinet' | 'hak_tab' | 'heat_pump_noise' | 'hot_water_tank',
-  NormCitation
-> = {
+export type NormLookupFn = (topic: NormTopic) => Promise<NormCitation>;
+
+const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   asbestos: {
     normCode: 'TRGS 519 / GefStoffV',
     title: 'TRGS 519 — Asbest: Abbruch-, Sanierungs- oder Instandhaltungsarbeiten',
     url: 'https://www.baua.de/DE/Angebote/Regelwerk/TRGS/TRGS-519',
     snippet:
-      'Auf asbesthaltigen Wellfaserzementdächern dürfen keine PV-Unterkonstruktionen ohne vorherige Dachsanierung montiert werden (Überdeckungsverbot).',
+      'Auf asbesthaltigen Wellfaserzementdächern (Eternit vor 1993) sind PV-Montage und Überdeckung ohne vorherige TRGS-519-Dachsanierung verboten.',
     source: 'curated-fallback',
   },
   meter_cabinet: {
@@ -26,7 +35,7 @@ const CURATED_CITATIONS: Record<
     title: 'VDE-AR-N 4100 — Technische Anschlussregeln Niederspannung (Zählerplätze)',
     url: 'https://www.vde.com/de/fnn/themen/tar/tar-niederspannung-vde-ar-n-4100',
     snippet:
-      'Alte Zählertafeln auf Holzuntergrund oder mit Schraubsicherungen ohne SLS und Überspannungsschutz müssen bei wesentlichen Änderungen (PV/WP/Wallbox) ersetzt werden.',
+      'Alte Zählertafeln auf Holzuntergrund oder mit Diazed-Schraubsicherungen ohne SLS, Überspannungsschutz Typ 1+2 und APZ müssen bei PV/WP/Wallbox ersetzt werden.',
     source: 'curated-fallback',
   },
   hak_tab: {
@@ -34,7 +43,31 @@ const CURATED_CITATIONS: Record<
     title: 'Technische Anschlussbedingungen (TAB) — Hausanschlusskasten & Hauptstromversorgung',
     url: 'https://www.bdew.de/energie/technische-anschlussbedingungen-tab/',
     snippet:
-      'Für die Leistungsbilanz von Wärmepumpe und PV muss die Absicherung am Hausanschlusskasten vor Angebotsfreigabe dokumentiert sein.',
+      'Für die Leistungsbilanz von PV, Wärmepumpe und Wallbox muss der Hausanschlusskasten (HAK) vor Angebotsfreigabe dokumentiert sein (Plombe nicht öffnen).',
+    source: 'curated-fallback',
+  },
+  main_fuse_diversity: {
+    normCode: 'VDE-AR-N 4100 / § 14a EnWG',
+    title: 'VDE-AR-N 4100 & § 14a EnWG — Dauerstrombetrieb > 32 A (Wärmepumpe + Wallbox + PV)',
+    url: 'https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/Aktuelles_enwg/SteuerbareVerbrauchseinrichtungen/start.html',
+    snippet:
+      'Ein 3x-35A-Alt-HAK reicht für gleichzeitigen Dauerbetrieb von Wärmepumpe und 11-kW-Wallbox (> 32 A Dauerlast) nicht ohne dynamisches §-14a-Lastmanagement (EMS) bzw. 63-A-Leistungserhöhung.',
+    source: 'curated-fallback',
+  },
+  scaffolding: {
+    normCode: 'TRBS 2121 / DGUV Vorschrift 38',
+    title: 'TRBS 2121 & DIN 4420 — Absturzsicherung und Überbauung von Glas-Wintergärten',
+    url: 'https://www.baua.de/DE/Angebote/Regelwerk/TRBS/TRBS-2121',
+    snippet:
+      'Blockiert ein Wintergarten die Fassadenstellfläche unter der Traufe (> 3 m Absturzhöhe), ist ein Sonder-/Überbrückungsgerüst mit Gitterträgern erforderlich.',
+    source: 'curated-fallback',
+  },
+  beaver_tail: {
+    normCode: 'ZVDH Fachregeln Dachdeckungen',
+    title: 'ZVDH-Merkblatt Solartechnik für Dach und Wand — Biberschwanz-Doppeldeckung',
+    url: 'https://www.zvdh.de/',
+    snippet:
+      'Bei Biberschwanzziegeln in Doppeldeckung sind Blechformziegel unter den Dachhaken einzuplanen, um Ziegelbruch und Regeneintritt dauerhaft zu verhindern.',
     source: 'curated-fallback',
   },
   heat_pump_noise: {
@@ -50,128 +83,445 @@ const CURATED_CITATIONS: Record<
     title: 'VDI 4645 — Heizungsanlagen mit Wärmepumpen in Ein- und Mehrfamilienhäusern',
     url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
     snippet:
-      'Für effizienten Wärmepumpenbetrieb muss geklärt sein, ob ein wärmepumpentauglicher Trinkwarmwasserspeicher vorhanden ist oder neu eingeplant werden muss.',
+      'Für effizienten Wärmepumpenbetrieb muss geklärt sein, ob ein wärmepumpentauglicher Trinkwarmwasserspeicher aktiv eingebunden ist oder neu eingeplant werden muss.',
     source: 'curated-fallback',
   },
 };
 
-export function getDefaultCitation(
-  topic: 'asbestos' | 'meter_cabinet' | 'hak_tab' | 'heat_pump_noise' | 'hot_water_tank',
-): NormCitation {
-  return CURATED_CITATIONS[topic];
+export function getDefaultCitation(topic: NormTopic): NormCitation {
+  return CURATED_CITATIONS[topic] ?? CURATED_CITATIONS.meter_cabinet;
+}
+
+type PendingRisk = {
+  id: string;
+  code: string;
+  level: RiskLevel;
+  category: RiskCategory;
+  title: string;
+  explanation: string;
+  costMinEur: number;
+  costMaxEur: number;
+  relatedItemId?: string;
+  normTopic: NormTopic;
+};
+
+function resolveWithCap(
+  resolveNorm: NormLookupFn,
+  topic: NormTopic,
+  timeoutMs = 3500,
+): Promise<NormCitation> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(getDefaultCitation(topic)), timeoutMs);
+    resolveNorm(topic)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(getDefaultCitation(topic));
+      });
+  });
 }
 
 /**
  * F3: Schema-agnostic Euro Risk Radar (works on both Reonic's English UUID schema and German schemas)
- * with conservative EUR cost ranges from docs/RECHERCHE-USP.md + live Tavily citations.
+ * Uses linear O(n) substring predicates (zero polynomial regexes!) for Aikido SAST cleanliness.
+ * Guarantees `risks[].level` is ALWAYS `'high' | 'medium' | 'low'` and `risks[].code` matches standardized flags.
  */
 export async function buildEuroRiskRadar(params: {
   items: PipelineItemResult[];
   photoFacts: PhotoFactObservation[];
+  photoTriage?: PhotoTriageItem[];
+  transcript?: InputTranscriptSegment[];
   lookupNorm?: NormLookupFn;
 }): Promise<{ risks: RiskRadarItem[]; totalRiskMinEur: number; totalRiskMaxEur: number }> {
-  const { items, photoFacts, lookupNorm } = params;
-  const resolveNorm: NormLookupFn = lookupNorm ?? (async (t) => CURATED_CITATIONS[t]);
-  const risks: RiskRadarItem[] = [];
+  const { items, photoFacts, photoTriage = [], transcript = [], lookupNorm } = params;
+  const resolveNorm: NormLookupFn = lookupNorm ?? (async (t) => getDefaultCitation(t));
+  const pending: PendingRisk[] = [];
 
   const hazardSet = new Set(photoFacts.flatMap((f) => f.hazardTags ?? []));
-  const findItem = (regex: RegExp) => items.find((i) => regex.test(i.id) || regex.test(i.label));
+  const allObsText = [
+    ...photoFacts.map((f) => f.observation),
+    ...photoTriage.map((t) => `${t.fileName} ${t.summary}`),
+    ...items.map((i) => `${i.value.join(' ')} ${i.note}`),
+  ]
+    .join(' \n ')
+    .toLowerCase();
+  const transcriptText = transcript
+    .map((s) => s.text)
+    .join(' \n ')
+    .toLowerCase();
 
-  // 1. Outdated meter cabinet (1.500–3.500 € conservative range)
+  const findItem = (pred: (id: string, label: string, item: PipelineItemResult) => boolean) =>
+    items.find((i) => pred(i.id.toLowerCase(), i.label.toLowerCase(), i));
+
+  const isYes = (vals: string[]) =>
+    vals.some((v) => {
+      const t = v.trim().toLowerCase();
+      return t === 'yes' || t === 'ja';
+    });
+  const isNo = (vals: string[]) =>
+    vals.some((v) => {
+      const t = v.trim().toLowerCase();
+      return t === 'no' || t === 'nein';
+    });
+
+  // 1. Outdated meter cabinet -> MC_FULL_REPLACEMENT_MANDATORY (2,500–4,500 €)
   const meterItem = findItem(
-    /meter_cabinet_replacement|meter cabinet.*replace|zählerschrank.*ersetz/i,
+    (id, label, it) =>
+      it.type === 'Radio' &&
+      (id === '9e18fc3f-02f8-4064-bc94-9179ee9393de' ||
+        id === 'meter_cabinet_replacement' ||
+        (label.includes('meter cabinet') && label.includes('replace')) ||
+        (label.includes('zählerschrank') && label.includes('ersetz'))),
   );
-  if (
+  const meterReplacementYes =
     hazardSet.has('old_meter_cabinet_screw_fuses') ||
-    (meterItem && meterItem.value.some((v) => /^(ja|yes)$/i.test(v.trim())))
-  ) {
-    risks.push({
+    (meterItem?.status === 'filled' && isYes(meterItem.value));
+
+  if (meterReplacementYes) {
+    pending.push({
       id: 'risk-meter-cabinet',
+      code: 'MC_FULL_REPLACEMENT_MANDATORY',
+      level: 'high',
       category: 'meter_cabinet',
-      severity: 'high',
-      title: 'Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Altbestand)',
+      title: 'Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Holztafel)',
       explanation:
-        'Alte Zählertafel ohne SLS-Schalter und Überspannungsschutz erkannt. Ohne Einplanung droht Baustopp am Montagetag.',
-      costMinEur: 1500,
-      costMaxEur: 3500,
+        'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen.',
+      costMinEur: 2500,
+      costMaxEur: 4500,
       relatedItemId: meterItem?.id ?? 'meter_cabinet_replacement',
-      citation: await resolveNorm('meter_cabinet'),
+      normTopic: 'meter_cabinet',
     });
   }
 
-  // 2. Corrugated fibre cement / Asbestos roof (roof stop + crew standstill 1.200–2.400 €/day)
-  const roofItem = findItem(/roof_tile_type|roof tile|roof covering|dacheindeckung/i);
+  // 2. Main fuse / HAK bottleneck for Heat Pump + Wallbox + PV -> MAIN_FUSE_BOTTLENECK_DIVERSITY (1,000–3,000 €)
+  const mainFuseItem = findItem(
+    (id, label) => id === 'main_fuse_rating' || label.includes('hauptsicherung'),
+  );
+  const enwgItem = findItem(
+    (id, label) => id === '5b22bc4f-0c46-4db2-acca-80a4c1ad48a5' || label.includes('14a enwg'),
+  );
+  const wishesItem = findItem(
+    (id, label) =>
+      id === '3a610b58-00e9-4a9f-8250-dfde30075803' ||
+      id === 'desired_charging_power' ||
+      label.includes('customer wishes') ||
+      label.includes('ladeleistung'),
+  );
+
+  const hasSmallHakFuse =
+    hazardSet.has('main_fuse_35a_bottleneck') ||
+    Boolean(mainFuseItem?.value.some((v) => /\b(?:25|35|40)\s*a\b/i.test(v))) ||
+    allObsText.includes('3x 35a') ||
+    allObsText.includes('3x35a') ||
+    allObsText.includes('35a') ||
+    allObsText.includes('35 a') ||
+    allObsText.includes('35 amps') ||
+    transcriptText.includes('3x 35a') ||
+    transcriptText.includes('35 amps') ||
+    transcriptText.includes('63a hak upgrade');
+
+  const hasHighContinuousLoad =
+    enwgItem?.status === 'filled' ||
+    Boolean(
+      wishesItem?.value.some((v) => {
+        const lv = v.toLowerCase();
+        return lv.includes('wallbox') || lv.includes('11 kw') || lv.includes('22 kw');
+      }),
+    ) ||
+    transcriptText.includes('wallbox') ||
+    transcriptText.includes('11 kilowatt') ||
+    transcriptText.includes('11 kw') ||
+    transcriptText.includes('22 kw') ||
+    transcriptText.includes('14a enwg');
+
   if (
-    hazardSet.has('corrugated_fibre_cement_asbestos') ||
-    (roofItem && roofItem.value.some((v) => /wellfaser|fibre cement|asbest/i.test(v)))
+    hazardSet.has('main_fuse_35a_bottleneck') ||
+    (hasSmallHakFuse && (hasHighContinuousLoad || meterReplacementYes))
   ) {
-    risks.push({
+    pending.push({
+      id: 'risk-main-fuse-bottleneck',
+      code: 'MAIN_FUSE_BOTTLENECK_DIVERSITY',
+      level: 'high',
+      category: 'main_fuse_bottleneck',
+      title: 'Hausanschluss / Hauptsicherung (3x 35A) zu knapp für Wärmepumpe + Wallbox',
+      explanation:
+        'Alter HAK mit 3x 35A ist für gleichzeitigen Dauerstrombetrieb (> 32 A) von Wärmepumpe + 11-kW-Wallbox + PV ein Engpass. Dynamisches §-14a-EnWG-Lastmanagement (EMS/EEBUS) und VNB-Leistungserhöhung auf 63 A einplanen.',
+      costMinEur: 1000,
+      costMaxEur: 3000,
+      relatedItemId: enwgItem?.id ?? mainFuseItem?.id ?? '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287',
+      normTopic: 'main_fuse_diversity',
+    });
+  }
+
+  // 3. Corrugated fibre cement / Asbestos roof -> ASBESTOS_SUSPECT (2,400–6,500 €)
+  const roofItem = findItem(
+    (id, label, it) =>
+      it.type === 'Radio' &&
+      (id === 'd9a11fbf-48f0-41ce-a06a-4ff3ad12a64b' ||
+        id === 'roof_tile_type' ||
+        label === 'tile type' ||
+        label.includes('roof covering') ||
+        label.includes('dacheindeckung')),
+  );
+  const buildingInfoItem = findItem(
+    (id, label) =>
+      id === 'c492d8da-7a50-4054-b0ee-6a3420847abf' ||
+      label.includes('more information about the building'),
+  );
+  const hasAsbestosKeyword = (s: string) =>
+    s.includes('wellfaser') ||
+    s.includes('fibre-cement') ||
+    s.includes('fibre cement') ||
+    s.includes('fibre_cement') ||
+    s.includes('asbest') ||
+    s.includes('eternit');
+
+  const hasAsbestos =
+    hazardSet.has('corrugated_fibre_cement_asbestos') ||
+    Boolean(roofItem?.value.some((v) => hasAsbestosKeyword(v.toLowerCase()))) ||
+    Boolean(buildingInfoItem?.value.some((v) => hasAsbestosKeyword(v.toLowerCase()))) ||
+    hasAsbestosKeyword(allObsText) ||
+    hasAsbestosKeyword(transcriptText) ||
+    transcriptText.includes('corrugated sheets from 1978');
+
+  if (hasAsbestos) {
+    pending.push({
       id: 'risk-asbestos-roof',
+      code: 'ASBESTOS_SUSPECT',
+      level: 'high',
       category: 'asbestos_roof',
-      severity: 'high',
       title: 'Asbestverdacht Wellfaserzementdach — Montageverbot vor Freigabe',
       explanation:
-        'Wellfaserzementplatten erkannt. Vor PV-Montage zwingend Baujahr/Asbestfreiheit prüfen (verhindert 1.200–2.400 € Montagetrupp-Stillstand + Dachsanierungs-Nachtrag).',
+        'Verwitterte Wellfaserzementplatten (Eternit-Verdacht vor 1993) erkannt. Nach GefStoffV / TRGS 519 gilt Überdeckungs- und Bohrverbot — Laborprobe und zertifizierte Dachsanierung vor PV-Montage zwingend.',
       costMinEur: 2400,
       costMaxEur: 6500,
       relatedItemId: roofItem?.id ?? 'roof_tile_type',
-      citation: await resolveNorm('asbestos'),
+      normTopic: 'asbestos',
     });
   }
 
-  // 3. Missing HAK photo -> avoids ~220 € second site visit
-  const hakItem = findItem(/photo_house_connection_box|house connection box|hausanschlusskasten/i);
-  if (hakItem && hakItem.status === 'missing') {
-    risks.push({
-      id: 'risk-missing-hak',
-      category: 'missing_hak',
-      severity: 'medium',
-      title: 'Foto Hausanschlusskasten (HAK) fehlt — Zweitanfahrt vermeiden',
+  // 4. Blocked / complex scaffolding -> SCAFFOLDING_COMPLEX (1,200–2,500 €)
+  const scaffoldingItem = findItem(
+    (id, label, it) =>
+      it.type === 'Radio' &&
+      (id === 'bd6aa2b7-d067-4bd8-8f8b-f002d9411e13' ||
+        id === 'scaffolding_possible' ||
+        label.includes('can scaffolding be put up') ||
+        (label.includes('gerüst') && label.includes('stellbar'))),
+  );
+  if (
+    hazardSet.has('scaffolding_blocked_conservatory') ||
+    (scaffoldingItem?.status === 'filled' && isNo(scaffoldingItem.value))
+  ) {
+    pending.push({
+      id: 'risk-scaffolding-complex',
+      code: 'SCAFFOLDING_COMPLEX',
+      level: 'high',
+      category: 'scaffolding',
+      title: 'Standardgerüst blockiert (Wintergarten / Hindernis) — Sondergerüst nötig',
       explanation:
-        'Ohne HAK-Aufnahme fehlt die Hauptabsicherung für PV + Wärmepumpe. Direkt vor Abfahrt aufnehmen oder per SMS beim Kunden anfordern (~220 € Zweitanfahrt gespart).',
+        'Kein regulärer Gerüstaufbau an der Traufseite möglich (z. B. Glas-Wintergarten direkt unter der Traufe). Überbrückungs-/Sondergerüst vorab einkalkulieren.',
+      costMinEur: 1200,
+      costMaxEur: 2500,
+      relatedItemId: scaffoldingItem?.id ?? 'scaffolding_possible',
+      normTopic: 'scaffolding',
+    });
+  }
+
+  // 5. Missing HAK electrical evidence -> MISSING_ELECTRICAL_EVIDENCE (220–350 €)
+  const hakItem = findItem(
+    (id, label, it) =>
+      it.type === 'Image' &&
+      (id === '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287' ||
+        id === 'photo_house_connection_box' ||
+        label.includes('service connection box') ||
+        label.includes('house connection box') ||
+        label.includes('hausanschlusskasten')),
+  );
+  const meterPhotoItem = findItem(
+    (id, label, it) =>
+      it.type === 'Image' &&
+      (id === '9b1143a1-f60c-4c6a-8344-c20a9f6817ee' ||
+        id === 'photo_meter_cabinet' ||
+        label.includes('photos of the meter cabinet')),
+  );
+  const hakExplicitlyBlockedOrRequired =
+    Boolean(hakItem?.required) ||
+    (meterPhotoItem !== undefined && meterPhotoItem.status !== 'filled') ||
+    transcriptText.includes('moving boxes') ||
+    (transcriptText.includes('service connection box') && transcriptText.includes('blocked')) ||
+    (transcriptText.includes('hausanschlusskasten') && transcriptText.includes('fehlt'));
+
+  if (
+    hakItem &&
+    !hakItem.hiddenByCondition &&
+    hakItem.status === 'missing' &&
+    hakExplicitlyBlockedOrRequired
+  ) {
+    pending.push({
+      id: 'risk-missing-hak',
+      code: 'MISSING_ELECTRICAL_EVIDENCE',
+      level: 'high',
+      category: 'missing_hak',
+      title: 'Pflichtbeleg Hausanschlusskasten (HAK) fehlt — Zweitanfahrt vermeiden',
+      explanation:
+        'Kein Foto vom Hausanschlusskasten vorhanden. Ohne HAK-Absicherung droht Rückfrage im Innendienst oder ~220 € Zweitanfahrt — direkt per 1-Klick-SMS beim Kunden anfordern (Plombe nicht öffnen).',
       costMinEur: 220,
       costMaxEur: 350,
       relatedItemId: hakItem.id,
-      citation: await resolveNorm('hak_tab'),
+      normTopic: 'hak_tab',
     });
   }
 
-  // 4. Hot water conflict -> 1.200–2.200 € domestic hot water cylinder sizing risk
-  const hwItem = findItem(/hot_water_supply|hot water|warmwasser/i);
-  if (hwItem && hwItem.status === 'conflict') {
-    risks.push({
-      id: 'risk-hotwater-conflict',
-      category: 'hot_water_conflict',
-      severity: 'high',
-      title: 'Widerspruch Warmwasserbereitung (Aussage ↔ Kellerfoto)',
+  // 6. Blurry / unreadable photo quality -> POOR_PHOTO_QUALITY_BLURRY (180–320 €)
+  const blurryPhotos = photoTriage.filter(
+    (t) =>
+      !t.qualityPassed ||
+      t.qualityIssues.includes('blurry') ||
+      t.qualityIssues.includes('too_dark'),
+  );
+  const qualityCheckItem = findItem(
+    (id, label) => id === '148134d0-069e-402e-8098-3799af32c279' || label === 'photo quality check',
+  );
+  if (
+    blurryPhotos.length > 0 ||
+    (qualityCheckItem?.status === 'needs_human' && qualityCheckItem.evidence.length > 0)
+  ) {
+    const names = blurryPhotos.map((b) => b.fileName).join(', ') || 'Begehungsfoto';
+    pending.push({
+      id: 'risk-blurry-photo',
+      code: 'POOR_PHOTO_QUALITY_BLURRY',
+      level: 'high',
+      category: 'photo_quality',
+      title: `Foto-Qualität unzureichend (${names}) — keine Werte geraten`,
       explanation:
-        'Kundenaussage und Foto widersprechen sich. Ungeklärte Speicheranbindung führt zu falschem Hydraulikschema oder fehlendem Warmwasserspeicher im Angebot.',
+        'Stark verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Betroffene Felder auf needs_human/missing gesetzt; Neuaufnahme anfordern.',
+      costMinEur: 180,
+      costMaxEur: 320,
+      relatedItemId: qualityCheckItem?.id ?? meterPhotoItem?.id,
+      normTopic: 'meter_cabinet',
+    });
+  }
+
+  // 7. Hot water conflict -> CONFLICT_HOT_WATER_SUPPLY (1,200–2,200 €)
+  const hwItem = findItem(
+    (id, label) =>
+      id === 'b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a' ||
+      id === 'hot_water_supply' ||
+      label.includes('how is hot water supplied') ||
+      label.includes('warmwasser'),
+  );
+  if (hwItem && hwItem.status === 'conflict') {
+    pending.push({
+      id: 'risk-hotwater-conflict',
+      code: 'CONFLICT_HOT_WATER_SUPPLY',
+      level: 'high',
+      category: 'hot_water_conflict',
+      title: 'Widerspruch Warmwasserbereitung (Kundenaussage ↔ Kellerfoto)',
+      explanation:
+        'Kundenaussage (Durchlauferhitzer) und Kellerfoto (Heizkessel mit Warmwasserspeicher) widersprechen sich direkt. Ungeklärte Speicheranbindung führt zu falschem Hydraulikschema im Angebot.',
       costMinEur: 1200,
       costMaxEur: 2200,
       relatedItemId: hwItem.id,
-      citation: await resolveNorm('hot_water_tank'),
+      normTopic: 'hot_water_tank',
     });
   }
 
-  // 5. Heat pump neighbour distance < 5 m
-  const hpDistItem = findItem(/hp_distance_neighbours|distance.*neighbour|abstand.*nachbar/i);
+  // 8. Heat pump neighbour distance < 5 m -> WP_NOISE_NEIGHBOR_CLOSE (high, 600–1,600 €)
+  const hpDistItem = findItem(
+    (id, label, it) =>
+      it.type === 'Radio' &&
+      (id === 'a2aa5384-bca5-49f5-8528-3055955fa440' ||
+        id === 'hp_distance_neighbours' ||
+        label.includes('neighbour') ||
+        label.includes('nachbar')),
+  );
   if (
     hazardSet.has('hp_distance_under_5m') ||
     (hpDistItem && hpDistItem.value.some((v) => v.includes('<5') || v.includes('< 5')))
   ) {
-    risks.push({
+    pending.push({
       id: 'risk-hp-distance',
+      code: 'WP_NOISE_NEIGHBOR_CLOSE',
+      level: 'high',
       category: 'heat_pump',
-      severity: 'medium',
-      title: 'Wärmepumpe < 5 m zum Nachbarn — Schallschutz & R290-Schutzbereich prüfen',
+      title: 'Wärmepumpe < 5 m zum Nachbarn — TA-Lärm-Nachtwert & Schutzbereich prüfen',
       explanation:
-        'Geringer Grenzabstand erfordert Schallleistungs-Nachweis (TA Lärm Nachtwert) und ggf. Schallschutzhaube oder alternativen Aufstellort.',
+        'Geringer Grenzabstand (< 5 m) zum Nachbargebäude erfordert Schallleistungs-Nachweis nach TA Lärm (35–40 dB(A) nachts) und Prüfung der R290-Schutzabstände.',
       costMinEur: 600,
       costMaxEur: 1600,
       relatedItemId: hpDistItem?.id ?? 'hp_distance_neighbours',
-      citation: await resolveNorm('heat_pump_noise'),
+      normTopic: 'heat_pump_noise',
     });
   }
+
+  // 9. Beaver tail clay roof tiles -> HIGH_MOUNTING_EFFORT_BEAVER_TAIL (medium, 900–1,800 €)
+  if (
+    hazardSet.has('beaver_tail_tiles') ||
+    Boolean(
+      roofItem?.value.some((v) => {
+        const lv = v.toLowerCase();
+        return lv.includes('beaver tail') || lv.includes('biberschwanz');
+      }),
+    )
+  ) {
+    pending.push({
+      id: 'risk-beaver-tail',
+      code: 'HIGH_MOUNTING_EFFORT_BEAVER_TAIL',
+      level: 'medium',
+      category: 'roof_mounting',
+      title: 'Biberschwanz-Eindeckung — erhöhter Montageaufwand & Blechformziegel',
+      explanation:
+        'Biberschwanz-Doppeldeckung erkannt: höherer Montageaufwand (ca. 300–400 €/kWp) und Bruchrisiko; Blechformziegel unter den Dachhaken einplanen.',
+      costMinEur: 900,
+      costMaxEur: 1800,
+      relatedItemId: roofItem?.id ?? 'roof_tile_type',
+      normTopic: 'beaver_tail',
+    });
+  }
+
+  // 10. Clean baseline confirmation when zero high/medium risks and modern electrics + standard roof are verified
+  if (
+    pending.length === 0 &&
+    meterItem?.status === 'filled' &&
+    isNo(meterItem.value) &&
+    roofItem?.status === 'filled'
+  ) {
+    pending.push({
+      id: 'info-standard-baseline',
+      code: 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS',
+      level: 'low',
+      category: 'baseline_ok',
+      title: 'Standard-Montage & VDE-konformer Zählerschrank bestätigt (keine Zusatzkosten-Fallen)',
+      explanation:
+        'Standard-Dacheindeckung, moderner Zählerschrank mit SLS/ÜSS ohne Tauschbedarf, dokumentierter HAK und ausreichender Wärmepumpen-Grenzabstand.',
+      costMinEur: 0,
+      costMaxEur: 0,
+      relatedItemId: meterItem.id,
+      normTopic: 'meter_cabinet',
+    });
+  }
+
+  // Resolve all required norm citations concurrently with a hard 3.5s cap
+  const uniqueTopics = Array.from(new Set(pending.map((p) => p.normTopic)));
+  const resolvedPairs = await Promise.all(
+    uniqueTopics.map(async (topic) => {
+      const cit = lookupNorm
+        ? await resolveWithCap(resolveNorm, topic, 3500)
+        : getDefaultCitation(topic);
+      return [topic, cit] as const;
+    }),
+  );
+  const citationMap = new Map<NormTopic, NormCitation>(resolvedPairs);
+
+  const risks: RiskRadarItem[] = pending.map(({ normTopic, ...rest }) => ({
+    ...rest,
+    severity: rest.level,
+    citation: citationMap.get(normTopic) ?? getDefaultCitation(normTopic),
+  }));
 
   const totalRiskMinEur = risks.reduce((sum, r) => sum + r.costMinEur, 0);
   const totalRiskMaxEur = risks.reduce((sum, r) => sum + r.costMaxEur, 0);

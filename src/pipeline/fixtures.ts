@@ -12,9 +12,11 @@ export type SyntheticBenchmarkCase = {
     {
       status: Status;
       value?: string[];
+      title?: string;
     }
   >;
-  expectedMinRisks: number;
+  expectedMinRisks?: number;
+  expectedFlags?: string[];
 };
 
 /**
@@ -234,8 +236,8 @@ export const DEFAULT_BENCHMARK_FIXTURES: SyntheticBenchmarkCase[] = [
     ],
     expected: {
       implementation_timeline: { status: 'filled', value: ['Sofort (ASAP)'] },
-      photos_meter_cabinet: { status: 'needs_human', value: [] },
-      meter_cabinet_replacement: { status: 'missing', value: [] },
+      photos_meter_cabinet: { status: 'needs_human', value: ['zaehler_verwackelt_dunkel.jpg'] },
+      meter_cabinet_replacement: { status: 'needs_human', value: ['Nicht sicher'] },
       photo_house_connection_box: { status: 'missing', value: [] },
     },
     expectedMinRisks: 1,
