@@ -1,10 +1,10 @@
 {
-  "visitId": "TC-04-hot-water-conflict",
+  "visitId": "tc-04-live",
   "schemaId": "reonic-official-h360-offer",
   "schemaName": "Reonic Official Example (h360Offer)",
   "mode": "live-gemini",
-  "analyzedAt": "2026-11-28T16:20:16.994Z",
-  "totalDurationMs": 5738,
+  "analyzedAt": "2026-11-28T17:36:25.921Z",
+  "totalDurationMs": 9971,
   "photoTriage": [
     {
       "photoId": "01_roof_semi_detached_flat_tile",
@@ -12,7 +12,8 @@
       "assignedSlotItemIds": ["1aa2942f-cf3c-4dbc-bd41-354d75390a11"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Pitched roof surface with flat interlocking tiles"
+      "summary": "Full view of pitched roof with flat tiles and facade area",
+      "focusBox2d": [47, 85, 834, 858]
     },
     {
       "photoId": "02_roof_tile_closeup_flat_tile",
@@ -20,7 +21,8 @@
       "assignedSlotItemIds": ["8386b490-4831-4fd2-b8b1-2b2029872d15"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Close-up of flat roof tiles and ridge"
+      "summary": "Close-up view of flat roof tiles and roof edge",
+      "focusBox2d": [287, 477, 988, 1000]
     },
     {
       "photoId": "03_meter_cabinet_modern_ehz",
@@ -28,7 +30,8 @@
       "assignedSlotItemIds": ["9b1143a1-f60c-4c6a-8344-c20a9f6817ee"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Open modern meter cabinet with eHZ electronic meter"
+      "summary": "Open modern meter cabinet with eHZ digital meter and circuit breakers",
+      "focusBox2d": [82, 237, 936, 769]
     },
     {
       "photoId": "04_gas_boiler_with_hot_water_tank",
@@ -36,7 +39,8 @@
       "assignedSlotItemIds": ["1c1070c9-1532-4fcd-bc3c-a12f0ea383b0"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Boiler room with wall-mounted gas boiler and hot water storage tank"
+      "summary": "Boiler room overview showing wall-hung gas boiler and domestic hot water tank",
+      "focusBox2d": [133, 368, 532, 496]
     },
     {
       "photoId": "05_boiler_nameplate_closeup",
@@ -44,7 +48,8 @@
       "assignedSlotItemIds": ["1c1070c9-1532-4fcd-bc3c-a12f0ea383b0"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Nameplate of Viessmann Vitodens 200 boiler"
+      "summary": "Nameplate of Viessmann Vitodens 200 heating system",
+      "focusBox2d": [247, 429, 848, 642]
     },
     {
       "photoId": "06_hp_outdoor_location_semi_detached",
@@ -52,7 +57,8 @@
       "assignedSlotItemIds": ["aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Outdoor heat pump installation location with concrete base marked"
+      "summary": "Outdoor heat pump installation site marked between two residential buildings",
+      "focusBox2d": [764, 276, 896, 420]
     }
   ],
   "items": [
@@ -107,12 +113,12 @@
           "segmentIndex": 7,
           "speaker": "Hausbesitzer",
           "timestamp": "00:36",
-          "quote": "Yes, please include smart energy management.",
+          "quote": "please include smart energy management",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-7-b5e75f13-f2fc-4213-8877-e749616d3f8e"],
-      "note": "Belegt durch wörtliches Zitat („Yes, please include smart energy management.“).",
+      "note": "Belegt durch wörtliches Zitat („please include smart energy management“).",
       "humanEdited": false,
       "selectedPartIds": ["5658cef7-0066-4811-9465-6be36adc046a"]
     },
@@ -155,12 +161,12 @@
           "segmentIndex": 11,
           "speaker": "Hausbesitzer",
           "timestamp": "00:53",
-          "quote": "No, we do not have any competing offer.",
+          "quote": "we do not have any competing offer",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-11-b9ff8b42-c19f-4c29-977e-0a5eaaf41984"],
-      "note": "Belegt durch wörtliches Zitat („No, we do not have any competing offer.“).",
+      "note": "Belegt durch wörtliches Zitat („we do not have any competing offer“).",
       "humanEdited": false,
       "selectedPartIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"]
     },
@@ -257,18 +263,29 @@
       "confidence": 0.95,
       "evidence": [
         {
+          "type": "photo",
+          "id": "ev-photo-01_roof_semi_detached_flat_tile-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+          "photoId": "01_roof_semi_detached_flat_tile",
+          "file": "01_roof_semi_detached_flat_tile.jpg",
+          "box_2d": [773, 13, 999, 442],
+          "observation": "01_roof_semi_detached_flat_tile.jpg — Clear paved ground access alongside building for scaffolding"
+        },
+        {
           "type": "transcript",
           "id": "ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
           "segmentId": "seg-17",
           "segmentIndex": 17,
           "speaker": "Hausbesitzer",
           "timestamp": "01:19",
-          "quote": "Yes, scaffolding can be set up along the front and side path.",
+          "quote": "scaffolding can be set up",
           "verbatimVerified": true
         }
       ],
-      "evidenceIds": ["ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13"],
-      "note": "Belegt durch wörtliches Zitat („Yes, scaffolding can be set up along the front and side path.“).",
+      "evidenceIds": [
+        "ev-photo-01_roof_semi_detached_flat_tile-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+        "ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
       "humanEdited": false,
       "selectedPartIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"]
     },
@@ -294,7 +311,7 @@
       "id": "c492d8da-7a50-4054-b0ee-6a3420847abf",
       "label": "More information about the building",
       "type": "Freetext",
-      "value": ["built in 2003"],
+      "value": ["Semi-detached house built in 2003"],
       "status": "filled",
       "confidence": 0.9,
       "evidence": [
@@ -305,12 +322,12 @@
           "segmentIndex": 13,
           "speaker": "Hausbesitzer",
           "timestamp": "01:01",
-          "quote": "semi-detached house was built in 2003",
+          "quote": "the semi-detached house was built in 2003",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-13-c492d8da-7a50-4054-b0ee-6a3420847abf"],
-      "note": "Belegt durch wörtliches Zitat („semi-detached house was built in 2003“).",
+      "note": "Belegt durch wörtliches Zitat („the semi-detached house was built in 2003“).",
       "humanEdited": false
     },
     {
@@ -356,8 +373,8 @@
           "id": "ev-photo-01_roof_semi_detached_flat_tile-1aa2942f-cf3c-4dbc-bd41-354d75390a11",
           "photoId": "01_roof_semi_detached_flat_tile",
           "file": "01_roof_semi_detached_flat_tile.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "01_roof_semi_detached_flat_tile.jpg — Pitched roof surface with flat interlocking tiles"
+          "box_2d": [47, 85, 834, 858],
+          "observation": "01_roof_semi_detached_flat_tile.jpg — Full view of pitched roof with flat tiles and facade area"
         }
       ],
       "evidenceIds": [
@@ -382,12 +399,12 @@
           "segmentIndex": 18,
           "speaker": "Berater",
           "timestamp": "01:24",
-          "quote": "forty-degree roof",
+          "quote": "forty-degree",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-18-faf31360-166e-49e0-b2e1-0448c2138fc5"],
-      "note": "Belegt durch wörtliches Zitat („forty-degree roof“).",
+      "note": "Belegt durch wörtliches Zitat („forty-degree“).",
       "humanEdited": false
     },
     {
@@ -396,15 +413,15 @@
       "type": "Radio",
       "value": ["Flat tile"],
       "status": "filled",
-      "confidence": 0.95,
+      "confidence": 0.97,
       "evidence": [
         {
           "type": "photo",
           "id": "ev-photo-02_roof_tile_closeup_flat_tile-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
           "photoId": "02_roof_tile_closeup_flat_tile",
           "file": "02_roof_tile_closeup_flat_tile.jpg",
-          "box_2d": [248, 477, 988, 1000],
-          "observation": "02_roof_tile_closeup_flat_tile.jpg — Flat profile interlocking roof tiles"
+          "box_2d": [486, 479, 850, 755],
+          "observation": "02_roof_tile_closeup_flat_tile.jpg — Modern flat clay/concrete roof tiles"
         },
         {
           "type": "transcript",
@@ -443,8 +460,8 @@
           "id": "ev-photo-02_roof_tile_closeup_flat_tile-8386b490-4831-4fd2-b8b1-2b2029872d15",
           "photoId": "02_roof_tile_closeup_flat_tile",
           "file": "02_roof_tile_closeup_flat_tile.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "02_roof_tile_closeup_flat_tile.jpg — Close-up of flat roof tiles and ridge"
+          "box_2d": [287, 477, 988, 1000],
+          "observation": "02_roof_tile_closeup_flat_tile.jpg — Close-up view of flat roof tiles and roof edge"
         }
       ],
       "evidenceIds": [
@@ -484,8 +501,8 @@
           "id": "ev-photo-03_meter_cabinet_modern_ehz-9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
           "photoId": "03_meter_cabinet_modern_ehz",
           "file": "03_meter_cabinet_modern_ehz.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "03_meter_cabinet_modern_ehz.jpg — Open modern meter cabinet with eHZ electronic meter"
+          "box_2d": [82, 237, 936, 769],
+          "observation": "03_meter_cabinet_modern_ehz.jpg — Open modern meter cabinet with eHZ digital meter and circuit breakers"
         }
       ],
       "evidenceIds": ["ev-photo-03_meter_cabinet_modern_ehz-9b1143a1-f60c-4c6a-8344-c20a9f6817ee"],
@@ -506,8 +523,8 @@
           "id": "ev-photo-03_meter_cabinet_modern_ehz-9e18fc3f-02f8-4064-bc94-9179ee9393de",
           "photoId": "03_meter_cabinet_modern_ehz",
           "file": "03_meter_cabinet_modern_ehz.jpg",
-          "box_2d": [108, 260, 878, 735],
-          "observation": "03_meter_cabinet_modern_ehz.jpg — Modern eHZ meter cabinet installed"
+          "box_2d": [82, 237, 936, 769],
+          "observation": "03_meter_cabinet_modern_ehz.jpg — Modern eHZ meter cabinet compliant with current standards"
         },
         {
           "type": "transcript",
@@ -578,8 +595,8 @@
           "id": "ev-photo-04_gas_boiler_with_hot_water_tank-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
           "photoId": "04_gas_boiler_with_hot_water_tank",
           "file": "04_gas_boiler_with_hot_water_tank.jpg",
-          "box_2d": [263, 634, 960, 810],
-          "observation": "04_gas_boiler_with_hot_water_tank.jpg — Standing hot water storage cylinder present"
+          "box_2d": [267, 638, 970, 808],
+          "observation": "04_gas_boiler_with_hot_water_tank.jpg — Freestanding cylindrical hot water storage cylinder present"
         },
         {
           "type": "transcript",
@@ -615,12 +632,12 @@
           "segmentIndex": 23,
           "speaker": "Hausbesitzer",
           "timestamp": "02:07",
-          "quote": "No, there is no solar thermal system on the roof.",
+          "quote": "no solar thermal system on the roof",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-23-1de0a7b5-efbc-484b-8b99-b7894753754a"],
-      "note": "Belegt durch wörtliches Zitat („No, there is no solar thermal system on the roof.“).",
+      "note": "Belegt durch wörtliches Zitat („no solar thermal system on the roof“).",
       "humanEdited": false,
       "selectedPartIds": ["7c454444-86a4-4995-8aac-2abdaa94133a"]
     },
@@ -697,16 +714,16 @@
           "id": "ev-photo-04_gas_boiler_with_hot_water_tank-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
           "photoId": "04_gas_boiler_with_hot_water_tank",
           "file": "04_gas_boiler_with_hot_water_tank.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "04_gas_boiler_with_hot_water_tank.jpg — Boiler room with wall-mounted gas boiler and hot water storage tank"
+          "box_2d": [133, 368, 532, 496],
+          "observation": "04_gas_boiler_with_hot_water_tank.jpg — Boiler room overview showing wall-hung gas boiler and domestic hot water tank"
         },
         {
           "type": "photo",
           "id": "ev-photo-05_boiler_nameplate_closeup-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
           "photoId": "05_boiler_nameplate_closeup",
           "file": "05_boiler_nameplate_closeup.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "05_boiler_nameplate_closeup.jpg — Nameplate of Viessmann Vitodens 200 boiler"
+          "box_2d": [247, 429, 848, 642],
+          "observation": "05_boiler_nameplate_closeup.jpg — Nameplate of Viessmann Vitodens 200 heating system"
         }
       ],
       "evidenceIds": [
@@ -733,7 +750,7 @@
       "id": "4de79312-09c1-4786-af04-56ff91d32a12",
       "label": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
       "type": "Freetext",
-      "value": ["Door: 80 cm wide, 2 m high; stairs: 88 cm wide"],
+      "value": ["Cellar door 80 cm wide, 2 m high; stairs 88 cm wide"],
       "status": "filled",
       "confidence": 0.95,
       "evidence": [
@@ -842,8 +859,8 @@
           "id": "ev-photo-06_hp_outdoor_location_semi_detached-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
           "photoId": "06_hp_outdoor_location_semi_detached",
           "file": "06_hp_outdoor_location_semi_detached.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "06_hp_outdoor_location_semi_detached.jpg — Outdoor heat pump installation location with concrete base marked"
+          "box_2d": [764, 276, 896, 420],
+          "observation": "06_hp_outdoor_location_semi_detached.jpg — Outdoor heat pump installation site marked between two residential buildings"
         }
       ],
       "evidenceIds": [
@@ -884,8 +901,8 @@
           "id": "ev-photo-06_hp_outdoor_location_semi_detached-a2aa5384-bca5-49f5-8528-3055955fa440",
           "photoId": "06_hp_outdoor_location_semi_detached",
           "file": "06_hp_outdoor_location_semi_detached.jpg",
-          "box_2d": [757, 276, 901, 423],
-          "observation": "06_hp_outdoor_location_semi_detached.jpg — Heat pump base in narrow alley between houses under 5m"
+          "box_2d": [116, 742, 387, 883],
+          "observation": "06_hp_outdoor_location_semi_detached.jpg — Narrow pathway between houses with neighbour wall under 5m"
         },
         {
           "type": "transcript",
@@ -1437,7 +1454,7 @@
       "segmentIndex": 7,
       "label": "Hausbesitzer · 00:36",
       "timestamp": "00:36",
-      "excerpt": "Yes, please include smart energy management.",
+      "excerpt": "please include smart energy management",
       "verbatimVerified": true
     },
     {
@@ -1457,7 +1474,7 @@
       "segmentIndex": 11,
       "label": "Hausbesitzer · 00:53",
       "timestamp": "00:53",
-      "excerpt": "No, we do not have any competing offer.",
+      "excerpt": "we do not have any competing offer",
       "verbatimVerified": true
     },
     {
@@ -1481,13 +1498,21 @@
       "verbatimVerified": true
     },
     {
+      "id": "ev-photo-01_roof_semi_detached_flat_tile-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "type": "photo",
+      "photoId": "01_roof_semi_detached_flat_tile",
+      "file": "01_roof_semi_detached_flat_tile.jpg",
+      "label": "01_roof_semi_detached_flat_tile.jpg — Clear paved ground access alongside building for scaffolding",
+      "box_2d": [773, 13, 999, 442]
+    },
+    {
       "id": "ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
       "type": "transcript",
       "segmentId": "seg-17",
       "segmentIndex": 17,
       "label": "Hausbesitzer · 01:19",
       "timestamp": "01:19",
-      "excerpt": "Yes, scaffolding can be set up along the front and side path.",
+      "excerpt": "scaffolding can be set up",
       "verbatimVerified": true
     },
     {
@@ -1497,7 +1522,7 @@
       "segmentIndex": 13,
       "label": "Hausbesitzer · 01:01",
       "timestamp": "01:01",
-      "excerpt": "semi-detached house was built in 2003",
+      "excerpt": "the semi-detached house was built in 2003",
       "verbatimVerified": true
     },
     {
@@ -1505,8 +1530,8 @@
       "type": "photo",
       "photoId": "01_roof_semi_detached_flat_tile",
       "file": "01_roof_semi_detached_flat_tile.jpg",
-      "label": "01_roof_semi_detached_flat_tile.jpg — Pitched roof surface with flat interlocking tiles",
-      "box_2d": [60, 60, 940, 940]
+      "label": "01_roof_semi_detached_flat_tile.jpg — Full view of pitched roof with flat tiles and facade area",
+      "box_2d": [47, 85, 834, 858]
     },
     {
       "id": "ev-tr-seg-18-faf31360-166e-49e0-b2e1-0448c2138fc5",
@@ -1515,7 +1540,7 @@
       "segmentIndex": 18,
       "label": "Berater · 01:24",
       "timestamp": "01:24",
-      "excerpt": "forty-degree roof",
+      "excerpt": "forty-degree",
       "verbatimVerified": true
     },
     {
@@ -1523,8 +1548,8 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_flat_tile",
       "file": "02_roof_tile_closeup_flat_tile.jpg",
-      "label": "02_roof_tile_closeup_flat_tile.jpg — Flat profile interlocking roof tiles",
-      "box_2d": [248, 477, 988, 1000]
+      "label": "02_roof_tile_closeup_flat_tile.jpg — Modern flat clay/concrete roof tiles",
+      "box_2d": [486, 479, 850, 755]
     },
     {
       "id": "ev-tr-seg-18-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
@@ -1541,24 +1566,24 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_flat_tile",
       "file": "02_roof_tile_closeup_flat_tile.jpg",
-      "label": "02_roof_tile_closeup_flat_tile.jpg — Close-up of flat roof tiles and ridge",
-      "box_2d": [60, 60, 940, 940]
+      "label": "02_roof_tile_closeup_flat_tile.jpg — Close-up view of flat roof tiles and roof edge",
+      "box_2d": [287, 477, 988, 1000]
     },
     {
       "id": "ev-photo-03_meter_cabinet_modern_ehz-9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
       "type": "photo",
       "photoId": "03_meter_cabinet_modern_ehz",
       "file": "03_meter_cabinet_modern_ehz.jpg",
-      "label": "03_meter_cabinet_modern_ehz.jpg — Open modern meter cabinet with eHZ electronic meter",
-      "box_2d": [60, 60, 940, 940]
+      "label": "03_meter_cabinet_modern_ehz.jpg — Open modern meter cabinet with eHZ digital meter and circuit breakers",
+      "box_2d": [82, 237, 936, 769]
     },
     {
       "id": "ev-photo-03_meter_cabinet_modern_ehz-9e18fc3f-02f8-4064-bc94-9179ee9393de",
       "type": "photo",
       "photoId": "03_meter_cabinet_modern_ehz",
       "file": "03_meter_cabinet_modern_ehz.jpg",
-      "label": "03_meter_cabinet_modern_ehz.jpg — Modern eHZ meter cabinet installed",
-      "box_2d": [108, 260, 878, 735]
+      "label": "03_meter_cabinet_modern_ehz.jpg — Modern eHZ meter cabinet compliant with current standards",
+      "box_2d": [82, 237, 936, 769]
     },
     {
       "id": "ev-tr-seg-20-9e18fc3f-02f8-4064-bc94-9179ee9393de",
@@ -1585,8 +1610,8 @@
       "type": "photo",
       "photoId": "04_gas_boiler_with_hot_water_tank",
       "file": "04_gas_boiler_with_hot_water_tank.jpg",
-      "label": "04_gas_boiler_with_hot_water_tank.jpg — Standing hot water storage cylinder present",
-      "box_2d": [263, 634, 960, 810]
+      "label": "04_gas_boiler_with_hot_water_tank.jpg — Freestanding cylindrical hot water storage cylinder present",
+      "box_2d": [267, 638, 970, 808]
     },
     {
       "id": "ev-tr-seg-22-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
@@ -1605,7 +1630,7 @@
       "segmentIndex": 23,
       "label": "Hausbesitzer · 02:07",
       "timestamp": "02:07",
-      "excerpt": "No, there is no solar thermal system on the roof.",
+      "excerpt": "no solar thermal system on the roof",
       "verbatimVerified": true
     },
     {
@@ -1613,16 +1638,16 @@
       "type": "photo",
       "photoId": "04_gas_boiler_with_hot_water_tank",
       "file": "04_gas_boiler_with_hot_water_tank.jpg",
-      "label": "04_gas_boiler_with_hot_water_tank.jpg — Boiler room with wall-mounted gas boiler and hot water storage tank",
-      "box_2d": [60, 60, 940, 940]
+      "label": "04_gas_boiler_with_hot_water_tank.jpg — Boiler room overview showing wall-hung gas boiler and domestic hot water tank",
+      "box_2d": [133, 368, 532, 496]
     },
     {
       "id": "ev-photo-05_boiler_nameplate_closeup-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
       "type": "photo",
       "photoId": "05_boiler_nameplate_closeup",
       "file": "05_boiler_nameplate_closeup.jpg",
-      "label": "05_boiler_nameplate_closeup.jpg — Nameplate of Viessmann Vitodens 200 boiler",
-      "box_2d": [60, 60, 940, 940]
+      "label": "05_boiler_nameplate_closeup.jpg — Nameplate of Viessmann Vitodens 200 heating system",
+      "box_2d": [247, 429, 848, 642]
     },
     {
       "id": "ev-tr-seg-25-4de79312-09c1-4786-af04-56ff91d32a12",
@@ -1639,16 +1664,16 @@
       "type": "photo",
       "photoId": "06_hp_outdoor_location_semi_detached",
       "file": "06_hp_outdoor_location_semi_detached.jpg",
-      "label": "06_hp_outdoor_location_semi_detached.jpg — Outdoor heat pump installation location with concrete base marked",
-      "box_2d": [60, 60, 940, 940]
+      "label": "06_hp_outdoor_location_semi_detached.jpg — Outdoor heat pump installation site marked between two residential buildings",
+      "box_2d": [764, 276, 896, 420]
     },
     {
       "id": "ev-photo-06_hp_outdoor_location_semi_detached-a2aa5384-bca5-49f5-8528-3055955fa440",
       "type": "photo",
       "photoId": "06_hp_outdoor_location_semi_detached",
       "file": "06_hp_outdoor_location_semi_detached.jpg",
-      "label": "06_hp_outdoor_location_semi_detached.jpg — Heat pump base in narrow alley between houses under 5m",
-      "box_2d": [757, 276, 901, 423]
+      "label": "06_hp_outdoor_location_semi_detached.jpg — Narrow pathway between houses with neighbour wall under 5m",
+      "box_2d": [116, 742, 387, 883]
     },
     {
       "id": "ev-tr-seg-27-a2aa5384-bca5-49f5-8528-3055955fa440",
@@ -1725,9 +1750,9 @@
       "severity": "high",
       "citation": {
         "normCode": "VDI 4645",
-        "title": "VDI 4645: Praxisleitfaden für Wärmepumpen zeigt worauf es ankommt | Haustec",
-        "url": "https://www.haustec.de/heizung/waermepumpen/vdi-4645-praxisleitfaden-fuer-waermepumpen-zeigt-worauf-es-ankommt",
-        "snippet": "- Die Heizungswärmepumpe übernimmt auch die Trinkwassererwärmung. Sie muss deshalb über eine entsprechend größere Heizleistung verfügen. - Die Speicherung der Wärme für die Trinkwassererwärmung erfolgt entweder direkt als warmes Trinkwasser",
+        "title": "VDI 4645: Wärmepumpe richtig auslegen | QWENT",
+        "url": "https://www.qwent.de/vdi-4645-waermepumpe-auslegung",
+        "snippet": "Das Beispiel stammt aus Anhang K der Ausgabe 2023: ein Mehrfamilienhaus mit zehn Wohnungen, 25 kW Heizlast bei −14 °C Normaußentemperatur, 38 °C Vorlauf, Trinkwarmwasser einschließlich Speicher. Ergebnis ist eine Wärmepumpe mit 33 kW. [...]",
         "source": "tavily-live"
       }
     },
@@ -1744,9 +1769,9 @@
       "severity": "high",
       "citation": {
         "normCode": "TA Lärm / R290 Schutzbereich",
-        "title": "Wärmepumpe Abstand Nachbar 2026: Regeln & Lärmschutz",
-        "url": "https://42watt.de/magazin/warmepumpe-abstand-nachbar",
-        "snippet": "Der R290-Schutzbereich darf nicht auf Nachbargrundstücke, Gehwege oder öffentliche Verkehrsflächen reichen, und die kalte Ausblasluft sollte nicht auf Wege zeigen. Für die Ausblasseite gilt deshalb ein größerer Abstand: Ein gängiger Monoblo",
+        "title": "Wärmepumpe: Abstand der Grundstücksgrenze des Nachbarn | NIBE",
+        "url": "https://www.nibe.eu/de-de/wissen/gesetze-foerderungen/waermepumpe-abstand",
+        "snippet": "Solange die Abstandsregelungen der Landesbauordnung und die Schallgrenzwerte der TA Lärm eingehalten werden, hat der Nachbar keinen rechtlichen Einspruchsgrund gegen eine Wärmepumpe. Wird gegen Abstands- oder Lärmvorgaben verstoßen, kann de",
         "source": "tavily-live"
       }
     }
@@ -1757,31 +1782,31 @@
     {
       "step": "1-photo-triage",
       "mode": "live-gemini",
-      "durationMs": 5555,
+      "durationMs": 8621,
       "summary": "6 Fotos parallel sortiert & geprüft (gemini-3.8-flash)"
     },
     {
       "step": "2-photo-facts-box2d",
       "mode": "live-gemini",
-      "durationMs": 5555,
-      "summary": "4 Bild-Beobachtungen mit box_2d im Parallel-Pass extrahiert (gemini-3.8-flash)"
+      "durationMs": 8621,
+      "summary": "5 Bild-Beobachtungen mit box_2d im Parallel-Pass extrahiert (gemini-3.8-flash)"
     },
     {
       "step": "3-transcript-quotes",
       "mode": "live-gemini",
-      "durationMs": 5321,
+      "durationMs": 5951,
       "summary": "21 Gesprächs-Aussagen extrahiert (gemini-3.8-flash)"
     },
     {
       "step": "4-crosscheck-verifier",
       "mode": "deterministic",
-      "durationMs": 1,
+      "durationMs": 2,
       "summary": "25 belegt, 1 Konflikte, 12 offen, 24 needs_human"
     },
     {
       "step": "5-euro-risk-radar",
       "mode": "live-tavily",
-      "durationMs": 179,
+      "durationMs": 1347,
       "summary": "2 Flags (2 Kostenrisiken): 1800–3800 €"
     }
   ]

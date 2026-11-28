@@ -23,6 +23,7 @@ export type StudioEvidenceItem = {
   customImageUrl?: string;
   illustrationKind?: StudioSceneKind;
   box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
   boxLabel?: string;
   boxTone?: 'ok' | 'warn' | 'conflict';
   timestamp?: string;
@@ -197,6 +198,8 @@ export function mapPipelineResultToStudioView(
       const boxTone: StudioEvidenceItem['boxTone'] =
         linkedStatus === 'conflict' ? 'conflict' : linkedStatus === 'needs_human' ? 'warn' : 'ok';
 
+      const rawObs = ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName;
+      const isWholeImage = Boolean(ev.wholeImage || !ev.box_2d);
       evidenceMap[ev.id] = {
         id: ev.id,
         type: 'photo',
@@ -205,7 +208,8 @@ export function mapPipelineResultToStudioView(
         customImageUrl: localUrl ?? serverUrl,
         illustrationKind: inferIllustrationKind(`${fileName} ${ev.label}`),
         box_2d: ev.box_2d,
-        boxLabel: ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName,
+        wholeImage: isWholeImage,
+        boxLabel: isWholeImage ? `Ganzes Bild · ${rawObs}` : rawObs,
         boxTone,
       };
     } else {

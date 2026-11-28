@@ -9,6 +9,7 @@ import type {
   PhotoTriageItem,
   TranscriptFactObservation,
 } from '../src/pipeline/types.ts';
+import { normalizeComponentBox2d } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
 import { generateGeminiJson, type GeminiInlinePart } from './partners/gemini.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
@@ -17,7 +18,7 @@ function sanitizeBox2d(raw: unknown): BoundingBox2D | undefined {
   if (!Array.isArray(raw) || raw.length !== 4) return undefined;
   const nums = raw.map((n) => Math.max(0, Math.min(1000, Math.round(Number(n)))));
   if (nums.some((n) => Number.isNaN(n))) return undefined;
-  return [nums[0], nums[1], nums[2], nums[3]];
+  return normalizeComponentBox2d([nums[0], nums[1], nums[2], nums[3]]).box_2d;
 }
 
 function clampConfidence(raw: unknown, fallback = 0.88): number {
@@ -204,12 +205,13 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         systemInstruction: [
           'Multimodal Site-Visit Vision Analyzer (PV, Heat Pump & Electrical). Return BOTH `triage` and `facts` in one compact JSON object.',
           '1) `triage`: For EVERY photo P1..Pn, assign its SINGLE best-matching primary SLOT code in `s` (1 photo -> 1 primary slot: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors").',
-          '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`.',
+          '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`. Optionally include a tight `box` `[ymin,xmin,ymax,xmax]` (0..1000) around the main technical component in that photo (omit `box` if the whole scene is a wide overview).',
           '2) `facts`: Extract ONLY visual facts proven in SHARP (`ok=true`) photos.',
           '   - Radio/Checkbox `v` MUST match exact strings from `options` (distinguish `"Frankfurt pan tile"` = flat-trough concrete tile with rounded roll vs `"Pantile"` = continuous S-curved clay tile; for weathered grey corrugated fibre-cement / Eternit sheets choose `"Other"` plus `haz:["corrugated_fibre_cement_asbestos"]`!).',
           '   - If a main fuse rating is hidden inside a sealed HAK with NO external amperage label, set `closed=true` and `v=[]`.',
-          '   - Provide `box` as `[ymin,xmin,ymax,xmax]` (0..1000), <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m"]` (e.g. HAK labeled 3x 35A -> `"main_fuse_35a_bottleneck"`, wooden/Diazed screw-fuse meter panel -> `"old_meter_cabinet_screw_fuses"`, conservatory blocking eaves -> `"scaffolding_blocked_conservatory"`, beaver-tail clay tiles -> `"beaver_tail_tiles"`).',
-          'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"..."}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[120,140,840,860],"obs":"...","closed":false,"haz":[]}]}',
+          '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, or a 3–5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`) — omit `box` if the entire scene applies uniformly.',
+          '   - Include <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m"]` (e.g. HAK labeled 3x 35A -> `"main_fuse_35a_bottleneck"`, wooden/Diazed screw-fuse meter panel -> `"old_meter_cabinet_screw_fuses"`, conservatory blocking eaves -> `"scaffolding_blocked_conservatory"`, beaver-tail clay tiles -> `"beaver_tail_tiles"`).',
+          'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"...","box":[240,280,620,710]}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[260,310,540,680],"obs":"...","closed":false,"haz":[]}]}',
         ].join('\n'),
         parts,
         thinkingLevel: 'LOW',
@@ -231,6 +233,8 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         qualityIssues?: unknown;
         sum?: string;
         summary?: string;
+        box?: unknown;
+        box_2d?: unknown;
       }>(data, 'triage');
 
       const triage: PhotoTriageItem[] = photos.map((p, idx) => {
@@ -266,6 +270,8 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           !issues.has('blurry') &&
           !issues.has('too_dark');
 
+        const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
+
         return {
           photoId: p.id,
           fileName: p.fileName,
@@ -273,6 +279,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           qualityPassed,
           qualityIssues: Array.from(issues),
           summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+          ...(focusBox2d ? { focusBox2d } : {}),
         };
       });
 

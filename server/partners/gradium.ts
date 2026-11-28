@@ -24,6 +24,45 @@ import type {
 } from '../../src/pipeline/types.ts';
 import { generateGeminiJson } from './gemini.ts';
 
+/**
+ * Official German voices from Gradium (`GET /api/voices?include_catalog=true` + `gradium/phonon-voices`).
+ * Selected by Yang after listening test (28.11.): `anton` (`3ZKKapPOvuWFcw9f`) with natural original spelling.
+ */
+export const GRADIUM_GERMAN_VOICES: Readonly<Record<string, string>> = {
+  anton: '3ZKKapPOvuWFcw9f',
+  valerie: 'POGjiVFGry6yTV2R',
+  mats: 'Kf5m22mROozoMWj3',
+  carlotta: 'KTGOT2zKx4qk7BbF',
+  nele: '2A2fFf8SkDEJ8nzx',
+  jule: 'MxhgvuHuUER7qjmL',
+};
+
+export function resolveGradiumVoiceId(configuredVoice: string): string {
+  const clean = configuredVoice.trim();
+  const mapped = GRADIUM_GERMAN_VOICES[clean.toLowerCase()];
+  return mapped ?? (clean || GRADIUM_GERMAN_VOICES.anton);
+}
+
+/**
+ * Pre-TTS German pronunciation table (applied ONLY to the spoken string sent to Gradium TTS;
+ * UI text remains untouched). With German voice `anton` + `rewrite_rules: "de", temp: 0.25`,
+ * full German compounds ("Zählerschrank", "Hausanschlusskasten", "Schraubsicherungen", "Wärmepumpe")
+ * sound best in natural original spelling — only technical acronyms (HAK, ÜSS, SLS) are expanded!
+ */
+export const GERMAN_TTS_PRONUNCIATIONS: readonly [RegExp, string][] = [
+  [/(?<![\p{L}\p{N}])HAK(?![\p{L}\p{N}])/gu, 'Hausanschlusskasten'],
+  [/(?<![\p{L}\p{N}])ÜSS(?![\p{L}\p{N}])/gu, 'Überspannungsschutz'],
+  [/(?<![\p{L}\p{N}])SLS(?![\p{L}\p{N}])/gu, 'S L S'],
+];
+
+export function applyGermanTtsPronunciation(uiText: string): string {
+  let spoken = uiText;
+  for (const [pattern, replacement] of GERMAN_TTS_PRONUNCIATIONS) {
+    spoken = spoken.replace(pattern, replacement);
+  }
+  return spoken;
+}
+
 function enforceWavCacheCap(cacheDir: string, maxEntries = 200): void {
   try {
     const entries = fs.readdirSync(cacheDir);
@@ -84,11 +123,15 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
     };
   }
 
+  const voiceId = resolveGradiumVoiceId(cfg.gradiumVoiceId);
+  const spokenText = applyGermanTtsPronunciation(text);
+  const ttsJsonConfig = { rewrite_rules: 'de', temp: 0.25 } as const;
+
   const cacheDir = path.resolve(process.cwd(), '.cache', 'gradium');
   fs.mkdirSync(cacheDir, { recursive: true });
   const hash = crypto
     .createHash('sha256')
-    .update(`${cfg.gradiumVoiceId}:${text}`)
+    .update(`v2:${voiceId}:de:t0.25:${spokenText}`)
     .digest('hex')
     .slice(0, 28);
   const cacheFile = path.resolve(cacheDir, `${hash}.wav`);
@@ -110,10 +153,12 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
     redirect: 'error',
     signal: AbortSignal.timeout(18000),
     body: JSON.stringify({
-      text,
-      voice_id: cfg.gradiumVoiceId,
+      text: spokenText,
+      voice_id: voiceId,
+      model_name: 'default',
       output_format: 'wav',
       only_audio: true,
+      json_config: ttsJsonConfig,
     }),
   });
 

@@ -14,7 +14,11 @@ import type {
   SiteVisitPipelineResult,
   TranscriptFactObservation,
 } from './types.ts';
-import { enforceItemGuardrails, verifyQuoteIsVerbatim } from './verifier.ts';
+import {
+  enforceItemGuardrails,
+  normalizeComponentBox2d,
+  verifyQuoteIsVerbatim,
+} from './verifier.ts';
 
 export type LlmProviderHooks = {
   /**
@@ -212,7 +216,6 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [photo.fileName],
           confidence: 0.95,
-          box_2d: [80, 80, 920, 920],
           observation: `Foto im Slot zugeordnet (${photo.fileName}).`,
         });
       }
@@ -232,7 +235,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.92,
-          box_2d: [180, 140, 760, 860],
+          box_2d: [280, 260, 680, 740],
           observation: 'Betondachstein Frankfurter Pfanne im Dachfoto erkennbar.',
         });
       }
@@ -249,7 +252,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.91,
-          box_2d: [120, 100, 820, 900],
+          box_2d: [240, 220, 700, 780],
           observation: 'Graue gewellte Faserzementplatten — Asbestverdacht vor Montage klären.',
           hazardTags: ['corrugated_fibre_cement_asbestos'],
         });
@@ -262,7 +265,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.92,
-          box_2d: [150, 120, 820, 860],
+          box_2d: [280, 250, 690, 750],
           observation: 'Rote Ton-Hohlpfannen (Pantile) klar erkennbar.',
         });
       }
@@ -278,7 +281,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.92,
-          box_2d: [150, 120, 820, 860],
+          box_2d: [280, 250, 690, 750],
           observation: 'Anthrazitfarbene Flachziegel erkennbar.',
         });
       }
@@ -294,7 +297,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.92,
-          box_2d: [150, 120, 820, 860],
+          box_2d: [280, 250, 690, 750],
           observation: 'Rote Biberschwanzziegel in Doppeldeckung erkennbar.',
           hazardTags: ['beaver_tail_tiles'],
         });
@@ -309,7 +312,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.92,
-          box_2d: [360, 80, 940, 920],
+          box_2d: [420, 180, 880, 820],
           observation: 'Glas-Wintergarten direkt unter der Südtraufe blockiert Standardgerüst.',
           hazardTags: ['scaffolding_blocked_conservatory'],
         });
@@ -326,7 +329,7 @@ function deterministicPhotoFacts(
           photoId: photo.id,
           proposedValues: [opt],
           confidence: 0.88,
-          box_2d: [500, 100, 950, 880],
+          box_2d: [560, 180, 910, 820],
           observation: 'Freie Stellfläche an der Traufseite für Fassadengerüst sichtbar.',
         });
       }
@@ -1190,18 +1193,33 @@ export async function runSiteVisitPipeline(params: {
     const photo = params.photos.find((p) => p.id === pf.photoId);
     const evId = `ev-photo-${pf.photoId}-${pf.itemId}`;
     if (!evidenceMap.has(evId) && photo) {
+      const normBox = normalizeComponentBox2d(pf.box_2d);
       const ev: GroundedEvidence = {
         id: evId,
         type: 'photo',
         photoId: photo.id,
         file: photo.fileName,
         label: `${photo.fileName} — ${pf.observation}`,
-        box_2d: pf.box_2d,
+        ...(normBox.box_2d ? { box_2d: normBox.box_2d } : { wholeImage: true }),
       };
       evidenceMap.set(evId, ev);
       evidenceList.push(ev);
     }
     return evId;
+  };
+
+  const findTightPhotoComponentBox = (
+    photoId: string,
+    preferredBox?: PhotoTriageItem['focusBox2d'],
+  ) => {
+    const fromTriage = normalizeComponentBox2d(preferredBox).box_2d;
+    if (fromTriage) return fromTriage;
+    for (const pf of photoFacts) {
+      if (pf.photoId !== photoId) continue;
+      const candidate = normalizeComponentBox2d(pf.box_2d).box_2d;
+      if (candidate) return candidate;
+    }
+    return undefined;
   };
 
   const registerTranscriptEvidence = (tf: TranscriptFactObservation): string | null => {
@@ -1398,7 +1416,7 @@ export async function runSiteVisitPipeline(params: {
                 photoId: gp.photoId,
                 proposedValues: [gp.fileName],
                 confidence: 0.95,
-                box_2d: [60, 60, 940, 940],
+                box_2d: findTightPhotoComponentBox(gp.photoId, gp.focusBox2d),
                 observation: gp.summary,
               }),
             );
@@ -1425,7 +1443,6 @@ export async function runSiteVisitPipeline(params: {
                 photoId: bp.photoId,
                 proposedValues: [bp.fileName],
                 confidence: 0,
-                box_2d: [60, 60, 940, 940],
                 observation: `Qualitätsprüfung fehlgeschlagen (${bp.qualityIssues.join(', ') || 'unscharf'})`,
               }),
             );
