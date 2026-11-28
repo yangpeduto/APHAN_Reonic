@@ -62,7 +62,11 @@ import {
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
 import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
-import { AnswerProposalPanel, type PendingAnswer } from './AnswerProposal';
+import {
+  AnswerProposalPanel,
+  expandTradeAbbreviations,
+  type PendingAnswer,
+} from './AnswerProposal';
 import {
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
@@ -405,12 +409,12 @@ export function AphanFieldStudio({
             visitId: targetVisitId,
             itemId: p.itemId,
             question: formatConciseQuestion(itemsBeforeTurn.get(p.itemId)!),
-            answer: p.shortValue || p.proposedValue,
+            answer: expandTradeAbbreviations(p.shortValue || p.proposedValue),
             previousAnswer:
               itemsBeforeTurn.get(p.itemId)!.status === 'filled'
                 ? itemsBeforeTurn.get(p.itemId)!.shortValue
                 : undefined,
-            proposedValue: p.proposedValue,
+            proposedValue: expandTradeAbbreviations(p.proposedValue),
             transcriptProposal: p.transcriptProposal,
             quote: p.verbatimQuote,
             speakerLabel: seg.speakerLabel,
