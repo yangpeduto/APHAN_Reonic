@@ -80,6 +80,8 @@ export type StudioVisitSnapshot = {
   selectedItemId: string;
   activeEvidenceId: string;
   visitStates: Record<string, PerAppointmentVisitSnapshot>;
+  /** How the consultant chose to record, per appointment id (stored as an extra plain field). */
+  recordingConsents?: Record<string, { mode: 'conversation' | 'solo_notes'; decidedAt: string }>;
 };
 
 export type StoredPhotoBlob = {

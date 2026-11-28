@@ -15,6 +15,8 @@ export type VisitHandoverMetaInput = {
   address: string;
   visitReason: string;
   scopes: VisitScopeTag[];
+  /** How the conversation was recorded; null/undefined when nothing was recorded. */
+  recordingConsent?: { mode: 'conversation' | 'solo_notes'; decidedAt: string } | null;
 };
 
 export type VisitHandoverInput = {
@@ -105,6 +107,8 @@ export type VisitHandoverMeta = {
   dataOrigin: 'example-case' | 'pipeline';
   mediaEmbedded: false;
   mediaNotice: string;
+  /** null = no recording was started in this visit. */
+  recordingConsent: { mode: 'conversation' | 'solo_notes'; decidedAt: string } | null;
   signatureNotice: string;
 };
 
@@ -322,6 +326,12 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
       dataOrigin: inferDataOrigin(normalizedSourceLabel),
       mediaEmbedded: false,
       mediaNotice,
+      recordingConsent: input.visit.recordingConsent
+        ? {
+            mode: input.visit.recordingConsent.mode,
+            decidedAt: input.visit.recordingConsent.decidedAt,
+          }
+        : null,
       signatureNotice:
         'Unterschriften werden niemals automatisch gesetzt und bleiben bis zur persönlichen Unterzeichnung offen.',
     },
@@ -408,6 +418,13 @@ export function buildHandoverSummaryText(doc: VisitHandoverDocument): string {
   }
 
   lines.push('');
+  lines.push(
+    meta.recordingConsent
+      ? meta.recordingConsent.mode === 'conversation'
+        ? 'Tonaufnahme: Gespräch mit Einwilligung des Kunden aufgenommen.'
+        : 'Tonaufnahme: nur eigene Notizen des Beraters aufgenommen.'
+      : 'Tonaufnahme: keine.',
+  );
   lines.push(`Hinweis: ${meta.mediaNotice}`);
 
   return lines.join('\n');

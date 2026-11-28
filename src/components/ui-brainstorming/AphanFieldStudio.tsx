@@ -62,7 +62,11 @@ import {
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
-import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
+import {
+  formatConciseQuestion,
+  getOrderedOpenQuestions,
+  getQuestionCardState,
+} from './NextQuestionCard';
 import {
   AnswerProposalPanel,
   expandTradeAbbreviations,
@@ -71,6 +75,13 @@ import {
 import { DetailItemManualAndExample } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
+import {
+  RecordingConsentModeLine,
+  RecordingConsentSheet,
+  formatActiveConsentMode,
+  type RecordingConsent,
+  type RecordingConsentMode,
+} from './RecordingConsentSheet';
 import {
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
@@ -175,6 +186,8 @@ export function AphanFieldStudio({
   // Answers heard in the conversation wait here until the consultant confirms them.
   const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
   const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
+  const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
+  const [consentSheetOpen, setConsentSheetOpen] = useState(false);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>('');
   const [caseLoading, setCaseLoading] = useState<boolean>(false);
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
@@ -505,6 +518,7 @@ export function AphanFieldStudio({
       selectedItemId,
       activeEvidenceId,
       visitStates: visitStatesRef.current,
+      recordingConsents,
     },
     apply: (restored) => {
       visitStatesRef.current = restored.visitStates;
@@ -528,6 +542,7 @@ export function AphanFieldStudio({
       setCompletedAppointmentIds(restored.completedAppointmentIds);
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
+      setRecordingConsents(restored.recordingConsents ?? {});
     },
     onStorageError: notify,
   });
@@ -640,9 +655,35 @@ export function AphanFieldStudio({
     setActiveEvidenceId(proposal.evidenceId);
     setMobileDrawerOpen(true);
   }
-  const nextQuestionHeadline = nextOpenQuestion
-    ? formatConciseQuestion(nextOpenQuestion)
-    : 'Alle Punkte mit Originalbeleg verknüpft';
+  const questionCard = getQuestionCardState(scopedItems, activeZone, askAgainItemId);
+  const nextQuestionHeadline = nextOpenQuestion ? questionCard.headline : questionCard.headline;
+  const activeConsent = recordingConsents[activeAppointment.id];
+
+  function handleQuestionCardRecordingToggle() {
+    if (voiceCopilot.isListening) {
+      voiceCopilot.stopListening();
+      return;
+    }
+    if (!activeConsent) {
+      setConsentSheetOpen(true);
+      return;
+    }
+    void voiceCopilot.startListening();
+  }
+
+  function handleSelectRecordingConsent(mode: RecordingConsentMode) {
+    setRecordingConsents((prev) => ({
+      ...prev,
+      [activeAppointment.id]: {
+        mode,
+        decidedAt: new Date().toISOString(),
+      },
+    }));
+    setConsentSheetOpen(false);
+    if (!voiceCopilot.isListening) {
+      void voiceCopilot.startListening();
+    }
+  }
 
   const openCount = scopedItems.filter((i) => i.status !== 'filled').length;
 
@@ -1537,24 +1578,15 @@ export function AphanFieldStudio({
                   aria-pressed={voiceCopilot.isListening}
                   aria-label={
                     voiceCopilot.isListening
-                      ? 'Dauerhafte Sprachaufnahme beenden'
-                      : 'Tippen, um dauerhafte Live-Sprachaufnahme und automatische Auswertung zu starten'
+                      ? `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
+                      : 'Tippen, um Sprachaufnahme zu starten'
                   }
-                  onClick={() => {
-                    if (voiceCopilot.isListening) {
-                      voiceCopilot.stopListening();
-                    } else {
-                      void voiceCopilot.startListening();
-                    }
-                  }}
+                  onClick={handleQuestionCardRecordingToggle}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      if (voiceCopilot.isListening) {
-                        voiceCopilot.stopListening();
-                      } else {
-                        void voiceCopilot.startListening();
-                      }
+                      handleQuestionCardRecordingToggle();
                     }
                   }}
                 >
@@ -1565,7 +1597,10 @@ export function AphanFieldStudio({
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
-                          <span>Aufnahme läuft · {voiceCopilot.formattedTimer}</span>
+                          <span>
+                            {formatActiveConsentMode(activeConsent?.mode)} ·{' '}
+                            {voiceCopilot.formattedTimer}
+                          </span>
                         </span>
                       ) : simulatingVoice ? (
                         <span className="ap-rec-indicator">
@@ -1578,12 +1613,8 @@ export function AphanFieldStudio({
                         'Laden fehlgeschlagen'
                       ) : currentProposal ? (
                         'Antwort erkannt'
-                      ) : askAgainQuestion ? (
-                        'Nochmal fragen'
-                      ) : nextOpenQuestion ? (
-                        'Nächste Frage'
                       ) : (
-                        'Begehung vollständig'
+                        questionCard.eyebrow
                       )}
                     </span>
                     {currentProposal ? null : askAgainQuestion ? (
@@ -1637,13 +1668,15 @@ export function AphanFieldStudio({
                             : nextQuestionHeadline}
                       </h2>
 
-                      {askAgainQuestion && (
+                      {askAgainQuestion ? (
                         <p className="ap-ask-again-hint">
                           {cardIsLive
                             ? 'Hört weiter mit · neue Antwort erscheint hier'
                             : 'Karte antippen, damit die Antwort mitgehört wird'}
                         </p>
-                      )}
+                      ) : questionCard.subline ? (
+                        <p className="ap-ask-again-hint">{questionCard.subline}</p>
+                      ) : null}
 
                       <div
                         className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
@@ -1656,6 +1689,16 @@ export function AphanFieldStudio({
                     </>
                   )}
                 </div>
+                <RecordingConsentModeLine
+                  consent={activeConsent}
+                  onChangeClick={() => setConsentSheetOpen(true)}
+                />
+                <RecordingConsentSheet
+                  open={consentSheetOpen}
+                  currentMode={activeConsent?.mode}
+                  onSelect={handleSelectRecordingConsent}
+                  onCancel={() => setConsentSheetOpen(false)}
+                />
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
                 <div className="ap-zones" role="tablist" aria-label="Bereiche im Haus">
@@ -2298,6 +2341,7 @@ export function AphanFieldStudio({
           address: activeAppointment.address,
           visitReason: activeAppointment.visitReason,
           scopes: activeScopes,
+          recordingConsent: recordingConsents[activeAppointment.id] ?? null,
         }}
         sourceLabel={dataSourceLabel}
         items={scopedItems}
