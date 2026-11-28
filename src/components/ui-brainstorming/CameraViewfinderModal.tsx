@@ -130,8 +130,14 @@ export function CameraViewfinderModal({
       navigator.mediaDevices
         .getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
-          audio: false,
+          audio: true,
         })
+        .catch(() =>
+          navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
+            audio: false,
+          }),
+        )
         .then((stream) => {
           if (cancelled) {
             stream.getTracks().forEach((t) => t.stop());

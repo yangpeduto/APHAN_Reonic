@@ -15,8 +15,10 @@ export type BrainstormEvidence = {
   type: 'photo' | 'transcript';
   title: string;
   slotLabel: string;
+  customImageUrl?: string;
   illustrationKind?: 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
   box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
   boxLabel?: string;
   boxTone?: 'ok' | 'warn' | 'conflict';
   timestamp?: string;
@@ -27,6 +29,8 @@ export type BrainstormEvidence = {
 
 export type BrainstormRisk = {
   id: string;
+  code?: string;
+  level?: 'high' | 'medium' | 'low';
   relatedItemId: string;
   severity: 'high' | 'medium';
   title: string;
@@ -35,6 +39,8 @@ export type BrainstormRisk = {
   costMaxEur: number;
   normCode: string;
   normSnippet: string;
+  normUrl?: string;
+  normSource?: 'tavily-live' | 'curated-fallback';
 };
 
 export type BrainstormChecklistItem = {

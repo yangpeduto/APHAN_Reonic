@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   TransformWrapper,
   TransformComponent,
@@ -362,9 +362,17 @@ function roundRect(
   ctx.closePath();
 }
 
-export function SceneThumbnail({ kind }: { kind: SceneKind }) {
-  const src = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
-  return <img src={src} alt="" className="ap-thumb-img" loading="lazy" />;
+export function SceneThumbnail({
+  kind = 'roof',
+  customImageUrl,
+}: {
+  kind?: SceneKind;
+  customImageUrl?: string;
+}) {
+  const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
+  return (
+    <img src={customImageUrl || generatedSrc} alt="" className="ap-thumb-img" loading="lazy" />
+  );
 }
 
 export function ZoomablePhotoStage({
@@ -372,22 +380,37 @@ export function ZoomablePhotoStage({
   customImageUrl,
   box2d,
   boxLabel,
+  boxTone = 'ok',
+  wholeImage,
   evidenceKey,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
   box2d?: BoundingBox2D;
   boxLabel?: string;
+  boxTone?: 'ok' | 'warn' | 'conflict';
+  wholeImage?: boolean;
   evidenceKey: string;
 }) {
   const zoomRef = useRef<ReactZoomPanPinchRef>(null);
   const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
   const src = customImageUrl || generatedSrc;
+  const [imgAspect, setImgAspect] = useState<number>(1.6);
 
   useEffect(() => {
+    setImgAspect(1.6);
     if (!zoomRef.current) return;
     zoomRef.current.resetTransform(160);
-  }, [evidenceKey]);
+  }, [evidenceKey, src]);
+
+  const strokeColor =
+    boxTone === 'conflict' ? '#fbbf24' : boxTone === 'warn' ? '#fb923c' : '#ffffff';
+  const fillTint =
+    boxTone === 'conflict'
+      ? 'rgba(251, 191, 36, 0.14)'
+      : boxTone === 'warn'
+        ? 'rgba(251, 146, 60, 0.14)'
+        : 'rgba(255, 255, 255, 0.10)';
 
   return (
     <div className="ap-stage-shell">
@@ -399,35 +422,55 @@ export function ZoomablePhotoStage({
               contentStyle={{ width: '100%', display: 'flex', justifyContent: 'center' }}
             >
               <div className="ap-stage-media">
-                <img src={src} alt={boxLabel ?? 'Belegaufnahme'} className="ap-stage-img" />
-                {box2d && !customImageUrl && (
-                  <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
-                    <rect
-                      id={`bbox-${evidenceKey}`}
-                      x={box2d[1]}
-                      y={box2d[0]}
-                      width={box2d[3] - box2d[1]}
-                      height={box2d[2] - box2d[0]}
-                      rx={24}
-                      fill="rgba(242, 237, 228, 0.08)"
-                      stroke="#EDE8DF"
-                      strokeWidth={2.5}
-                      strokeDasharray="10 6"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </svg>
-                )}
+                <div
+                  className="ap-stage-frame"
+                  style={{ '--img-aspect': String(imgAspect) } as CSSProperties}
+                >
+                  <img
+                    src={src}
+                    alt={boxLabel ?? 'Belegaufnahme'}
+                    className="ap-stage-img"
+                    onLoad={(e) => {
+                      const el = e.currentTarget;
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setImgAspect(el.naturalWidth / el.naturalHeight);
+                      }
+                    }}
+                  />
+                  {box2d && !wholeImage && (
+                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
+                      <rect
+                        id={`bbox-${evidenceKey}`}
+                        x={box2d[1]}
+                        y={box2d[0]}
+                        width={box2d[3] - box2d[1]}
+                        height={box2d[2] - box2d[0]}
+                        rx={16}
+                        fill={fillTint}
+                        stroke={strokeColor}
+                        strokeWidth={2.8}
+                        strokeDasharray="10 6"
+                        vectorEffect="non-scaling-stroke"
+                        style={{ filter: 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85))' }}
+                      />
+                    </svg>
+                  )}
+                </div>
               </div>
             </TransformComponent>
 
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
-                {customImageUrl
-                  ? 'Lokale Aufnahme'
-                  : `${boxLabel ?? 'Beispielbeleg'} · Illustration`}
+                {boxLabel
+                  ? customImageUrl
+                    ? boxLabel
+                    : `${boxLabel} · Illustration`
+                  : customImageUrl
+                    ? 'Originalaufnahme'
+                    : 'Beispielbeleg · Illustration'}
               </span>
               <div className="ap-stage-controls">
-                {box2d && !customImageUrl && (
+                {box2d && !wholeImage && (
                   <button
                     type="button"
                     onClick={() => {
