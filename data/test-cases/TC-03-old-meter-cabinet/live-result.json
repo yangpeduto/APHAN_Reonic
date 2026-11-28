@@ -1,10 +1,10 @@
 {
-  "visitId": "TC-03-old-meter-cabinet",
+  "visitId": "tc-03-live",
   "schemaId": "reonic-official-h360-offer",
   "schemaName": "Reonic Official Example (h360Offer)",
   "mode": "live-gemini",
-  "analyzedAt": "2026-11-28T16:20:11.253Z",
-  "totalDurationMs": 10480,
+  "analyzedAt": "2026-11-28T17:36:15.946Z",
+  "totalDurationMs": 16177,
   "photoTriage": [
     {
       "photoId": "01_roof_south_pantile",
@@ -12,7 +12,7 @@
       "assignedSlotItemIds": ["1aa2942f-cf3c-4dbc-bd41-354d75390a11"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Full view of pitched tiled roof surface and facade."
+      "summary": "Full view of pitched roof with clay pantiles and paved driveway."
     },
     {
       "photoId": "02_roof_tile_closeup_pantile",
@@ -20,7 +20,7 @@
       "assignedSlotItemIds": ["8386b490-4831-4fd2-b8b1-2b2029872d15"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Close-up of interlocking clay pantiles."
+      "summary": "Close-up of S-shaped clay pantiles on roof."
     },
     {
       "photoId": "03_meter_cabinet_old_diazed_wood",
@@ -28,7 +28,8 @@
       "assignedSlotItemIds": ["9b1143a1-f60c-4c6a-8344-c20a9f6817ee"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Open vintage wooden meter board with Diazed screw fuses."
+      "summary": "Open historical wooden meter panel with Diazed screw fuses.",
+      "focusBox2d": [223, 219, 874, 706]
     },
     {
       "photoId": "04_hak_old_cast_iron_35a",
@@ -36,7 +37,8 @@
       "assignedSlotItemIds": ["2dd18f63-5bfd-474b-81d0-f7a8f4ebc287"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Cast-iron service connection box marked 3x 35A."
+      "summary": "Cast-iron service connection box labeled 3x 35A.",
+      "focusBox2d": [239, 313, 856, 694]
     },
     {
       "photoId": "05_heating_oil_boiler_basement",
@@ -44,7 +46,8 @@
       "assignedSlotItemIds": ["1c1070c9-1532-4fcd-bc3c-a12f0ea383b0"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Buderus oil/gas heating system with hot water tank."
+      "summary": "Oil boiler with burner and separate hot water storage cylinder.",
+      "focusBox2d": [345, 321, 911, 597]
     },
     {
       "photoId": "06_heat_pump_outdoor_spot_driveway",
@@ -52,7 +55,8 @@
       "assignedSlotItemIds": ["aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9"],
       "qualityPassed": true,
       "qualityIssues": [],
-      "summary": "Outdoor heat pump installation site marked on ground."
+      "summary": "Outdoor gravel area marked for heat pump installation.",
+      "focusBox2d": [763, 420, 848, 563]
     }
   ],
   "items": [
@@ -168,7 +172,7 @@
       "id": "3a610b58-00e9-4a9f-8250-dfde30075803",
       "label": "Other customer wishes",
       "type": "Freetext",
-      "value": ["11 kilowatt wallbox for our new electric car"],
+      "value": ["11 kW wallbox for new electric car"],
       "status": "filled",
       "confidence": 0.95,
       "evidence": [
@@ -272,8 +276,8 @@
           "id": "ev-photo-01_roof_south_pantile-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
           "photoId": "01_roof_south_pantile",
           "file": "01_roof_south_pantile.jpg",
-          "box_2d": [458, 269, 873, 908],
-          "observation": "01_roof_south_pantile.jpg — Open paved driveway along facade allows scaffolding placement."
+          "wholeImage": true,
+          "observation": "01_roof_south_pantile.jpg — Level paved driveway along facade allows straightforward scaffolding erection."
         },
         {
           "type": "transcript",
@@ -318,7 +322,7 @@
       "type": "Freetext",
       "value": ["Built in 1968"],
       "status": "filled",
-      "confidence": 0.9,
+      "confidence": 0.95,
       "evidence": [
         {
           "type": "transcript",
@@ -327,12 +331,12 @@
           "segmentIndex": 13,
           "speaker": "Hausbesitzer",
           "timestamp": "01:20",
-          "quote": "Built in 1968",
+          "quote": "Built in 1968 as a single-family house",
           "verbatimVerified": true
         }
       ],
       "evidenceIds": ["ev-tr-seg-13-c492d8da-7a50-4054-b0ee-6a3420847abf"],
-      "note": "Belegt durch wörtliches Zitat („Built in 1968“).",
+      "note": "Belegt durch wörtliches Zitat („Built in 1968 as a single-family house“).",
       "humanEdited": false
     },
     {
@@ -378,8 +382,8 @@
           "id": "ev-photo-01_roof_south_pantile-1aa2942f-cf3c-4dbc-bd41-354d75390a11",
           "photoId": "01_roof_south_pantile",
           "file": "01_roof_south_pantile.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "01_roof_south_pantile.jpg — Full view of pitched tiled roof surface and facade."
+          "wholeImage": true,
+          "observation": "01_roof_south_pantile.jpg — Full view of pitched roof with clay pantiles and paved driveway."
         }
       ],
       "evidenceIds": ["ev-photo-01_roof_south_pantile-1aa2942f-cf3c-4dbc-bd41-354d75390a11"],
@@ -416,15 +420,15 @@
       "type": "Radio",
       "value": ["Pantile"],
       "status": "filled",
-      "confidence": 0.96,
+      "confidence": 0.98,
       "evidence": [
         {
           "type": "photo",
           "id": "ev-photo-02_roof_tile_closeup_pantile-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
           "photoId": "02_roof_tile_closeup_pantile",
           "file": "02_roof_tile_closeup_pantile.jpg",
-          "box_2d": [17, 3, 988, 978],
-          "observation": "02_roof_tile_closeup_pantile.jpg — Curved clay interlocking pantiles."
+          "box_2d": [389, 2, 989, 946],
+          "observation": "02_roof_tile_closeup_pantile.jpg — Interlocking S-curved clay pantiles."
         },
         {
           "type": "transcript",
@@ -463,8 +467,8 @@
           "id": "ev-photo-02_roof_tile_closeup_pantile-8386b490-4831-4fd2-b8b1-2b2029872d15",
           "photoId": "02_roof_tile_closeup_pantile",
           "file": "02_roof_tile_closeup_pantile.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "02_roof_tile_closeup_pantile.jpg — Close-up of interlocking clay pantiles."
+          "box_2d": [389, 2, 989, 946],
+          "observation": "02_roof_tile_closeup_pantile.jpg — Close-up of S-shaped clay pantiles on roof."
         }
       ],
       "evidenceIds": ["ev-photo-02_roof_tile_closeup_pantile-8386b490-4831-4fd2-b8b1-2b2029872d15"],
@@ -502,8 +506,8 @@
           "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
           "photoId": "03_meter_cabinet_old_diazed_wood",
           "file": "03_meter_cabinet_old_diazed_wood.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Open vintage wooden meter board with Diazed screw fuses."
+          "box_2d": [223, 219, 874, 706],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Open historical wooden meter panel with Diazed screw fuses."
         }
       ],
       "evidenceIds": [
@@ -526,8 +530,8 @@
           "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9e18fc3f-02f8-4064-bc94-9179ee9393de",
           "photoId": "03_meter_cabinet_old_diazed_wood",
           "file": "03_meter_cabinet_old_diazed_wood.jpg",
-          "box_2d": [48, 150, 940, 775],
-          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Historic open wooden panel with screw fuses requires replacement."
+          "box_2d": [223, 221, 375, 701],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Obsolete wooden panel with open Diazed screw fuses requires renewal."
         },
         {
           "type": "transcript",
@@ -589,15 +593,15 @@
       "type": "Checkbox",
       "value": ["Hot water storage tank"],
       "status": "filled",
-      "confidence": 0.97,
+      "confidence": 0.98,
       "evidence": [
         {
           "type": "photo",
           "id": "ev-photo-05_heating_oil_boiler_basement-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
           "photoId": "05_heating_oil_boiler_basement",
           "file": "05_heating_oil_boiler_basement.jpg",
-          "box_2d": [126, 736, 810, 937],
-          "observation": "05_heating_oil_boiler_basement.jpg — Buderus Logalux vertical hot water storage tank."
+          "box_2d": [123, 737, 810, 936],
+          "observation": "05_heating_oil_boiler_basement.jpg — Standing Buderus blue hot water storage tank CT160."
         },
         {
           "type": "transcript",
@@ -606,7 +610,7 @@
           "segmentIndex": 26,
           "speaker": "Hausbesitzer",
           "timestamp": "03:05",
-          "quote": "160-litre hot water storage tank",
+          "quote": "hot water storage tank",
           "verbatimVerified": true
         }
       ],
@@ -624,15 +628,15 @@
       "type": "Radio",
       "value": ["No"],
       "status": "filled",
-      "confidence": 0.95,
+      "confidence": 0.96,
       "evidence": [
         {
           "type": "photo",
           "id": "ev-photo-01_roof_south_pantile-1de0a7b5-efbc-484b-8b99-b7894753754a",
           "photoId": "01_roof_south_pantile",
           "file": "01_roof_south_pantile.jpg",
-          "box_2d": [48, 169, 520, 921],
-          "observation": "01_roof_south_pantile.jpg — No solar thermal collectors visible on roof."
+          "wholeImage": true,
+          "observation": "01_roof_south_pantile.jpg — Roof surface has skylight and vents, no solar thermal collectors."
         },
         {
           "type": "transcript",
@@ -737,8 +741,8 @@
           "id": "ev-photo-05_heating_oil_boiler_basement-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
           "photoId": "05_heating_oil_boiler_basement",
           "file": "05_heating_oil_boiler_basement.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "05_heating_oil_boiler_basement.jpg — Buderus oil/gas heating system with hot water tank."
+          "box_2d": [345, 321, 911, 597],
+          "observation": "05_heating_oil_boiler_basement.jpg — Oil boiler with burner and separate hot water storage cylinder."
         }
       ],
       "evidenceIds": [
@@ -764,9 +768,7 @@
       "id": "4de79312-09c1-4786-af04-56ff91d32a12",
       "label": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
       "type": "Freetext",
-      "value": [
-        "Narrowest doorway into the boiler room: 82 cm wide, 198 cm high; basement stairs: 95 cm wide"
-      ],
+      "value": ["82 cm wide and 198 cm high (doorway), basement stairs 95 cm wide"],
       "status": "filled",
       "confidence": 0.95,
       "evidence": [
@@ -825,12 +827,23 @@
       "id": "f2efc498-c270-4a19-8943-9f390c5c98c6",
       "label": "Anything else noticeable",
       "type": "Freetext",
-      "value": [],
-      "status": "needs_human",
-      "confidence": 0,
-      "evidence": [],
-      "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "value": ["1994 oil boiler smells like diesel"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-9-f2efc498-c270-4a19-8943-9f390c5c98c6",
+          "segmentId": "seg-9",
+          "segmentIndex": 9,
+          "speaker": "Hausbesitzer",
+          "timestamp": "00:55",
+          "quote": "old 1994 oil boiler smells like diesel",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-9-f2efc498-c270-4a19-8943-9f390c5c98c6"],
+      "note": "Belegt durch wörtliches Zitat („old 1994 oil boiler smells like diesel“).",
       "humanEdited": false
     },
     {
@@ -875,8 +888,8 @@
           "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
           "photoId": "06_heat_pump_outdoor_spot_driveway",
           "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor heat pump installation site marked on ground."
+          "box_2d": [763, 420, 848, 563],
+          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor gravel area marked for heat pump installation."
         }
       ],
       "evidenceIds": [
@@ -908,19 +921,17 @@
       "id": "a2aa5384-bca5-49f5-8528-3055955fa440",
       "label": "How far is the heat pump's location from neighbouring buildings?",
       "type": "Radio",
-      "value": ["10-20 m"],
-      "photoValue": ["10-20 m"],
-      "transcriptValue": ["5-10 m"],
-      "status": "conflict",
-      "confidence": 0.88,
+      "value": ["5-10 m"],
+      "status": "filled",
+      "confidence": 0.95,
       "evidence": [
         {
           "type": "photo",
           "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-a2aa5384-bca5-49f5-8528-3055955fa440",
           "photoId": "06_heat_pump_outdoor_spot_driveway",
           "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-          "box_2d": [64, 638, 444, 866],
-          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Neighbouring residential building across the street roughly 10-20m away."
+          "box_2d": [67, 634, 448, 868],
+          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Neighboring residential building visible within 5 to 10 meters."
         },
         {
           "type": "transcript",
@@ -937,9 +948,9 @@
         "ev-photo-06_heat_pump_outdoor_spot_driveway-a2aa5384-bca5-49f5-8528-3055955fa440",
         "ev-tr-seg-30-a2aa5384-bca5-49f5-8528-3055955fa440"
       ],
-      "note": "Widerspruch: Laut Gespräch „5-10 m“, auf dem Foto jedoch „10-20 m“ sichtbar.",
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
       "humanEdited": false,
-      "selectedPartIds": ["0fd29168-7a9e-402f-ad51-bdda3d772d14"]
+      "selectedPartIds": ["47566c1b-17c6-4817-9bdc-70113588cc01"]
     },
     {
       "id": "ba7ef50f-a44a-41ce-8ed4-09bac0bfbce0",
@@ -1050,12 +1061,12 @@
           "id": "ev-photo-01_roof_south_pantile-0c08e347-ba0f-481b-875a-622e45450818",
           "photoId": "01_roof_south_pantile",
           "file": "01_roof_south_pantile.jpg",
-          "box_2d": [48, 169, 520, 921],
-          "observation": "01_roof_south_pantile.jpg — Roof surface has no existing PV installation."
+          "wholeImage": true,
+          "observation": "01_roof_south_pantile.jpg — No existing PV panels installed on roof."
         }
       ],
       "evidenceIds": ["ev-photo-01_roof_south_pantile-0c08e347-ba0f-481b-875a-622e45450818"],
-      "note": "Roof surface has no existing PV installation.",
+      "note": "No existing PV panels installed on roof.",
       "humanEdited": false,
       "selectedPartIds": ["92e943e4-8bda-4f45-8e41-292590318975"]
     },
@@ -1110,9 +1121,9 @@
       "id": "28e68255-1c6f-4cec-93a1-f13444060f26",
       "label": "Meter location",
       "type": "Freetext",
-      "value": ["Hallway"],
+      "value": ["hallway behind wooden door"],
       "status": "filled",
-      "confidence": 0.9,
+      "confidence": 0.95,
       "evidence": [
         {
           "type": "transcript",
@@ -1183,16 +1194,8 @@
       "type": "Radio",
       "value": ["Yes"],
       "status": "filled",
-      "confidence": 0.99,
+      "confidence": 0.95,
       "evidence": [
-        {
-          "type": "photo",
-          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
-          "photoId": "03_meter_cabinet_old_diazed_wood",
-          "file": "03_meter_cabinet_old_diazed_wood.jpg",
-          "box_2d": [404, 447, 706, 589],
-          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Old Ferraris mechanical meter requires replacement."
-        },
         {
           "type": "transcript",
           "id": "ev-tr-seg-23-c72e7218-9c14-4299-84a9-f85a80aee8dc",
@@ -1200,15 +1203,12 @@
           "segmentIndex": 23,
           "speaker": "Berater",
           "timestamp": "02:33",
-          "quote": "grid operator will definitely need to swap that for a digital two-way meter",
+          "quote": "swap that for a digital two-way meter",
           "verbatimVerified": true
         }
       ],
-      "evidenceIds": [
-        "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
-        "ev-tr-seg-23-c72e7218-9c14-4299-84a9-f85a80aee8dc"
-      ],
-      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "evidenceIds": ["ev-tr-seg-23-c72e7218-9c14-4299-84a9-f85a80aee8dc"],
+      "note": "Belegt durch wörtliches Zitat („swap that for a digital two-way meter“).",
       "humanEdited": false,
       "selectedPartIds": ["79565e30-ddba-4d23-8c30-919750cdd168"]
     },
@@ -1290,8 +1290,8 @@
           "id": "ev-photo-04_hak_old_cast_iron_35a-2dd18f63-5bfd-474b-81d0-f7a8f4ebc287",
           "photoId": "04_hak_old_cast_iron_35a",
           "file": "04_hak_old_cast_iron_35a.jpg",
-          "box_2d": [60, 60, 940, 940],
-          "observation": "04_hak_old_cast_iron_35a.jpg — Cast-iron service connection box marked 3x 35A."
+          "box_2d": [239, 313, 856, 694],
+          "observation": "04_hak_old_cast_iron_35a.jpg — Cast-iron service connection box labeled 3x 35A."
         }
       ],
       "evidenceIds": ["ev-photo-04_hak_old_cast_iron_35a-2dd18f63-5bfd-474b-81d0-f7a8f4ebc287"],
@@ -1440,9 +1440,9 @@
       "id": "56a5c6e3-8b48-4181-9015-1ba7b54b6282",
       "label": "Meter location",
       "type": "Freetext",
-      "value": ["Hallway"],
+      "value": ["hallway behind wooden door"],
       "status": "filled",
-      "confidence": 0.9,
+      "confidence": 0.95,
       "evidence": [
         {
           "type": "transcript",
@@ -1620,8 +1620,8 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Open paved driveway along facade allows scaffolding placement.",
-      "box_2d": [458, 269, 873, 908]
+      "label": "01_roof_south_pantile.jpg — Level paved driveway along facade allows straightforward scaffolding erection.",
+      "wholeImage": true
     },
     {
       "id": "ev-tr-seg-16-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
@@ -1640,7 +1640,7 @@
       "segmentIndex": 13,
       "label": "Hausbesitzer · 01:20",
       "timestamp": "01:20",
-      "excerpt": "Built in 1968",
+      "excerpt": "Built in 1968 as a single-family house",
       "verbatimVerified": true
     },
     {
@@ -1648,8 +1648,8 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Full view of pitched tiled roof surface and facade.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "01_roof_south_pantile.jpg — Full view of pitched roof with clay pantiles and paved driveway.",
+      "wholeImage": true
     },
     {
       "id": "ev-tr-seg-17-faf31360-166e-49e0-b2e1-0448c2138fc5",
@@ -1666,8 +1666,8 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_pantile",
       "file": "02_roof_tile_closeup_pantile.jpg",
-      "label": "02_roof_tile_closeup_pantile.jpg — Curved clay interlocking pantiles.",
-      "box_2d": [17, 3, 988, 978]
+      "label": "02_roof_tile_closeup_pantile.jpg — Interlocking S-curved clay pantiles.",
+      "box_2d": [389, 2, 989, 946]
     },
     {
       "id": "ev-tr-seg-18-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
@@ -1684,24 +1684,24 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_pantile",
       "file": "02_roof_tile_closeup_pantile.jpg",
-      "label": "02_roof_tile_closeup_pantile.jpg — Close-up of interlocking clay pantiles.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "02_roof_tile_closeup_pantile.jpg — Close-up of S-shaped clay pantiles on roof.",
+      "box_2d": [389, 2, 989, 946]
     },
     {
       "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
       "type": "photo",
       "photoId": "03_meter_cabinet_old_diazed_wood",
       "file": "03_meter_cabinet_old_diazed_wood.jpg",
-      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open vintage wooden meter board with Diazed screw fuses.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open historical wooden meter panel with Diazed screw fuses.",
+      "box_2d": [223, 219, 874, 706]
     },
     {
       "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9e18fc3f-02f8-4064-bc94-9179ee9393de",
       "type": "photo",
       "photoId": "03_meter_cabinet_old_diazed_wood",
       "file": "03_meter_cabinet_old_diazed_wood.jpg",
-      "label": "03_meter_cabinet_old_diazed_wood.jpg — Historic open wooden panel with screw fuses requires replacement.",
-      "box_2d": [48, 150, 940, 775]
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Obsolete wooden panel with open Diazed screw fuses requires renewal.",
+      "box_2d": [223, 221, 375, 701]
     },
     {
       "id": "ev-tr-seg-22-9e18fc3f-02f8-4064-bc94-9179ee9393de",
@@ -1728,8 +1728,8 @@
       "type": "photo",
       "photoId": "05_heating_oil_boiler_basement",
       "file": "05_heating_oil_boiler_basement.jpg",
-      "label": "05_heating_oil_boiler_basement.jpg — Buderus Logalux vertical hot water storage tank.",
-      "box_2d": [126, 736, 810, 937]
+      "label": "05_heating_oil_boiler_basement.jpg — Standing Buderus blue hot water storage tank CT160.",
+      "box_2d": [123, 737, 810, 936]
     },
     {
       "id": "ev-tr-seg-26-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
@@ -1738,7 +1738,7 @@
       "segmentIndex": 26,
       "label": "Hausbesitzer · 03:05",
       "timestamp": "03:05",
-      "excerpt": "160-litre hot water storage tank",
+      "excerpt": "hot water storage tank",
       "verbatimVerified": true
     },
     {
@@ -1746,8 +1746,8 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — No solar thermal collectors visible on roof.",
-      "box_2d": [48, 169, 520, 921]
+      "label": "01_roof_south_pantile.jpg — Roof surface has skylight and vents, no solar thermal collectors.",
+      "wholeImage": true
     },
     {
       "id": "ev-tr-seg-27-1de0a7b5-efbc-484b-8b99-b7894753754a",
@@ -1774,8 +1774,8 @@
       "type": "photo",
       "photoId": "05_heating_oil_boiler_basement",
       "file": "05_heating_oil_boiler_basement.jpg",
-      "label": "05_heating_oil_boiler_basement.jpg — Buderus oil/gas heating system with hot water tank.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "05_heating_oil_boiler_basement.jpg — Oil boiler with burner and separate hot water storage cylinder.",
+      "box_2d": [345, 321, 911, 597]
     },
     {
       "id": "ev-tr-seg-28-4de79312-09c1-4786-af04-56ff91d32a12",
@@ -1788,20 +1788,30 @@
       "verbatimVerified": true
     },
     {
+      "id": "ev-tr-seg-9-f2efc498-c270-4a19-8943-9f390c5c98c6",
+      "type": "transcript",
+      "segmentId": "seg-9",
+      "segmentIndex": 9,
+      "label": "Hausbesitzer · 00:55",
+      "timestamp": "00:55",
+      "excerpt": "old 1994 oil boiler smells like diesel",
+      "verbatimVerified": true
+    },
+    {
       "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
       "type": "photo",
       "photoId": "06_heat_pump_outdoor_spot_driveway",
       "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor heat pump installation site marked on ground.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor gravel area marked for heat pump installation.",
+      "box_2d": [763, 420, 848, 563]
     },
     {
       "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-a2aa5384-bca5-49f5-8528-3055955fa440",
       "type": "photo",
       "photoId": "06_heat_pump_outdoor_spot_driveway",
       "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Neighbouring residential building across the street roughly 10-20m away.",
-      "box_2d": [64, 638, 444, 866]
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Neighboring residential building visible within 5 to 10 meters.",
+      "box_2d": [67, 634, 448, 868]
     },
     {
       "id": "ev-tr-seg-30-a2aa5384-bca5-49f5-8528-3055955fa440",
@@ -1838,8 +1848,8 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Roof surface has no existing PV installation.",
-      "box_2d": [48, 169, 520, 921]
+      "label": "01_roof_south_pantile.jpg — No existing PV panels installed on roof.",
+      "wholeImage": true
     },
     {
       "id": "ev-tr-seg-23-02312763-1094-45f4-89a8-7df62a843f2e",
@@ -1872,21 +1882,13 @@
       "verbatimVerified": true
     },
     {
-      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
-      "type": "photo",
-      "photoId": "03_meter_cabinet_old_diazed_wood",
-      "file": "03_meter_cabinet_old_diazed_wood.jpg",
-      "label": "03_meter_cabinet_old_diazed_wood.jpg — Old Ferraris mechanical meter requires replacement.",
-      "box_2d": [404, 447, 706, 589]
-    },
-    {
       "id": "ev-tr-seg-23-c72e7218-9c14-4299-84a9-f85a80aee8dc",
       "type": "transcript",
       "segmentId": "seg-23",
       "segmentIndex": 23,
       "label": "Berater · 02:33",
       "timestamp": "02:33",
-      "excerpt": "grid operator will definitely need to swap that for a digital two-way meter",
+      "excerpt": "swap that for a digital two-way meter",
       "verbatimVerified": true
     },
     {
@@ -1894,8 +1896,8 @@
       "type": "photo",
       "photoId": "04_hak_old_cast_iron_35a",
       "file": "04_hak_old_cast_iron_35a.jpg",
-      "label": "04_hak_old_cast_iron_35a.jpg — Cast-iron service connection box marked 3x 35A.",
-      "box_2d": [60, 60, 940, 940]
+      "label": "04_hak_old_cast_iron_35a.jpg — Cast-iron service connection box labeled 3x 35A.",
+      "box_2d": [239, 313, 856, 694]
     },
     {
       "id": "ev-tr-seg-25-493519fa-c6eb-463f-bc3b-1585317f8716",
@@ -1971,9 +1973,9 @@
       "severity": "high",
       "citation": {
         "normCode": "VDE-AR-N 4100 / § 14a EnWG",
-        "title": "VDE FNN Veröffentlichung der Stellungnahmen VDE-AR-N-4100",
-        "url": "https://www.vde.com/resource/blob/2368024/4b5040d272f6422e40b3db0f2e3cfdff/vde-fnn-stellungnahmen-e-vde-ar-n-4100-2024-10-data.pdf",
-        "snippet": "technisch Dauerbetriebsstrom wird zukünftig durch Wärmepumpen und PV evtl. zum Standard, Aussetzbetrieb wird ggf. seltener. Lt. DIN 18015 ist eine Belastbarkeit von 63A zur Wohneinheit gefordert, dies wäre niemals nutzbar, wenn WP/PV instal",
+        "title": "Netzanschluss und § 14a EnWG erklärt | NIEMANN",
+        "url": "https://niemann-technik.de/ratgeber/netzanschluss-14a",
+        "snippet": "Neue Zählerplätze sind nach dem VDE FNN die Voraussetzung, um Erzeugungsanlagen und Verbraucher wie Speicher, Wärmepumpen und Wallboxen digital anzubinden. Dafür braucht es intelligente Messsysteme.[\\[9\\]](#q9) Für bestehende Zählerplätze m",
         "source": "tavily-live"
       }
     }
@@ -1984,31 +1986,31 @@
     {
       "step": "1-photo-triage",
       "mode": "live-gemini",
-      "durationMs": 10253,
+      "durationMs": 14484,
       "summary": "6 Fotos parallel sortiert & geprüft (gemini-3.8-flash)"
     },
     {
       "step": "2-photo-facts-box2d",
       "mode": "live-gemini",
-      "durationMs": 10253,
-      "summary": "8 Bild-Beobachtungen mit box_2d im Parallel-Pass extrahiert (gemini-3.8-flash)"
+      "durationMs": 14484,
+      "summary": "7 Bild-Beobachtungen mit box_2d im Parallel-Pass extrahiert (gemini-3.8-flash)"
     },
     {
       "step": "3-transcript-quotes",
       "mode": "live-gemini",
-      "durationMs": 7640,
-      "summary": "28 Gesprächs-Aussagen extrahiert (gemini-3.8-flash)"
+      "durationMs": 7358,
+      "summary": "29 Gesprächs-Aussagen extrahiert (gemini-3.8-flash)"
     },
     {
       "step": "4-crosscheck-verifier",
       "mode": "deterministic",
       "durationMs": 2,
-      "summary": "34 belegt, 1 Konflikte, 10 offen, 17 needs_human"
+      "summary": "36 belegt, 0 Konflikte, 10 offen, 16 needs_human"
     },
     {
       "step": "5-euro-risk-radar",
       "mode": "live-tavily",
-      "durationMs": 200,
+      "durationMs": 1668,
       "summary": "2 Flags (2 Kostenrisiken): 3500–7500 €"
     }
   ]

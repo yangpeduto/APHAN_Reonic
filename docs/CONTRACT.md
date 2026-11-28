@@ -34,3 +34,87 @@ Regeln:
 - Originalfoto und Video-Zeitstempel erhalten. Klassifikation nicht aus sprechenden Dateinamen ableiten.
 - Echte Signaturen werden ausschließlich durch Menschen vorgenommen.
 - API-Keys serverseitig. Keine `VITE_GEMINI_API_KEY`-Variable; Frontend-Builds sind öffentlich lesbar.
+
+---
+
+## Sprachnotiz und Video (Server-API, Stand 28.11.2026)
+
+Typen: `VoiceNoteResponse` und `VideoIngestResponse` in `src/pipeline/types.ts`. Fertige Aufrufe für die UI in `src/pipeline/client.ts`: `transcribeVoiceNoteViaServer`, `voiceNoteToTranscriptSegments`, `ingestVideoViaServer`.
+
+### `POST /api/voice-note` — Sprachnotiz in Text (30 Anfragen / 10 min)
+
+Anfrage (JSON, max. 8 MB):
+
+```ts
+{
+  audioBase64?: string;   // max. ca. 4,5 MB Audio
+  mimeType?: string;      // audio/webm | wav | ogg | mp4 | mpeg; "audio/webm;codecs=opus" ist erlaubt
+  language?: 'de' | 'en' | 'fr' | 'es' | 'pt' | 'any'; // Standard: de
+  fallbackText?: string;  // getippter Text, falls kein Sprachdienst erreichbar ist
+}
+```
+
+Antwort (`VoiceNoteResponse`):
+
+```ts
+{
+  text: string;           // LEER, wenn keine Sprache belegt ist
+  mode: 'live-gradium-stt' | 'live-gemini-audio' | 'no-speech' | 'demo-note';
+  reason?: 'silent' | 'too_short' | 'unreadable_audio' | 'unverified_audio'
+         | 'no_speech_detected' | 'implausible_transcript' | 'no_stt_available';
+  segments: { text: string; startSeconds: number; endSeconds: number }[]; // Sätze mit Zeitstempel
+  durationSeconds?: number;
+  level?: { durationSeconds; rmsDb; peakDb; activeSeconds; dynamicRangeDb };
+  gradiumFailed?: boolean; // Gradium versucht, fehlgeschlagen, Gemini hat geantwortet
+}
+```
+
+Ablauf auf dem Server:
+
+1. Audio wird zu 24 kHz Mono-WAV dekodiert (WAV direkt, alles andere über `ffmpeg`) und der Pegel gemessen. Stille, leere, zu kurze (< 0,4 s) oder nicht lesbare Aufnahmen liefern `text: ""` — **ohne** dass ein Sprachmodell gefragt wird.
+2. **Gradium STT** transkribiert (Wort-Zeitstempel). Hört Gradium keine Wörter, bleibt der Text leer.
+3. **Gemini** ist nur Ersatz, wenn Gradium nicht eingerichtet ist oder technisch ausfällt. Gemini erfindet bei Stille und Rauschen Sätze (live gemessen). Deshalb hört Gemini nur Audio, dessen Pegel gemessen wurde und sich wie Sprache bewegt, und ein Text zählt nur, wenn zwei unabhängige Läufe übereinstimmen.
+
+Regeln für die UI:
+
+- `text === ""` heißt: **kein Transkript-Segment anlegen.** `voiceNoteToTranscriptSegments(antwort)` liefert dann `[]`. `reason` kann als Hinweis angezeigt werden („Keine Sprache erkannt“).
+- Der Server verwirft leere Segmente zusätzlich selbst (`/api/analyze` und `runSiteVisitPipeline`).
+- Ohne `ffmpeg` auf dem Server funktionieren nur WAV-Aufnahmen; WebM/MP4/MP3 kommen dann mit `reason: "unverified_audio"` und leerem Text zurück. `GET /api/health` meldet `media.ffmpeg`.
+- Ohne `audioBase64` kommt wie bisher der getippte `fallbackText` oder der Demo-Satz mit `mode: "demo-note"` zurück (als Demo kennzeichnen).
+
+### `POST /api/video-ingest` — Video in Standbilder + Transkript (10 Anfragen / 10 min)
+
+Zwei Varianten, gleiche Antwort:
+
+- **Roh-Upload (empfohlen):** `Content-Type: video/mp4 | video/quicktime | video/webm`, Body = Videodatei, max. **96 MB**. Optional in der URL: `?id=…&fileName=…&language=de`. Im Browser: `ingestVideoViaServer(file)`.
+- **JSON:** `{ mimeType, base64Data, id?, fileName?, language? }`, max. ca. 32 MB Video.
+
+Antwort (`VideoIngestResponse`):
+
+```ts
+{
+  video: { id; fileName; durationSeconds; truncated; hasAudio; width; height };
+  photos: InputPhoto[];              // JPEG-Standbilder, max. 1280 px breit, direkt für /api/analyze
+  frames: { photoId; atSeconds; sharpness; brightness }[]; // Video-Zeitstempel je Standbild
+  transcript: InputTranscriptSegment[]; // [] bei stiller Tonspur; speaker: 'voice_note'
+  audio: { text; mode; reason?; durationSeconds?; level?; gradiumFailed? };
+  timingsMs: { total; frames; audio };
+}
+```
+
+- Standbilder: etwa eines je 2,5 s, höchstens 8; je Zeitfenster das schärfste Bild; gleiche Bilder (Kamera steht) nur einmal; fast schwarze Bilder nur, wenn es nichts Besseres gibt.
+- Es werden nur die ersten **120 s** ausgewertet (`video.truncated: true`, wenn der Clip länger ist).
+- Die Tonspur läuft durch denselben Weg wie eine Sprachnotiz (Pegelprüfung → Gradium STT → Gemini-Ersatz).
+- Weiterverarbeitung: `photos` und `transcript` unverändert an `/api/analyze` anhängen (`photos: [...eigeneFotos, ...video.photos]`, `transcript: [...eigeneSegmente, ...video.transcript]`). Die Standbilder in der UI wie normale Fotos halten, damit Belege (`photoId`, `box_2d`) angezeigt werden können.
+- Hinweis § 201 StGB: Nur Videos mit eigener Erzählung des Beraters oder mit Einwilligung aller hörbaren Personen hochladen.
+
+Fehler (immer JSON `{ error, code? }`):
+
+| Status | Wann                                                                                          |
+| ------ | --------------------------------------------------------------------------------------------- |
+| 400    | Falsches Format, Datei ist kein echtes MP4/MOV/WebM, keine Bildspur, zu groß, ungültiges JSON |
+| 422    | `ffmpeg` konnte die Datei nicht verarbeiten (`code: MEDIA_UNREADABLE` / `MEDIA_TIMEOUT`)      |
+| 429    | Rate-Limit oder schon 2 Videos gleichzeitig in Arbeit                                         |
+| 501    | `ffmpeg` fehlt auf dem Server (`code: FFMPEG_MISSING`)                                        |
+
+Gemessen am 28.11.2026 (Demo-Laptop, WLAN): 9-s-Clip ohne Ton 0,3 s; 11-s-Clip mit Sprache 5,0 s; 60-s-Clip 1080p (45 MB) 9,3 s; 120 s Ton 16 s. Die Dauer kommt fast ganz aus der Spracherkennung. Ton ab 24 s wird an Sprechpausen in bis zu 3 Stücke geteilt und parallel transkribiert (Gradium erlaubt uns 3 gleichzeitige Sitzungen; weitere Anfragen warten, statt zu scheitern).

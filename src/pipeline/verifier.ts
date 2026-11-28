@@ -1,10 +1,49 @@
 import type {
+  BoundingBox2D,
   ChecklistItemSchema,
   FieldEvidence,
   GroundedEvidence,
   InputTranscriptSegment,
   PipelineItemResult,
 } from './types.ts';
+
+/**
+ * Maximum fraction of image area (0..1000 × 0..1000) allowed for a component highlight box.
+ * Any box covering > 76% of the frame (e.g. [60, 60, 940, 940] = 77.4% or [0, 0, 1000, 1000])
+ * is discarded as a full-photo frame (`box_2d: undefined`, `wholeImage: true`).
+ */
+export const MAX_COMPONENT_BOX_AREA_RATIO = 0.76;
+
+export function computeBox2dAreaRatio(box: BoundingBox2D): number {
+  const height = Math.max(0, Math.min(1000, box[2]) - Math.max(0, box[0]));
+  const width = Math.max(0, Math.min(1000, box[3]) - Math.max(0, box[1]));
+  return (width * height) / 1_000_000;
+}
+
+export function normalizeComponentBox2d(raw?: BoundingBox2D): {
+  box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
+} {
+  if (!raw || !Array.isArray(raw) || raw.length !== 4) {
+    return { wholeImage: true };
+  }
+  const ymin = Math.max(0, Math.min(1000, Math.round(Number(raw[0]))));
+  const xmin = Math.max(0, Math.min(1000, Math.round(Number(raw[1]))));
+  const ymax = Math.max(0, Math.min(1000, Math.round(Number(raw[2]))));
+  const xmax = Math.max(0, Math.min(1000, Math.round(Number(raw[3]))));
+  if (
+    [ymin, xmin, ymax, xmax].some((n) => Number.isNaN(n)) ||
+    ymax - ymin < 20 ||
+    xmax - xmin < 20
+  ) {
+    return { wholeImage: true };
+  }
+  const candidate: BoundingBox2D = [ymin, xmin, ymax, xmax];
+  if (computeBox2dAreaRatio(candidate) > MAX_COMPONENT_BOX_AREA_RATIO) {
+    return { wholeImage: true };
+  }
+  return { box_2d: candidate };
+}
 
 function normalizeForQuoteMatch(text: string): string {
   return text
@@ -74,12 +113,14 @@ function isUncertainOptionValue(values: string[]): boolean {
 
 function toInlineFieldEvidence(ev: GroundedEvidence): FieldEvidence | null {
   if (ev.type === 'photo' && ev.photoId && ev.file) {
+    const normBox = normalizeComponentBox2d(ev.box_2d);
     return {
       type: 'photo',
       id: ev.id,
       photoId: ev.photoId,
       file: ev.file,
-      box_2d: ev.box_2d,
+      ...(normBox.box_2d ? { box_2d: normBox.box_2d } : {}),
+      ...(normBox.wholeImage || ev.wholeImage ? { wholeImage: true } : {}),
       observation: ev.label,
     };
   }

@@ -6,6 +6,7 @@ import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { getServerConfig } from './env.ts';
 import { createLiveServerHooks } from './gemini-hooks.ts';
+import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
   fetchRecentEvalRunsFromClickHouse,
   logEvalReportToClickHouse,
@@ -27,19 +28,26 @@ import {
 } from './reonic-loader.ts';
 import {
   InputError,
+  LIMITS,
   ROUTE_LIMITS,
   SECURITY_HEADERS,
   allowRequest,
+  baseMimeType,
   clientKey,
+  dropEmptyTranscriptSegments,
   redactSecrets,
   validateAnalyzeBody,
   validateCustomerRequestBody,
   validateCustomerUploadBody,
   validateCustomerVerifyBody,
+  validateVideoIngestBody,
+  validateVideoMeta,
+  validateVideoMime,
   validateVoiceNoteBody,
   validateVoiceWarningBody,
 } from './security.ts';
 import { loadGroundTruthTestCases, resolveSafeTestCasePhotoPath } from './test-case-loader.ts';
+import { BusyError, ingestVideo } from './video-ingest.ts';
 
 const PORT = Number(process.env.API_PORT || 8787);
 
@@ -75,6 +83,31 @@ async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 64 * 1024):
     if (e instanceof InputError) throw e;
     throw new InputError('Ungültiges JSON.');
   }
+}
+
+/** Streams a raw request body to a file (no base64, no full copy in RAM) with a hard byte cap. */
+async function streamBodyToFile(
+  req: http.IncomingMessage,
+  targetPath: string,
+  maxBytes: number,
+): Promise<void> {
+  const tooLarge = `Upload zu groß (max. ${Math.round(maxBytes / (1024 * 1024))} MB).`;
+  const declaredLen = Number(req.headers['content-length'] ?? 0);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) throw new InputError(tooLarge);
+
+  const out = fs.createWriteStream(targetPath, { flags: 'wx' });
+  let total = 0;
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) throw new InputError(tooLarge);
+      if (!out.write(buf)) await new Promise<void>((resolve) => out.once('drain', resolve));
+    }
+  } finally {
+    await new Promise<void>((resolve) => out.end(() => resolve()));
+  }
+  if (total === 0) throw new InputError('Leerer Upload.');
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
@@ -141,6 +174,8 @@ export function createApiServer(): http.Server {
             vonage: Boolean(cfg.vonageKey && cfg.vonageSecret),
             clickhouse: Boolean(cfg.clickhouseUrl && cfg.clickhousePassword),
           },
+          // Video intake and non-WAV voice notes need the system ffmpeg.
+          media: { ffmpeg: await isFfmpegAvailable() },
         });
         return;
       }
@@ -237,11 +272,12 @@ export function createApiServer(): http.Server {
         const loadedTranscript = body.reonicTranscriptFile
           ? (loadOfficialReonicTranscript(body.reonicTranscriptFile)?.segments ?? [])
           : [];
-        const transcript: InputTranscriptSegment[] = [
+        // Segments without words (e.g. from a silent voice note) are never analysed.
+        const transcript: InputTranscriptSegment[] = dropEmptyTranscriptSegments([
           ...(matchedTestCase ? matchedTestCase.transcript : []),
           ...loadedTranscript,
           ...(body.transcript ?? []),
-        ];
+        ]);
         if (body.note?.trim()) {
           transcript.push({
             id: 'visit-note-1',
@@ -290,6 +326,41 @@ export function createApiServer(): http.Server {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
         const body = validateVoiceNoteBody(rawBody);
         const out = await transcribeSoloVoiceNote(body);
+        sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/video-ingest') {
+        const contentType = baseMimeType(String(req.headers['content-type'] ?? ''));
+        if (contentType.startsWith('video/')) {
+          // Raw upload: body = video bytes, meta data in the query string.
+          const mimeType = validateVideoMime(contentType);
+          const meta = validateVideoMeta({
+            id: url.searchParams.get('id') ?? undefined,
+            fileName: url.searchParams.get('fileName') ?? undefined,
+            language: url.searchParams.get('language') ?? undefined,
+          });
+          const out = await ingestVideo({
+            mimeType,
+            ...meta,
+            writeInput: (target) => streamBodyToFile(req, target, LIMITS.maxVideoBytes),
+          });
+          sendJson(res, 200, out);
+          return;
+        }
+        const rawBody = await readJsonBody<Record<string, unknown>>(
+          req,
+          LIMITS.maxVideoBase64Chars + 64 * 1024,
+        );
+        const body = validateVideoIngestBody(rawBody);
+        const out = await ingestVideo({
+          mimeType: body.mimeType,
+          id: body.id,
+          fileName: body.fileName,
+          language: body.language,
+          writeInput: (target) =>
+            fs.promises.writeFile(target, Buffer.from(body.base64Data, 'base64'), { flag: 'wx' }),
+        });
         sendJson(res, 200, out);
         return;
       }
@@ -381,6 +452,29 @@ export function createApiServer(): http.Server {
     } catch (e) {
       if (e instanceof InputError) {
         sendJson(res, 400, { error: e.message });
+        return;
+      }
+      if (e instanceof BusyError) {
+        sendJson(res, 429, { error: e.message });
+        return;
+      }
+      if (e instanceof MediaToolError) {
+        if (e.code === 'FFMPEG_MISSING') {
+          sendJson(res, 501, {
+            error:
+              'Video- und Audio-Umwandlung nicht verfügbar: ffmpeg ist auf diesem Rechner nicht installiert.',
+            code: e.code,
+          });
+        } else {
+          console.error(`[api] ${req.method} media failed: ${redactSecrets(e.message)}`);
+          sendJson(res, 422, {
+            error:
+              e.code === 'MEDIA_TIMEOUT'
+                ? 'Verarbeitung der Mediendatei hat zu lange gedauert.'
+                : 'Mediendatei konnte nicht verarbeitet werden.',
+            code: e.code,
+          });
+        }
         return;
       }
       if ((e as Error).name === 'FollowUpError') {

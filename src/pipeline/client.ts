@@ -7,6 +7,8 @@ import type {
   InputTranscriptSegment,
   RiskLevel,
   SiteVisitPipelineResult,
+  VideoIngestResponse,
+  VoiceNoteResponse,
 } from './types.ts';
 import { toDomainAnswers } from './types.ts';
 
@@ -21,6 +23,7 @@ export type StudioEvidenceItem = {
   customImageUrl?: string;
   illustrationKind?: StudioSceneKind;
   box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
   boxLabel?: string;
   boxTone?: 'ok' | 'warn' | 'conflict';
   timestamp?: string;
@@ -195,6 +198,8 @@ export function mapPipelineResultToStudioView(
       const boxTone: StudioEvidenceItem['boxTone'] =
         linkedStatus === 'conflict' ? 'conflict' : linkedStatus === 'needs_human' ? 'warn' : 'ok';
 
+      const rawObs = ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName;
+      const isWholeImage = Boolean(ev.wholeImage || !ev.box_2d);
       evidenceMap[ev.id] = {
         id: ev.id,
         type: 'photo',
@@ -203,7 +208,8 @@ export function mapPipelineResultToStudioView(
         customImageUrl: localUrl ?? serverUrl,
         illustrationKind: inferIllustrationKind(`${fileName} ${ev.label}`),
         box_2d: ev.box_2d,
-        boxLabel: ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName,
+        wholeImage: isWholeImage,
+        boxLabel: isWholeImage ? `Ganzes Bild · ${rawObs}` : rawObs,
         boxTone,
       };
     } else {
@@ -345,10 +351,17 @@ export async function analyzeTestCaseViaServer(params: {
   };
 }
 
+export type SttLanguageCode = 'de' | 'en' | 'fr' | 'es' | 'pt' | 'any';
+
+/**
+ * Sends a recorded solo voice note to `/api/voice-note` (Gradium STT, Gemini audio as fallback).
+ * `text` is empty for silent / empty / too short recordings (see `reason`).
+ */
 export async function transcribeVoiceNoteViaServer(params: {
   audioBlob?: Blob;
   fallbackText?: string;
-}): Promise<{ text: string; mode: string }> {
+  language?: SttLanguageCode;
+}): Promise<VoiceNoteResponse> {
   const audioBase64 = params.audioBlob ? await blobToBase64(params.audioBlob) : undefined;
   const res = await fetch('/api/voice-note', {
     method: 'POST',
@@ -357,10 +370,65 @@ export async function transcribeVoiceNoteViaServer(params: {
       audioBase64,
       mimeType: params.audioBlob?.type || 'audio/webm',
       fallbackText: params.fallbackText,
+      language: params.language,
     }),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as { text: string; mode: string };
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  return (await res.json()) as VoiceNoteResponse;
+}
+
+/**
+ * Turns a voice-note answer into transcript segments for `/api/analyze`.
+ * Returns [] when nothing was heard, so an empty note can never become evidence.
+ */
+export function voiceNoteToTranscriptSegments(
+  note: Pick<VoiceNoteResponse, 'text' | 'segments'>,
+  idPrefix = 'note',
+): InputTranscriptSegment[] {
+  if (!note.text.trim()) return [];
+  const parts = note.segments.filter((s) => s.text.trim());
+  const source = parts.length > 0 ? parts : [{ text: note.text, startSeconds: 0, endSeconds: 0 }];
+  return source.map((s, i) => {
+    const sec = Math.max(0, Math.floor(s.startSeconds));
+    const clock = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    return {
+      id: `${idPrefix}-${i + 1}`,
+      speaker: 'voice_note' as const,
+      startSeconds: sec,
+      timestamp: clock,
+      text: s.text.trim(),
+    };
+  });
+}
+
+/**
+ * Uploads one walkthrough video (MP4 / MOV / WebM, max. 96 MB, first 120 s are used) to
+ * `/api/video-ingest`. The answer contains stills as normal `photos` and the spoken words as
+ * `transcript` segments: append both to the `/api/analyze` request. Needs ffmpeg on the server
+ * (`GET /api/health` reports `media.ffmpeg`); otherwise the thrown error says so.
+ */
+export async function ingestVideoViaServer(
+  file: Blob,
+  opts: { id?: string; fileName?: string; language?: SttLanguageCode } = {},
+): Promise<VideoIngestResponse> {
+  const query = new URLSearchParams();
+  const fileName = opts.fileName ?? (file instanceof File ? file.name : undefined);
+  if (opts.id) query.set('id', opts.id);
+  if (fileName) query.set('fileName', fileName.slice(0, 120));
+  if (opts.language) query.set('language', opts.language);
+  const res = await fetch(`/api/video-ingest?${query.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': (file.type || 'video/mp4').split(';')[0] },
+    body: file,
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Video-Verarbeitung fehlgeschlagen (HTTP ${res.status})`);
+  }
+  return (await res.json()) as VideoIngestResponse;
 }
 
 export async function verifyCustomer2FAViaServer(params: {

@@ -66,6 +66,78 @@ export type InputTranscriptSegment = {
   text: string;
 };
 
+// ---------------------------------------------------------------------------
+// Wire types: speech-to-text (`POST /api/voice-note`) and video intake (`POST /api/video-ingest`)
+// ---------------------------------------------------------------------------
+
+export type VoiceTranscriptionMode =
+  /** Gradium STT heard the audio (word timestamps available). */
+  | 'live-gradium-stt'
+  /** Gemini audio fallback (Gradium not configured or failed). */
+  | 'live-gemini-audio'
+  /** No speech model was asked: audio silent, too short, unreadable, or no service available. */
+  | 'no-speech'
+  /** No recording was sent: typed text or the labelled demo sentence. */
+  | 'demo-note';
+
+export type VoiceTranscriptionReason =
+  | 'silent'
+  | 'too_short'
+  | 'unreadable_audio'
+  /** Level could not be measured (non-WAV audio on a server without ffmpeg): no model was asked. */
+  | 'unverified_audio'
+  | 'no_speech_detected'
+  | 'implausible_transcript'
+  | 'no_stt_available';
+
+export type VoiceTranscriptionSegment = { text: string; startSeconds: number; endSeconds: number };
+
+export type VoiceAudioLevel = {
+  durationSeconds: number;
+  /** Overall RMS in dBFS (-120 = digital silence). */
+  rmsDb: number;
+  peakDb: number;
+  /** Seconds of audio loud enough to be speech. */
+  activeSeconds: number;
+  /** Spread between loud and quiet moments in dB (speech: large, hum / hiss: small). */
+  dynamicRangeDb: number;
+};
+
+export type VoiceNoteResponse = {
+  /** Empty string whenever no speech was verified: do NOT create a transcript segment then. */
+  text: string;
+  mode: VoiceTranscriptionMode;
+  /** Set when `text` is empty: why. */
+  reason?: VoiceTranscriptionReason;
+  /** Sentence-like parts with timestamps (Gradium); one untimed part for Gemini / typed text. */
+  segments: VoiceTranscriptionSegment[];
+  durationSeconds?: number;
+  level?: VoiceAudioLevel;
+  /** True when Gradium was tried first but failed and Gemini answered instead. */
+  gradiumFailed?: boolean;
+};
+
+export type VideoIngestResponse = {
+  video: {
+    id: string;
+    fileName: string;
+    durationSeconds: number;
+    /** True when the clip is longer than the processed first 120 s. */
+    truncated: boolean;
+    hasAudio: boolean;
+    width: number | null;
+    height: number | null;
+  };
+  /** Stills as normal photos: pass on to `/api/analyze` as `photos`. */
+  photos: InputPhoto[];
+  /** Video timestamp + sharpness of every still (same order as `photos`). */
+  frames: { photoId: string; atSeconds: number; sharpness: number; brightness: number }[];
+  /** Pass on to `/api/analyze` as `transcript`. Empty when the clip has no audible speech. */
+  transcript: InputTranscriptSegment[];
+  audio: Omit<VoiceNoteResponse, 'segments'>;
+  timingsMs: { total: number; frames: number; audio: number };
+};
+
 export type PhotoTriageItem = {
   photoId: string;
   fileName: string;
@@ -73,6 +145,8 @@ export type PhotoTriageItem = {
   qualityPassed: boolean;
   qualityIssues: ('blurry' | 'too_dark' | 'closed_cover' | 'obstructed')[];
   summary: string;
+  /** Optional tight bounding box [ymin,xmin,ymax,xmax] around the main component in this photo. */
+  focusBox2d?: BoundingBox2D;
 };
 
 export type HazardTag =
@@ -115,6 +189,8 @@ export type FieldEvidence =
       photoId: string;
       file: string;
       box_2d?: BoundingBox2D;
+      /** True when the observation refers to the whole photo (or an oversized >76% box was discarded). */
+      wholeImage?: boolean;
       observation?: string;
     }
   | {
@@ -134,6 +210,7 @@ export type GroundedEvidence = Evidence & {
   segmentId?: string;
   segmentIndex?: number;
   box_2d?: BoundingBox2D;
+  wholeImage?: boolean;
   verbatimVerified?: boolean;
 };
 
