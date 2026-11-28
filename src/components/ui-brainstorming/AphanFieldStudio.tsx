@@ -72,6 +72,7 @@ import {
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
 } from './studioPipelineBridge';
+import { useVisitPersistence } from './useVisitPersistence';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -467,6 +468,50 @@ export function AphanFieldStudio({
       }),
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
+  });
+
+  // Add newly merged persisted fields to StudioVisitSnapshot (visitStateStore.ts), here, and in apply().
+  const visitPersistence = useVisitPersistence({
+    snapshot: {
+      screenView,
+      selectedDayId,
+      activeAppointment,
+      items,
+      evidenceMap,
+      risks,
+      voiceNotes,
+      localCaptures,
+      pendingAnswers,
+      askAgainItemId,
+      autoDetectedScopes,
+      dataSourceLabel,
+      completedAppointmentIds,
+      selectedItemId,
+      activeEvidenceId,
+      visitStates: visitStatesRef.current,
+    },
+    apply: (restored) => {
+      visitStatesRef.current = restored.visitStates;
+      itemsRef.current = restored.items;
+      evidenceMapRef.current = restored.evidenceMap;
+      activeAppointmentIdRef.current = restored.activeAppointment.id;
+      setScreenView(restored.screenView);
+      setSelectedDayId(restored.selectedDayId);
+      setActiveAppointment(restored.activeAppointment);
+      setItems(restored.items);
+      setEvidenceMap(restored.evidenceMap);
+      setRisks(restored.risks);
+      setVoiceNotes(restored.voiceNotes);
+      setLocalCaptures(restored.localCaptures);
+      setPendingAnswers(restored.pendingAnswers);
+      setAskAgainItemId(restored.askAgainItemId);
+      setAutoDetectedScopes(restored.autoDetectedScopes);
+      setDataSourceLabel(restored.dataSourceLabel);
+      setCompletedAppointmentIds(restored.completedAppointmentIds);
+      setSelectedItemId(restored.selectedItemId);
+      setActiveEvidenceId(restored.activeEvidenceId);
+    },
+    onStorageError: notify,
   });
 
   const activeScopes = useMemo<VisitScopeTag[]>(() => {
@@ -1098,6 +1143,10 @@ export function AphanFieldStudio({
     completeCurrentVisit();
   }
 
+  if (!visitPersistence.ready) {
+    return <div className={`ap-app ap-${variant}`} data-device={deviceView} aria-busy="true" />;
+  }
+
   return (
     <div className={`ap-app ap-${variant}`} data-device={deviceView}>
       {/* Top Monochrome Design & Device Switcher */}
@@ -1196,6 +1245,15 @@ export function AphanFieldStudio({
                 </button>
                 <button type="button" onClick={openLiveCheckTour}>
                   Live-Check Test-Rundgang (Demo)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    voiceCopilot.stopListening();
+                    void visitPersistence.clearAndReset();
+                  }}
+                >
+                  Lokale Daten löschen
                 </button>
               </div>
             </details>
