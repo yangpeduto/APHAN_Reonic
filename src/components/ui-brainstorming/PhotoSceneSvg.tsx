@@ -1,0 +1,502 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  TransformWrapper,
+  TransformComponent,
+  type ReactZoomPanPinchRef,
+} from 'react-zoom-pan-pinch';
+import type { BoundingBox2D } from './brainstormingData';
+
+export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
+
+const textureCache = new Map<string, string>();
+
+/**
+ * Generates realistic, matte, photographic-feeling technical textures on an HTML5 canvas
+ * (brushed aluminum nameplate like the reference photo, realistic dark cellar lighting, zero cartoon clip-art).
+ */
+function getRealisticSceneDataUrl(kind: SceneKind): string {
+  const cached = textureCache.get(kind);
+  if (cached) return cached;
+
+  const w = 720;
+  const h = 500;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  if (kind === 'nameplate') {
+    // Dark appliance casing background
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#2c2b29');
+    bg.addColorStop(1, '#181715');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle drop shadow under aluminum plate
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 10;
+
+    // Brushed aluminum plate
+    const px = 64;
+    const py = 42;
+    const pw = w - 128;
+    const ph = h - 84;
+    const metal = ctx.createLinearGradient(px, py, px + pw, py + ph);
+    metal.addColorStop(0, '#dcdfdd');
+    metal.addColorStop(0.35, '#c7cbca');
+    metal.addColorStop(0.68, '#b4b9b7');
+    metal.addColorStop(1, '#9ea4a2');
+    roundRect(ctx, px, py, pw, ph, 22);
+    ctx.fillStyle = metal;
+    ctx.fill();
+    ctx.restore();
+
+    // Fine horizontal brushed metal grain
+    ctx.save();
+    roundRect(ctx, px, py, pw, ph, 22);
+    ctx.clip();
+    for (let y = py; y < py + ph; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.045)';
+      ctx.fillRect(px, y, pw, 1);
+    }
+    ctx.restore();
+
+    // Plate border bevel
+    roundRect(ctx, px, py, pw, ph, 22);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // 4 Corner rivets
+    for (const [rx, ry] of [
+      [px + 28, py + 28],
+      [px + pw - 28, py + 28],
+      [px + 28, py + ph - 28],
+      [px + pw - 28, py + ph - 28],
+    ]) {
+      const rg = ctx.createRadialGradient(rx - 3, ry - 3, 1, rx, ry, 10);
+      rg.addColorStop(0, '#f3f4f4');
+      rg.addColorStop(0.6, '#8d9290');
+      rg.addColorStop(1, '#4c504e');
+      ctx.beginPath();
+      ctx.arc(rx, ry, 9, 0, Math.PI * 2);
+      ctx.fillStyle = rg;
+      ctx.fill();
+    }
+
+    // Engraved nameplate typography (matches uploaded screenshot closely)
+    ctx.fillStyle = '#1b1d1c';
+    ctx.font = '800 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('VIESSMANN', px + 48, py + 84);
+
+    ctx.strokeStyle = 'rgba(27,29,28,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px + 48, py + 104);
+    ctx.lineTo(px + pw - 48, py + 104);
+    ctx.stroke();
+
+    ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('Vitocal 200-A', px + 48, py + 150);
+
+    const rows: [string, string][] = [
+      ['Typ', 'AWO-E-AC 201.A'],
+      ['SN', '772398560134'],
+      ['Baujahr', '2022'],
+      ['Anschluss', '400 V ~ 50 Hz · R290'],
+    ];
+    rows.forEach(([k, v], i) => {
+      const y = py + 198 + i * 38;
+      ctx.fillStyle = '#383c3a';
+      ctx.font = '500 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(k, px + 48, y);
+      ctx.fillStyle = '#141615';
+      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(v, px + 182, y);
+    });
+
+    // Crisp QR matrix bottom-right
+    const qx = px + pw - 134;
+    const qy = py + ph - 132;
+    const qs = 84;
+    ctx.fillStyle = '#1b1d1c';
+    const cells = 11;
+    const cs = qs / cells;
+    for (let r = 0; r < cells; r++) {
+      for (let c = 0; c < cells; c++) {
+        const finder = (r < 3 && c < 3) || (r < 3 && c >= cells - 3) || (r >= cells - 3 && c < 3);
+        const hash = (r * 17 + c * 31) % 3 === 0;
+        if (finder || hash) {
+          ctx.fillRect(qx + c * cs, qy + r * cs, cs - 1, cs - 1);
+        }
+      }
+    }
+  } else if (kind === 'tank') {
+    // Realistic cellar wall & floor lighting
+    const wall = ctx.createLinearGradient(0, 0, 0, h);
+    wall.addColorStop(0, '#2a2926');
+    wall.addColorStop(0.75, '#1e1d1b');
+    wall.addColorStop(0.76, '#151412');
+    wall.addColorStop(1, '#100f0e');
+    ctx.fillStyle = wall;
+    ctx.fillRect(0, 0, w, h);
+
+    // Copper & insulated pipes
+    ctx.strokeStyle = '#9a6b4c';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(360, 74);
+    ctx.lineTo(360, 28);
+    ctx.lineTo(590, 28);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#5a6268';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(475, 165);
+    ctx.lineTo(610, 165);
+    ctx.lineTo(610, 360);
+    ctx.stroke();
+
+    // Cylindrical brushed enamel cylinder with 3D shading
+    const tx = 225;
+    const ty = 68;
+    const tw = 270;
+    const th = 368;
+    const cyl = ctx.createLinearGradient(tx, ty, tx + tw, ty);
+    cyl.addColorStop(0, '#8d918e');
+    cyl.addColorStop(0.28, '#dfe2df');
+    cyl.addColorStop(0.55, '#cfd3d0');
+    cyl.addColorStop(0.88, '#909491');
+    cyl.addColorStop(1, '#6c706d');
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+    ctx.shadowBlur = 32;
+    roundRect(ctx, tx, ty, tw, th, 44);
+    ctx.fillStyle = cyl;
+    ctx.fill();
+    ctx.restore();
+
+    // Thermometer dial
+    ctx.beginPath();
+    ctx.arc(360, 168, 28, 0, Math.PI * 2);
+    ctx.fillStyle = '#f6f6f4';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#3c403e';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(360, 168);
+    ctx.lineTo(376, 154);
+    ctx.strokeStyle = '#b84a39';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Spec badge on cylinder
+    roundRect(ctx, 292, 236, 136, 60, 8);
+    ctx.fillStyle = '#232524';
+    ctx.fill();
+    ctx.fillStyle = '#EAE6DF';
+    ctx.font = '700 18px -apple-system, sans-serif';
+    ctx.fillText('VITOCELL 100', 306, 262);
+    ctx.fillStyle = '#b4b0a8';
+    ctx.font = '500 15px ui-monospace, monospace';
+    ctx.fillText('300 Liter · 58 °C', 306, 284);
+  } else if (kind === 'cabinet') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#252422');
+    bg.addColorStop(1, '#151413');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Steel cabinet frame
+    roundRect(ctx, 130, 34, 460, 432, 14);
+    ctx.fillStyle = '#c8cac6';
+    ctx.fill();
+    roundRect(ctx, 152, 54, 416, 392, 8);
+    ctx.fillStyle = '#232524';
+    ctx.fill();
+
+    // Ferraris meter casing
+    roundRect(ctx, 196, 78, 328, 156, 10);
+    ctx.fillStyle = '#171918';
+    ctx.fill();
+    ctx.strokeStyle = '#454947';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    roundRect(ctx, 232, 104, 256, 44, 5);
+    ctx.fillStyle = '#e7e5de';
+    ctx.fill();
+    ctx.fillStyle = '#181816';
+    ctx.font = '700 26px ui-monospace, monospace';
+    ctx.fillText('0 2 7 5 1 9 , 4', 252, 135);
+
+    // Spinning rotor disc slot
+    roundRect(ctx, 250, 172, 220, 18, 9);
+    ctx.fillStyle = '#3a3d3b';
+    ctx.fill();
+    roundRect(ctx, 340, 175, 42, 12, 4);
+    ctx.fillStyle = '#c97a3d';
+    ctx.fill();
+
+    // Diazed ceramic screw fuses row
+    roundRect(ctx, 186, 262, 348, 152, 10);
+    ctx.fillStyle = '#2d302e';
+    ctx.fill();
+
+    [242, 320, 398, 476].forEach((cx) => {
+      ctx.beginPath();
+      ctx.arc(cx, 328, 28, 0, Math.PI * 2);
+      ctx.fillStyle = '#dedcd4';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#6f7370';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, 328, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#9a6338';
+      ctx.fill();
+    });
+    ctx.fillStyle = '#c8c3b8';
+    ctx.font = '500 16px ui-monospace, monospace';
+    ctx.fillText('DIAZED II · 25A · BJ ~1978', 242, 394);
+  } else if (kind === 'roof') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#3a4046');
+    sky.addColorStop(1, '#202326');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Pitched main tile roof
+    ctx.fillStyle = '#7a493c';
+    ctx.beginPath();
+    ctx.moveTo(60, 310);
+    ctx.lineTo(220, 100);
+    ctx.lineTo(440, 100);
+    ctx.lineTo(395, 310);
+    ctx.closePath();
+    ctx.fill();
+
+    for (let y = 135; y < 305; y += 34) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(110, y);
+      ctx.lineTo(415, y);
+      ctx.stroke();
+    }
+
+    // Adjacent corrugated fibre-cement garage roof
+    ctx.fillStyle = '#808582';
+    ctx.beginPath();
+    ctx.moveTo(400, 310);
+    ctx.lineTo(455, 175);
+    ctx.lineTo(665, 175);
+    ctx.lineTo(650, 310);
+    ctx.closePath();
+    ctx.fill();
+
+    for (let x = 445; x < 650; x += 24) {
+      ctx.strokeStyle = 'rgba(30,32,30,0.38)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x + 18, 176);
+      ctx.lineTo(x, 309);
+      ctx.stroke();
+    }
+
+    // Facade wall below
+    ctx.fillStyle = '#d8d3c8';
+    ctx.fillRect(85, 310, 550, 145);
+  } else {
+    // HAK box
+    ctx.fillStyle = '#1d1c1a';
+    ctx.fillRect(0, 0, w, h);
+    roundRect(ctx, 200, 76, 320, 340, 18);
+    ctx.fillStyle = '#cbc9c2';
+    ctx.fill();
+    roundRect(ctx, 244, 128, 232, 92, 8);
+    ctx.fillStyle = '#f2efe8';
+    ctx.fill();
+    ctx.fillStyle = '#1e1d1b';
+    ctx.font = '700 26px -apple-system, sans-serif';
+    ctx.fillText('HAK · NH00 · 63 A', 266, 182);
+    // Lead seal (Plombe)
+    ctx.strokeStyle = '#a88434';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(360, 290);
+    ctx.lineTo(360, 355);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(360, 362, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#c89d3c';
+    ctx.fill();
+  }
+
+  const url = canvas.toDataURL('image/jpeg', 0.9);
+  textureCache.set(kind, url);
+  return url;
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+export function SceneThumbnail({
+  kind = 'roof',
+  customImageUrl,
+}: {
+  kind?: SceneKind;
+  customImageUrl?: string;
+}) {
+  const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
+  return (
+    <img src={customImageUrl || generatedSrc} alt="" className="ap-thumb-img" loading="lazy" />
+  );
+}
+
+export function ZoomablePhotoStage({
+  kind = 'nameplate',
+  customImageUrl,
+  box2d,
+  boxLabel,
+  boxTone = 'ok',
+  wholeImage,
+  evidenceKey,
+}: {
+  kind?: SceneKind;
+  customImageUrl?: string;
+  box2d?: BoundingBox2D;
+  boxLabel?: string;
+  boxTone?: 'ok' | 'warn' | 'conflict';
+  wholeImage?: boolean;
+  evidenceKey: string;
+}) {
+  const zoomRef = useRef<ReactZoomPanPinchRef>(null);
+  const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
+  const src = customImageUrl || generatedSrc;
+  const [imgAspect, setImgAspect] = useState<number>(1.6);
+
+  useEffect(() => {
+    setImgAspect(1.6);
+    if (!zoomRef.current) return;
+    zoomRef.current.resetTransform(160);
+  }, [evidenceKey, src]);
+
+  const strokeColor =
+    boxTone === 'conflict' ? '#fbbf24' : boxTone === 'warn' ? '#fb923c' : '#ffffff';
+  const fillTint =
+    boxTone === 'conflict'
+      ? 'rgba(251, 191, 36, 0.14)'
+      : boxTone === 'warn'
+        ? 'rgba(251, 146, 60, 0.14)'
+        : 'rgba(255, 255, 255, 0.10)';
+
+  return (
+    <div className="ap-stage-shell">
+      <TransformWrapper ref={zoomRef} minScale={1} maxScale={4} centerOnInit>
+        {({ zoomIn, zoomOut, resetTransform }) => (
+          <>
+            <TransformComponent
+              wrapperStyle={{ width: '100%', height: '100%' }}
+              contentStyle={{ width: '100%', display: 'flex', justifyContent: 'center' }}
+            >
+              <div className="ap-stage-media">
+                <div
+                  className="ap-stage-frame"
+                  style={{ '--img-aspect': String(imgAspect) } as CSSProperties}
+                >
+                  <img
+                    src={src}
+                    alt={boxLabel ?? 'Belegaufnahme'}
+                    className="ap-stage-img"
+                    onLoad={(e) => {
+                      const el = e.currentTarget;
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setImgAspect(el.naturalWidth / el.naturalHeight);
+                      }
+                    }}
+                  />
+                  {box2d && !wholeImage && (
+                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
+                      <rect
+                        id={`bbox-${evidenceKey}`}
+                        x={box2d[1]}
+                        y={box2d[0]}
+                        width={box2d[3] - box2d[1]}
+                        height={box2d[2] - box2d[0]}
+                        rx={16}
+                        fill={fillTint}
+                        stroke={strokeColor}
+                        strokeWidth={2.8}
+                        strokeDasharray="10 6"
+                        vectorEffect="non-scaling-stroke"
+                        style={{ filter: 'drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85))' }}
+                      />
+                    </svg>
+                  )}
+                </div>
+              </div>
+            </TransformComponent>
+
+            <div className="ap-stage-bar">
+              <span className="ap-stage-caption">
+                {boxLabel
+                  ? customImageUrl
+                    ? boxLabel
+                    : `${boxLabel} · Illustration`
+                  : customImageUrl
+                    ? 'Originalaufnahme'
+                    : 'Beispielbeleg · Illustration'}
+              </span>
+              <div className="ap-stage-controls">
+                {box2d && !wholeImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const el = document.getElementById(`bbox-${evidenceKey}`);
+                      if (el && zoomRef.current) {
+                        zoomRef.current.zoomToElement(el, 1.65, 240, 'easeOut');
+                      }
+                    }}
+                  >
+                    Fokus
+                  </button>
+                )}
+                <button type="button" onClick={() => zoomIn(0.4)} aria-label="Vergrößern">
+                  +
+                </button>
+                <button type="button" onClick={() => zoomOut(0.4)} aria-label="Verkleinern">
+                  −
+                </button>
+                <button type="button" onClick={() => resetTransform()} aria-label="Zurücksetzen">
+                  1×
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </TransformWrapper>
+    </div>
+  );
+}

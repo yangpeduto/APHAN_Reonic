@@ -9,6 +9,31 @@ import {
 } from './domain';
 import { loadVisit, saveVisit } from './storage';
 import { EvidenceDrawing } from './components/EvidenceDrawing';
+import {
+  analyzeImageBlob,
+  createSampleTestPhoto,
+  type PhotoQualityReport,
+  type SamplePhotoPreset,
+} from './components/photoQuality';
+import {
+  AphanFieldStudio,
+  type StudioThemeVariant,
+} from './components/ui-brainstorming/AphanFieldStudio';
+
+type UiVariantMode = StudioThemeVariant | 'classic';
+
+function detectInitialUiMode(): UiVariantMode {
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('ui');
+  if (raw === 'mono-dark' || raw === 'dark' || raw === 'schwarz') return 'mono-dark';
+  if (raw === 'mono-light' || raw === 'light' || raw === 'weiss') return 'mono-light';
+  if (raw === 'warm-field' || raw === 'v1') return 'warm-field';
+  if (raw === 'werkstatt-studio' || raw === 'v2') return 'werkstatt-studio';
+  if (raw === 'classic') return 'classic';
+  if (window.location.port === '5174') return 'warm-field';
+  if (window.location.port === '5175') return 'werkstatt-studio';
+  return 'mono-dark';
+}
 
 const labels = {
   filled: 'Belegt',
@@ -18,6 +43,7 @@ const labels = {
 };
 
 export default function App() {
+  const [uiMode, setUiMode] = useState<UiVariantMode>(detectInitialUiMode);
   const [visit, setVisit] = useState(createVisit);
   const [loaded, setLoaded] = useState(false);
   const [storage, setStorage] = useState('Lokalen Speicher öffnen …');
@@ -31,6 +57,7 @@ export default function App() {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [mediaPreview, setMediaPreview] = useState<Media>();
+  const [qualityReports, setQualityReports] = useState<Record<string, PhotoQualityReport>>({});
 
   useEffect(() => {
     let active = true;
@@ -73,18 +100,80 @@ export default function App() {
   const isOffline = !online || simulatedOffline;
   const selectedSource = evidence.find((e) => e.id === source)!;
   const open = visit.answers.filter((a) => a.status !== 'filled').length;
+  const photoWarnings = visit.media.filter((m) => qualityReports[m.id]?.status === 'warn').length;
 
-  async function importMedia(files: FileList | null) {
+  useEffect(() => {
+    let cancelled = false;
+    const uncheckedImages = visit.media.filter(
+      (m) => m.type.startsWith('image/') && !qualityReports[m.id],
+    );
+    if (uncheckedImages.length === 0) return;
+
+    void Promise.all(
+      uncheckedImages.map(async (m) => {
+        try {
+          const report = await analyzeImageBlob(m.blob);
+          return [m.id, report] as const;
+        } catch {
+          return [
+            m.id,
+            {
+              status: 'warn',
+              issues: ['low_resolution'],
+              summary: 'Bildprüfung fehlgeschlagen',
+              guidance: 'Datei konnte lokal nicht dekodiert werden — bitte Aufnahme prüfen.',
+              metrics: { width: 0, height: 0, brightness: 0, sharpness: 0, glareRatio: 0 },
+            } satisfies PhotoQualityReport,
+          ] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      setQualityReports((prev) => {
+        const next = { ...prev };
+        for (const [id, report] of entries) {
+          next[id] = report;
+        }
+        return next;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visit.media, qualityReports]);
+
+  async function importMedia(files: FileList | File[] | null) {
     if (!files) return;
     const accepted: Media[] = [];
     const rejected: string[] = [];
+    const newReports: Record<string, PhotoQualityReport> = {};
+    let warnCount = 0;
+
     for (const file of Array.from(files)) {
       if (!/^(image|video|audio)\//.test(file.type) || file.size > 30 * 1024 * 1024) {
         rejected.push(file.name);
         continue;
       }
+      const id = crypto.randomUUID();
+      if (file.type.startsWith('image/')) {
+        try {
+          const report = await analyzeImageBlob(file);
+          newReports[id] = report;
+          if (report.status === 'warn') warnCount++;
+        } catch {
+          newReports[id] = {
+            status: 'warn',
+            issues: ['low_resolution'],
+            summary: 'Bildprüfung fehlgeschlagen',
+            guidance: 'Datei konnte lokal nicht dekodiert werden — bitte Aufnahme prüfen.',
+            metrics: { width: 0, height: 0, brightness: 0, sharpness: 0, glareRatio: 0 },
+          };
+          warnCount++;
+        }
+      }
       accepted.push({
-        id: crypto.randomUUID(),
+        id,
         name: file.name,
         type: file.type,
         bytes: file.size,
@@ -92,10 +181,57 @@ export default function App() {
         createdAt: new Date().toISOString(),
       });
     }
+
+    if (Object.keys(newReports).length > 0) {
+      setQualityReports((prev) => ({ ...prev, ...newReports }));
+    }
     setVisit((v) => ({ ...v, media: [...v.media, ...accepted] }));
+
+    const warnNotice =
+      warnCount > 0
+        ? ` Achtung: ${warnCount} Foto(s) zu dunkel, unscharf oder verspiegelt — bitte direkt vor Ort neu aufnehmen!`
+        : ' Technische Bildprüfung bestanden (0 KB Netz).';
     setMessage(
-      `${accepted.length} Aufnahme(n) übernommen. Noch nicht ausgewertet.${rejected.length ? ' Einige Dateien wurden abgelehnt: nur Bild, Audio oder Video bis 30 MB je Datei.' : ''}`,
+      `${accepted.length} Aufnahme(n) lokal übernommen.${accepted.some((m) => m.type.startsWith('image/')) ? warnNotice : ' Noch nicht fachlich ausgewertet.'}${rejected.length ? ' Abgelehnt (nur Bild, Audio oder Video bis 30 MB): ' + rejected.join(', ') : ''}`,
     );
+  }
+
+  async function replaceMediaItem(targetId: string, file: File | undefined) {
+    if (!file) return;
+    if (!file.type.startsWith('image/') || file.size > 30 * 1024 * 1024) {
+      setMessage('Ersetzen fehlgeschlagen: bitte ein Bild bis maximal 30 MB wählen.');
+      return;
+    }
+    const newId = crypto.randomUUID();
+    const report = await analyzeImageBlob(file);
+    const replacement: Media = {
+      id: newId,
+      name: file.name,
+      type: file.type,
+      bytes: file.size,
+      blob: file,
+      createdAt: new Date().toISOString(),
+    };
+    setQualityReports((prev) => {
+      const next = { ...prev, [newId]: report };
+      delete next[targetId];
+      return next;
+    });
+    setVisit((v) => ({
+      ...v,
+      media: v.media.map((m) => (m.id === targetId ? replacement : m)),
+    }));
+    setMediaPreview(replacement);
+    setMessage(
+      report.status === 'good'
+        ? `Aufnahme ersetzt („${file.name}“) — Helligkeit und Schärfe sind jetzt gut.`
+        : `Aufnahme ersetzt, aber weiterhin auffällig: ${report.summary}.`,
+    );
+  }
+
+  async function addSamplePhoto(preset: SamplePhotoPreset) {
+    const sampleFile = await createSampleTestPhoto(preset);
+    await importMedia([sampleFile]);
   }
 
   function correct() {
@@ -124,19 +260,47 @@ export default function App() {
     setMessage('Checkliste exportiert. Mediendateien sind nicht im JSON enthalten.');
   }
 
+  function switchUiMode(next: UiVariantMode) {
+    setUiMode(next);
+    const url = new URL(window.location.href);
+    if (
+      next === 'mono-dark' &&
+      window.location.port !== '5174' &&
+      window.location.port !== '5175'
+    ) {
+      url.searchParams.delete('ui');
+    } else {
+      url.searchParams.set('ui', next);
+    }
+    window.history.replaceState({}, '', url);
+  }
+
+  if (uiMode !== 'classic') {
+    return <AphanFieldStudio variant={uiMode} onSwitchVariant={switchUiMode} />;
+  }
+
   return (
     <main className="workspace">
       <header className="masthead">
         <a className="wordmark" href="#">
           APHAN<span>Reonic</span>
         </a>
-        <span className={`connection ${isOffline ? 'offline' : ''}`}>
-          {simulatedOffline
-            ? 'Offline-Simulation'
-            : online
-              ? 'Verbindung vorhanden'
-              : 'Ohne Internet'}
-        </span>
+        <div className="masthead-right">
+          <button
+            type="button"
+            className="studio-jump-btn"
+            onClick={() => switchUiMode('warm-field')}
+          >
+            UI-Brainstorming öffnen
+          </button>
+          <span className={`connection ${isOffline ? 'offline' : ''}`}>
+            {simulatedOffline
+              ? 'Offline-Simulation'
+              : online
+                ? 'Verbindung vorhanden'
+                : 'Ohne Internet'}
+          </span>
+        </div>
       </header>
       <section className="intro">
         <div>
@@ -169,6 +333,11 @@ export default function App() {
           <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>
             {label}
             {id === 'review' && <span className="count">{open}</span>}
+            {id === 'capture' && photoWarnings > 0 && (
+              <span className="count warn" title="Fotos mit Qualitätswarnung">
+                ! {photoWarnings}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -353,37 +522,88 @@ export default function App() {
                   <span>Bilder, Audio, Video · maximal 30 MB je Datei</span>
                 </label>
                 <p className="storage-state" role="status">
-                  {storage}
+                  {storage} · Lokale Bildprüfung aktiv (0 KB Netz)
                 </p>
+                {photoWarnings > 0 && (
+                  <div className="quality-banner" role="alert">
+                    <strong>
+                      {photoWarnings === 1
+                        ? '1 Foto vor Abfahrt neu aufnehmen:'
+                        : `${photoWarnings} Fotos vor Abfahrt neu aufnehmen:`}
+                    </strong>{' '}
+                    Zu dunkle oder verwackelte Kellerfotos führen später zu Rückfragen oder einer
+                    Zweitanfahrt.
+                  </div>
+                )}
                 {visit.media.length === 0 ? (
                   <p className="empty">
-                    Noch keine eigenen Aufnahmen. Der Demofall unter „Prüfen“ ist davon getrennt.
+                    Noch keine eigenen Aufnahmen. Lade ein eigenes Foto hoch oder nutze rechts ein
+                    lokales Beispielbild zum Testen.
                   </p>
                 ) : (
                   <ul className="media-list">
-                    {visit.media.map((m) => (
-                      <li key={m.id}>
-                        <div>
-                          <button className="source-link" onClick={() => setMediaPreview(m)}>
-                            {m.name}
-                          </button>
-                          <small>{(m.bytes / 1024 / 1024).toFixed(1)} MB · Inhalt ungeprüft</small>
-                        </div>
-                        <button
-                          className="subtle"
-                          aria-label={`${m.name} entfernen`}
-                          onClick={() => {
-                            setVisit((v) => ({
-                              ...v,
-                              media: v.media.filter((x) => x.id !== m.id),
-                            }));
-                            if (mediaPreview?.id === m.id) setMediaPreview(undefined);
-                          }}
-                        >
-                          Entfernen
-                        </button>
-                      </li>
-                    ))}
+                    {visit.media.map((m) => {
+                      const report = qualityReports[m.id];
+                      const isWarn = report?.status === 'warn';
+                      return (
+                        <li key={m.id} className={isWarn ? 'media-warn' : undefined}>
+                          <div>
+                            <div className="media-header">
+                              <button className="source-link" onClick={() => setMediaPreview(m)}>
+                                {m.name}
+                              </button>
+                              {m.type.startsWith('image/') && report && (
+                                <span className={`quality-badge ${report.status}`}>
+                                  {report.status === 'good'
+                                    ? 'Lesbar (lokal geprüft)'
+                                    : `Warnung: ${report.summary}`}
+                                </span>
+                              )}
+                            </div>
+                            <small>
+                              {(m.bytes / 1024 / 1024).toFixed(2)} MB
+                              {report && report.metrics.width > 0
+                                ? ` · ${report.metrics.width}×${report.metrics.height} px · Helligkeit ${report.metrics.brightness}/255 · Schärfe ${report.metrics.sharpness}`
+                                : ' · Fachinhalt noch ungeprüft'}
+                            </small>
+                            {isWarn && <p className="quality-guidance">{report.guidance}</p>}
+                          </div>
+                          <div className="media-item-actions">
+                            {isWarn && (
+                              <label className="replace-btn">
+                                Neu aufnehmen
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => {
+                                    void replaceMediaItem(m.id, e.target.files?.[0]);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            )}
+                            <button
+                              className="subtle"
+                              aria-label={`${m.name} entfernen`}
+                              onClick={() => {
+                                setVisit((v) => ({
+                                  ...v,
+                                  media: v.media.filter((x) => x.id !== m.id),
+                                }));
+                                setQualityReports((prev) => {
+                                  const next = { ...prev };
+                                  delete next[m.id];
+                                  return next;
+                                });
+                                if (mediaPreview?.id === m.id) setMediaPreview(undefined);
+                              }}
+                            >
+                              Entfernen
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 {mediaPreview && <MediaPreview media={mediaPreview} />}
@@ -404,8 +624,9 @@ export default function App() {
                   <li>Antworten mit ihren Quellen prüfen.</li>
                 </ol>
                 <p>
-                  Geplant: Gemini-Auswertung und lokale Bildqualitätsprüfung. Beides ist in diesem
-                  Grundgerüst noch nicht verbunden.
+                  Aktiv: Lokale technische Bildqualitätsprüfung (Helligkeit, Schärfe, Spiegelung — 0
+                  KB Netz). Sie ersetzt keine fachliche Vollständigkeitsprüfung; die
+                  Gemini-Auswertung folgt bei Verbindung.
                 </p>
                 <button
                   className="action"
@@ -415,6 +636,36 @@ export default function App() {
                   {simulatedOffline ? 'Simulation beenden' : 'Offline-Anzeige simulieren'}
                 </button>
                 <small>Der Schalter ändert nur die Anzeige, nicht deine Netzwerkverbindung.</small>
+                <div className="sample-box">
+                  <strong>Lokalen Qualitätscheck sofort testen (Beispielbilder)</strong>
+                  <small>
+                    Erzeugt echte PNG-Testbilder im Browser und schickt sie durch dieselbe
+                    Offline-Prüfung wie eigene Handyfotos:
+                  </small>
+                  <div className="sample-buttons">
+                    <button
+                      type="button"
+                      className="action"
+                      onClick={() => void addSamplePhoto('dark_cellar')}
+                    >
+                      + Keller zu dunkel
+                    </button>
+                    <button
+                      type="button"
+                      className="action"
+                      onClick={() => void addSamplePhoto('blurry_plate')}
+                    >
+                      + Typenschild unscharf
+                    </button>
+                    <button
+                      type="button"
+                      className="action"
+                      onClick={() => void addSamplePhoto('sharp_cabinet')}
+                    >
+                      + Zählerschrank scharf
+                    </button>
+                  </div>
+                </div>
               </aside>
             </section>
           )}
