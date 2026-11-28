@@ -55,8 +55,13 @@ export type InputPhoto = {
   quality?: {
     sharpness: number; // 0..100
     brightness: number; // 0..255
+    status?: 'good' | 'warn';
+    issues?: string[];
+    glareRatio?: number;
   };
 };
+
+export type TranscriptSource = 'client' | 'server-stt' | 'dataset';
 
 export type InputTranscriptSegment = {
   id: string;
@@ -64,6 +69,7 @@ export type InputTranscriptSegment = {
   startSeconds: number;
   timestamp: string;
   text: string;
+  source?: TranscriptSource;
 };
 
 // ---------------------------------------------------------------------------
@@ -228,6 +234,7 @@ export type FieldEvidence =
       timestamp: string;
       quote: string;
       verbatimVerified: true;
+      source?: TranscriptSource;
     };
 
 export type GroundedEvidence = Evidence & {
@@ -238,6 +245,7 @@ export type GroundedEvidence = Evidence & {
   box_2d?: BoundingBox2D;
   wholeImage?: boolean;
   verbatimVerified?: boolean;
+  source?: TranscriptSource;
 };
 
 export type PipelineItemResult = {
@@ -289,6 +297,7 @@ export type RiskCategory =
   | 'sealed_hak'
   | 'solar_thermal'
   | 'existing_pv'
+  | 'incomplete_evidence'
   | 'baseline_ok';
 
 export type RiskRadarItem = {
@@ -391,8 +400,11 @@ export type EvalBenchmarkReport = {
   cases: EvalCaseScore[];
 };
 
-export function toDomainAnswers(items: PipelineItemResult[]): Answer[] {
-  return items
+export function toDomainAnswers(
+  items: PipelineItemResult[],
+  existingAnswers?: readonly Answer[],
+): Answer[] {
+  const visible = items
     .filter((i) => i.type !== 'Title' && !i.hiddenByCondition)
     .map((i) => ({
       id: i.id,
@@ -403,4 +415,43 @@ export function toDomainAnswers(items: PipelineItemResult[]): Answer[] {
       note: i.note,
       humanEdited: i.humanEdited,
     }));
+  if (!existingAnswers || existingAnswers.length === 0) {
+    return visible;
+  }
+  return mergePipelineAnswersPreservingEdits(existingAnswers, items);
+}
+
+/**
+ * Merges fresh pipeline items with existing answers while guaranteeing that EVERY
+ * `humanEdited: true` answer survives re-analysis unchanged — even if a `conditionalAction`
+ * hides or omits the item on re-analysis.
+ */
+export function mergePipelineAnswersPreservingEdits(
+  currentAnswers: readonly Answer[],
+  pipelineItems: readonly PipelineItemResult[],
+): Answer[] {
+  const proposedVisible = pipelineItems
+    .filter((i) => i.type !== 'Title' && !i.hiddenByCondition)
+    .map<Answer>((i) => ({
+      id: i.id,
+      label: i.label,
+      value: i.value,
+      status: i.status,
+      evidenceIds: i.evidenceIds,
+      note: i.note,
+      humanEdited: i.humanEdited,
+    }));
+  const existingById = new Map(currentAnswers.map((a) => [a.id, a]));
+  const merged = proposedVisible.map((p) => {
+    const existing = existingById.get(p.id);
+    return existing?.humanEdited ? existing : p;
+  });
+  const presentIds = new Set(merged.map((a) => a.id));
+  for (const existing of currentAnswers) {
+    if (existing.humanEdited && !presentIds.has(existing.id)) {
+      merged.push(existing);
+      presentIds.add(existing.id);
+    }
+  }
+  return merged;
 }

@@ -138,6 +138,7 @@ function toInlineFieldEvidence(ev: GroundedEvidence): FieldEvidence | null {
       timestamp: ev.timestamp ?? '00:00',
       quote: ev.excerpt,
       verbatimVerified: true,
+      ...(ev.source ? { source: ev.source } : {}),
     };
   }
   return null;
@@ -232,6 +233,25 @@ export function enforceItemGuardrails(
       evidence: [],
       evidenceIds: [],
       note: 'Unbelegter KI-Vorschlag verworfen (keine verifizierte Originalquelle).',
+    };
+  }
+
+  // Image items can NEVER be marked `filled` solely from transcript quotes (especially client-supplied ones).
+  if (
+    item.type === 'Image' &&
+    draft.status === 'filled' &&
+    !inlineEvidence.some((e) => e.type === 'photo')
+  ) {
+    return {
+      ...draft,
+      value: [],
+      partValues: undefined,
+      selectedPartIds: undefined,
+      status: item.required ? 'missing' : 'needs_human',
+      confidence: 0,
+      evidence: inlineEvidence,
+      evidenceIds: validEvidenceIds,
+      note: 'Bildfeld benötigt ein geprüftes Originalfoto — Transkript-Aussagen allein reichen nicht aus.',
     };
   }
 

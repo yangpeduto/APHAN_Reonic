@@ -49,6 +49,7 @@ import {
   redactSecrets,
   sniffImageMime,
   validateAnalyzeBody,
+  validateCombinedPhotos,
   validateCustomerRequestBody,
   validateCustomerUploadBody,
   validateCustomerVerifyBody,
@@ -305,10 +306,13 @@ export function createApiServer(): http.Server {
           ? (loadOfficialReonicTranscript(body.reonicTranscriptFile)?.segments ?? [])
           : [];
         // Segments without words (e.g. from a silent voice note) are never analysed.
+        // Client-supplied transcript segments are always tagged `source: 'client'` (never trusted as server/dataset).
         const transcript: InputTranscriptSegment[] = dropEmptyTranscriptSegments([
-          ...(matchedTestCase ? matchedTestCase.transcript : []),
-          ...loadedTranscript,
-          ...(body.transcript ?? []),
+          ...(matchedTestCase
+            ? matchedTestCase.transcript.map((s) => ({ ...s, source: 'dataset' as const }))
+            : []),
+          ...loadedTranscript.map((s) => ({ ...s, source: 'dataset' as const })),
+          ...(body.transcript ?? []).map((s) => ({ ...s, source: 'client' as const })),
         ]);
         if (body.note?.trim()) {
           transcript.push({
@@ -317,21 +321,24 @@ export function createApiServer(): http.Server {
             startSeconds: 0,
             timestamp: 'Notiz',
             text: body.note.trim(),
+            source: 'client',
           });
         }
 
         const loadedPhotos = body.reonicPhotoFiles?.length
           ? loadOfficialReonicPhotoSubset(body.reonicPhotoFiles)
           : [];
+        const combinedPhotos: InputPhoto[] = [
+          ...(matchedTestCase ? matchedTestCase.photos : []),
+          ...loadedPhotos,
+          ...(body.photos ?? []),
+        ];
+        validateCombinedPhotos(combinedPhotos);
         const schema = resolveServerSchema(body.schemaId ?? matchedTestCase?.schemaId);
         const result = await runSiteVisitPipeline({
           visitId: body.visitId || matchedTestCase?.id || `visit-${Date.now()}`,
           schema,
-          photos: [
-            ...(matchedTestCase ? matchedTestCase.photos : []),
-            ...loadedPhotos,
-            ...(body.photos ?? []),
-          ],
+          photos: combinedPhotos,
           transcript,
           hooks: createLiveServerHooks({ useCache: body.useCache }),
         });
