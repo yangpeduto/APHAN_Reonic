@@ -14,12 +14,13 @@ jobs:
           persist-credentials: false
       - name: Guard against secrets and raw Reonic challenge data
         run: |
-          if git ls-files | grep -E '(^\.env($|\.(?!example))|\.key$|\.pem$|^data/reonic-challenge/|^data/private/)'; then
-            echo "ERROR: Secret file or protected Reonic challenge data tracked in git!"
+          tracked_bad="$(git ls-files | grep -E '(^\.env$|^\.env\.|\.key$|\.pem$|^data/reonic-challenge/|^data/private/)' | grep -v '^\.env\.example$' || true)"
+          if [ -n "$tracked_bad" ]; then
+            echo "ERROR: Secret file or protected Reonic challenge data tracked in git: $tracked_bad"
             exit 1
           fi
-          if grep -rnE 'VITE_[A-Z0-9_]*(KEY|SECRET|PASSWORD|TOKEN)=' src/ .env.example 2>/dev/null; then
-            echo "ERROR: Never expose API keys via client-side VITE_* variables!"
+          if grep -rnE '(VITE_[A-Z0-9_]*(KEY|SECRET|PASSWORD|TOKEN)|AIza[0-9A-Za-z_-]{35}|tvly-[0-9A-Za-z_-]{16,})' src/ server/ scripts/ data/ .env.example 2>/dev/null; then
+            echo "ERROR: Never expose API keys via client-side VITE_* variables or hardcoded tokens!"
             exit 1
           fi
       - uses: actions/setup-node@v4
