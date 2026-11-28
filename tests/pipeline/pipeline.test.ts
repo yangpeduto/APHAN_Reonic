@@ -1,0 +1,280 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createApiServer } from '../../server/index.ts';
+import { mergeProposals } from '../../src/domain.ts';
+import { runSiteVisitPipeline } from '../../src/pipeline/analyze.ts';
+import { runBenchmarkSuite } from '../../src/pipeline/eval.ts';
+import { PV_HEATPUMP_SCHEMA, WALLBOX_ELECTRICAL_SCHEMA } from '../../src/pipeline/schema.ts';
+import {
+  toDomainAnswers,
+  type ChecklistSchema,
+  type GroundedEvidence,
+  type SiteVisitPipelineResult,
+} from '../../src/pipeline/types.ts';
+import { enforceItemGuardrails, verifyQuoteIsVerbatim } from '../../src/pipeline/verifier.ts';
+
+test('verbatim quote verifier accepts exact substring and rejects hallucinated paraphrase', () => {
+  const seg = {
+    id: 's1',
+    speaker: 'homeowner' as const,
+    startSeconds: 12,
+    timestamp: '00:12',
+    text: 'Für Warmwasser haben wir nur einen kleinen Durchlauferhitzer unter der Spüle.',
+  };
+  assert.equal(verifyQuoteIsVerbatim('kleinen Durchlauferhitzer unter der Spüle', seg), true);
+  assert.equal(
+    verifyQuoteIsVerbatim('Wir besitzen eine Wärmepumpe mit Pufferspeicher', seg),
+    false,
+  );
+});
+
+test('deterministic verifier rejects invalid enum options, protects Signature, and populates inline evidence', () => {
+  const evMap = new Map<string, GroundedEvidence>([
+    [
+      'ev1',
+      {
+        id: 'ev1',
+        type: 'photo',
+        photoId: 'p1',
+        file: 'roof.jpg',
+        label: 'Dachfoto',
+        box_2d: [100, 100, 800, 800],
+      },
+    ],
+  ]);
+
+  const radioItem = PV_HEATPUMP_SCHEMA.blocks[0].segments[1].items[0];
+  const hallucinatedOption = enforceItemGuardrails(
+    radioItem,
+    {
+      id: radioItem.id,
+      label: radioItem.label,
+      type: 'Radio',
+      value: ['Erfundener Mondziegel'],
+      status: 'filled',
+      confidence: 0.99,
+      evidence: [],
+      evidenceIds: ['ev1'],
+      note: '',
+      humanEdited: false,
+    },
+    evMap,
+  );
+  assert.equal(hallucinatedOption.status, 'needs_human');
+  assert.deepEqual(hallucinatedOption.value, []);
+  assert.equal(hallucinatedOption.evidence.length, 1);
+
+  const sigItem = PV_HEATPUMP_SCHEMA.blocks[1].segments[1].items[2];
+  const sigChecked = enforceItemGuardrails(
+    sigItem,
+    {
+      id: sigItem.id,
+      label: sigItem.label,
+      type: 'Signature',
+      value: ['Max Mustermann'],
+      status: 'filled',
+      confidence: 1,
+      evidence: [],
+      evidenceIds: ['ev1'],
+      note: '',
+      humanEdited: false,
+    },
+    evMap,
+  );
+  assert.equal(sigChecked.status, 'missing');
+  assert.deepEqual(sigChecked.value, []);
+  assert.deepEqual(sigChecked.evidence, []);
+});
+
+test('conditionalAction hides dependent items when partFilled condition does not hold', async () => {
+  const condSchema: ChecklistSchema = {
+    id: 'cond-test',
+    name: 'Conditional Test',
+    version: '1.0',
+    source: 'custom-template',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'Main',
+        segments: [
+          {
+            id: 's1',
+            title: 'Seg',
+            items: [
+              {
+                id: 'implementation_timeline',
+                label: 'Timeline',
+                type: 'Radio',
+                options: ['Sofort (ASAP)', 'In 2–3 Monaten'],
+                optionParts: [
+                  { id: 'part-asap', text: 'Sofort (ASAP)' },
+                  { id: 'part-later', text: 'In 2–3 Monaten' },
+                ],
+                required: true,
+              },
+              {
+                id: 'followup_only_if_later',
+                label: 'Followup only when 2-3 months',
+                type: 'Freetext',
+                required: true,
+                conditionalAction: {
+                  action: 'show',
+                  condition: {
+                    type: 'partFilled',
+                    filled: true,
+                    itemId: 'implementation_timeline',
+                    partId: 'part-later',
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const res = await runSiteVisitPipeline({
+    visitId: 'cond-1',
+    schema: condSchema,
+    photos: [],
+    transcript: [
+      {
+        id: 't1',
+        speaker: 'homeowner',
+        startSeconds: 5,
+        timestamp: '00:05',
+        text: 'Wir wollen sofort starten.',
+      },
+    ],
+  });
+
+  const timeline = res.items.find((i) => i.id === 'implementation_timeline')!;
+  const followup = res.items.find((i) => i.id === 'followup_only_if_later')!;
+  assert.equal(timeline.status, 'filled');
+  assert.deepEqual(timeline.selectedPartIds, ['part-asap']);
+  assert.equal(followup.hiddenByCondition, true);
+  assert.equal(toDomainAnswers(res.items).length, 1);
+});
+
+test('5-step pipeline detects hot-water conflict, inline evidence, Euro risks, and preserves human edits', async () => {
+  const res = await runSiteVisitPipeline({
+    visitId: 'test-v1',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-meter',
+        fileName: 'zaehler.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Alter Zählerschrank auf Holztafel mit Schraubsicherungen',
+        quality: { sharpness: 80, brightness: 110 },
+      },
+      {
+        id: 'p-boiler',
+        fileName: 'heizung.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Gaskessel mit Warmwasserspeicher',
+        quality: { sharpness: 80, brightness: 115 },
+      },
+    ],
+    transcript: [
+      {
+        id: 't1',
+        speaker: 'homeowner',
+        startSeconds: 30,
+        timestamp: '00:30',
+        text: 'Unten haben wir nur einen Durchlauferhitzer.',
+      },
+    ],
+  });
+
+  const byId = new Map(res.items.map((i) => [i.id, i]));
+  const hw = byId.get('hot_water_supply')!;
+  assert.equal(hw.status, 'conflict');
+  assert.equal(hw.evidence.length, 2);
+  assert.equal(
+    hw.evidence.some((e) => e.type === 'photo' && e.file === 'heizung.jpg'),
+    true,
+  );
+  assert.equal(
+    hw.evidence.some((e) => e.type === 'transcript' && e.verbatimVerified === true),
+    true,
+  );
+  assert.equal(byId.get('photo_house_connection_box')?.status, 'missing');
+  assert.deepEqual(byId.get('photo_house_connection_box')?.value, []);
+  assert.ok(res.totalRiskMinEur >= 2920);
+
+  const domainProposals = toDomainAnswers(res.items);
+  const manuallyCorrected = domainProposals.map((a) =>
+    a.id === 'hot_water_supply'
+      ? {
+          ...a,
+          value: ['Warmwasserspeicher'],
+          status: 'filled' as const,
+          note: 'Vor Ort bestätigt: Speicher aktiv.',
+          humanEdited: true,
+        }
+      : a,
+  );
+  const merged = mergeProposals(manuallyCorrected, domainProposals);
+  assert.equal(merged.find((a) => a.id === 'hot_water_supply')?.humanEdited, true);
+});
+
+test('POST /api/analyze HTTP endpoint returns filled checklist with inline evidence and empty Signatures', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  process.env.DEMO_FORCE_MOCK = '1';
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitId: 'http-smoke-1',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'p1',
+            fileName: 'dach.jpg',
+            mimeType: 'image/jpeg',
+            visualCaptionHint: 'Dach mit Frankfurter Pfanne, Gerüst frei',
+            quality: { sharpness: 85, brightness: 140 },
+          },
+        ],
+        transcript: [
+          {
+            id: 's1',
+            speaker: 'homeowner',
+            startSeconds: 10,
+            timestamp: '00:10',
+            text: 'Umsetzung in 2 bis 3 Monaten, kein Denkmalschutz.',
+          },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as SiteVisitPipelineResult;
+    const roof = body.items.find((i) => i.id === 'roof_tile_type')!;
+    assert.equal(roof.status, 'filled');
+    assert.deepEqual(roof.value, ['Frankfurter Pfanne']);
+    assert.equal(roof.evidence[0]?.type, 'photo');
+    assert.ok(roof.confidence > 0.8);
+
+    const sig = body.items.find((i) => i.type === 'Signature')!;
+    assert.deepEqual(sig.value, []);
+  } finally {
+    process.env.DEMO_FORCE_MOCK = prevMock;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('schema-agnostic 5-case benchmark suite hits 100% accuracy, 100% conflict recall, and 0% hallucination on missing', async () => {
+  assert.notEqual(PV_HEATPUMP_SCHEMA.id, WALLBOX_ELECTRICAL_SCHEMA.id);
+  const report = await runBenchmarkSuite();
+  assert.equal(report.cases.length, 5);
+  assert.equal(report.overallAccuracy, 1);
+  assert.equal(report.conflictRecall, 1);
+  assert.equal(report.hallucinationRateOnMissing, 0);
+});
