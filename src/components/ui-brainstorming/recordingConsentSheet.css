@@ -1,0 +1,183 @@
+/* Einwilligungs-Auswahl vor Start der Sprachaufnahme (§ 201 StGB) — monochrom, kompakt. */
+
+.ap-consent-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: -6px 2px 10px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-consent-mode-btn {
+  min-height: 26px;
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 8px;
+  color: var(--ap-fg-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: right;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 140ms ease;
+}
+
+.ap-consent-mode-btn:hover {
+  color: var(--ap-fg-light);
+}
+
+.ap-consent-mode-btn:focus-visible {
+  outline: 2px solid var(--ap-fg-light);
+  outline-offset: 2px;
+}
+
+.ap-consent-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(0, 0, 0, 0.66);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.ap-app[data-device='handy'] .ap-consent-backdrop {
+  align-items: flex-end;
+  padding: 12px;
+}
+
+.ap-consent-sheet {
+  width: 100%;
+  max-width: 380px;
+  min-width: 0;
+  background: var(--ap-stone, #ffffff);
+  color: var(--ap-ink, #09090b);
+  border-radius: 26px;
+  border: 1px solid var(--ap-stone-line, rgba(9, 9, 11, 0.1));
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.45);
+  padding: 20px;
+  box-sizing: border-box;
+  animation: ap-consent-in 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.ap-app[data-device='handy'] .ap-consent-sheet {
+  max-width: 351px;
+}
+
+@keyframes ap-consent-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ap-consent-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: var(--ap-ink, #09090b);
+  overflow-wrap: anywhere;
+}
+
+.ap-consent-desc {
+  margin: 5px 0 16px;
+  font-size: 13.5px;
+  line-height: 1.38;
+  color: var(--ap-ink-soft, #52525b);
+  overflow-wrap: anywhere;
+}
+
+.ap-consent-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-consent-choice {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 140ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.ap-consent-choice.is-primary {
+  background: #111113;
+  color: #ffffff;
+  border: 1.5px solid #111113;
+}
+
+.ap-consent-choice.is-secondary {
+  background: var(--ap-stone-elevated, #f5f5f7);
+  color: var(--ap-ink, #09090b);
+  border: 1.5px solid var(--ap-stone-line, rgba(9, 9, 11, 0.12));
+}
+
+.ap-consent-choice.is-secondary.is-selected {
+  border-color: var(--ap-ink, #09090b);
+}
+
+.ap-consent-cancel {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  margin-top: 2px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ap-ink-soft, #52525b);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.ap-consent-choice:active,
+.ap-consent-cancel:active {
+  transform: scale(0.98);
+}
+
+.ap-consent-choice:focus-visible,
+.ap-consent-cancel:focus-visible {
+  outline: 2px solid var(--ap-ink, #09090b);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-consent-sheet {
+    animation: none;
+  }
+}
