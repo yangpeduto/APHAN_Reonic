@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+coverage/
+test-results/
+data/private/
+*.zip
+*.mp4
+*.mov
+HANDOFF.md

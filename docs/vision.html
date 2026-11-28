@@ -1,0 +1,257 @@
+<style>
+  #aphan-vision {
+    color: var(--foreground);
+    font-family: var(--font-sans, system-ui);
+    line-height: 1.5;
+  }
+  #aphan-vision * {
+    box-sizing: border-box;
+  }
+  #aphan-vision .steps {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  #aphan-vision button {
+    font: inherit;
+    cursor: pointer;
+    min-height: 44px;
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    background: var(--secondary);
+    border-radius: var(--radius, 8px);
+    padding: 9px 13px;
+  }
+  #aphan-vision button[aria-pressed='true'] {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: var(--primary);
+  }
+  #aphan-vision button:focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 3px;
+  }
+  #aphan-vision .workspace-view {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 20px;
+  }
+  #aphan-vision .source {
+    background: var(--secondary);
+    padding: 16px;
+    border-radius: var(--radius, 8px);
+    align-self: start;
+  }
+  #aphan-vision .source svg {
+    display: block;
+    width: 100%;
+    height: 175px;
+    color: var(--foreground);
+  }
+  #aphan-vision h3 {
+    margin: 0 0 12px;
+    font-size: 18px;
+    font-weight: 600;
+  }
+  #aphan-vision p {
+    margin: 0;
+    font-size: 14px;
+  }
+  #aphan-vision .caption {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-top: 8px;
+  }
+  #aphan-vision .answers {
+    display: grid;
+    gap: 12px;
+  }
+  #aphan-vision .answer {
+    padding: 16px;
+    border-radius: var(--radius, 8px);
+    background: var(--card);
+    color: var(--card-foreground);
+  }
+  #aphan-vision .answer strong {
+    display: block;
+    margin: 7px 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  #aphan-vision .status {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  #aphan-vision .detail {
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  #aphan-vision .responsibility {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 25px;
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+    font-size: 13px;
+  }
+  #aphan-vision .demo {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-top: 14px;
+  }
+  #aphan-vision #resolve {
+    margin-top: 12px;
+  }
+  @media (max-width: 520px) {
+    #aphan-vision .workspace-view {
+      grid-template-columns: 1fr;
+    }
+    #aphan-vision .source svg {
+      height: 140px;
+    }
+    #aphan-vision .steps button {
+      flex: 1;
+      font-size: 13px;
+      padding: 9px;
+    }
+  }
+</style>
+<div id="aphan-vision">
+  <div class="steps" aria-label="Produktablauf">
+    <button type="button" data-step="capture" aria-pressed="false">1. Offline aufnehmen</button>
+    <button type="button" data-step="analyze" aria-pressed="false">2. Mit Gemini auswerten</button>
+    <button type="button" data-step="review" aria-pressed="true">3. Mit Belegen prüfen</button>
+  </div>
+  <div class="workspace-view">
+    <section class="source" aria-label="Aufnahmen des Besuchs">
+      <h3 id="source-title">Der Originalbeleg</h3>
+      <svg
+        viewBox="0 0 260 175"
+        role="img"
+        aria-label="Schematische Illustration eines Warmwasserspeichers, kein Originalfoto"
+      >
+        <g stroke="currentColor" stroke-width="2" fill="none">
+          <path
+            d="M20 151H240M91 45V131Q91 148 130 148T169 131V45M91 45C91 23 169 23 169 45S91 67 91 45Z"
+          />
+          <path d="M110 33V12H52V145M149 33V19H209V145M103 148V156M157 148V156" />
+          <rect x="114" y="83" width="32" height="31" rx="3" />
+          <circle cx="130" cy="98" r="7" />
+          <path d="M130 98L135 94" />
+        </g>
+      </svg>
+      <p id="source-copy">
+        Im Beispiel ist ein Speicher sichtbar. Im Gespräch bleibt unklar, ob er noch genutzt wird.
+      </p>
+      <p class="caption">Schematischer Beispielfall · kein Kundenmaterial</p>
+    </section>
+    <section class="answers" aria-label="Ergebnis des Ablaufs" aria-live="polite">
+      <article class="answer">
+        <span class="status" id="state-one">Bitte klären</span
+        ><strong id="title-one">Wie wird Warmwasser erzeugt?</strong>
+        <p id="body-one">Bild und Aussage gemeinsam prüfen. Keine Quelle still überschreiben.</p>
+      </article>
+      <article class="answer">
+        <span class="status" id="state-two">Aufnahme fehlt</span
+        ><strong id="title-two">Hausanschlusskasten</strong>
+        <p id="body-two">Ein Übersichtsbild ergänzen, statt einen Wert zu raten.</p>
+      </article>
+      <button type="button" id="resolve">Klärung im Beispiel zeigen</button>
+    </section>
+  </div>
+  <p class="detail" id="stage-detail" aria-live="polite">
+    Eine Antwort, ihre Quellen und die nächste sinnvolle Aktion — direkt nebeneinander.
+  </p>
+  <div class="responsibility">
+    <span><strong>Yang:</strong> Pipeline, Datenvertrag, Tests</span
+    ><span><strong>Sascha:</strong> Oberfläche, Offline-Erfassung, Demo</span>
+  </div>
+  <p class="demo">
+    Interaktive Vision. Noch keine echte KI-Auswertung. Vollständige Offline-KI ist nicht Teil des
+    ersten Umfangs.
+  </p>
+</div>
+<script>
+  (() => {
+    const root = document.getElementById('aphan-vision');
+    const q = (id) => root.querySelector('#' + id);
+    const steps = {
+      capture: {
+        source: 'Vor Ort, auch ohne Netz',
+        copy: 'Pocket-Dateien, Fotos und kurze Notizen werden auf dem Gerät gesammelt.',
+        one: [
+          'Lokal gespeichert',
+          'Aufnahmen bleiben erhalten',
+          'Import und Wiederöffnen funktionieren im Grundgerüst. Noch keine Inhaltsprüfung.',
+        ],
+        two: [
+          'Nächster Baustein',
+          'Bildqualität prüfen',
+          'Dunkelheit und Unschärfe lokal erkennen. Das beweist noch keine Vollständigkeit.',
+        ],
+        detail:
+          'Kein Empfang im Keller: erfassen und weiterarbeiten. Die eigentliche KI-Auswertung wartet auf Verbindung.',
+      },
+      analyze: {
+        source: 'Die Quellen zusammenbringen',
+        copy: 'Fotos und Gespräch werden getrennt ausgewertet und anschließend miteinander abgeglichen.',
+        one: [
+          'Geplant · online',
+          'Gemini liest Bild und Gespräch',
+          'Fakten extrahieren, erlaubten Feldern zuordnen und jede Antwort auf Quellen zurückführen.',
+        ],
+        two: [
+          'Nicht raten',
+          'Fehlend oder widersprüchlich?',
+          'Unsicherheit sichtbar lassen. Neue Aufnahmen können die Lücke schließen.',
+        ],
+        detail:
+          'Die serverseitige Gemini-Pipeline ist Yangs nächster Baustein. Im aktuellen Repo sind die Ergebnisse fest vorgegeben.',
+      },
+      review: {
+        source: 'Der Originalbeleg',
+        copy: 'Im Beispiel ist ein Speicher sichtbar. Im Gespräch bleibt unklar, ob er noch genutzt wird.',
+        one: [
+          'Bitte klären',
+          'Wie wird Warmwasser erzeugt?',
+          'Bild und Aussage gemeinsam prüfen. Keine Quelle still überschreiben.',
+        ],
+        two: [
+          'Aufnahme fehlt',
+          'Hausanschlusskasten',
+          'Ein Übersichtsbild ergänzen, statt einen Wert zu raten.',
+        ],
+        detail:
+          'Eine Antwort, ihre Quellen und die nächste sinnvolle Aktion — direkt nebeneinander.',
+      },
+    };
+    function show(step) {
+      const s = steps[step];
+      root
+        .querySelectorAll('[data-step]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.step === step)));
+      q('source-title').textContent = s.source;
+      q('source-copy').textContent = s.copy;
+      ['one', 'two'].forEach((k) => {
+        q('state-' + k).textContent = s[k][0];
+        q('title-' + k).textContent = s[k][1];
+        q('body-' + k).textContent = s[k][2];
+      });
+      q('stage-detail').textContent = s.detail;
+      q('resolve').hidden = step !== 'review';
+      q('resolve').textContent = 'Klärung im Beispiel zeigen';
+      q('resolve').disabled = false;
+    }
+    root
+      .querySelectorAll('[data-step]')
+      .forEach((b) => b.addEventListener('click', () => show(b.dataset.step)));
+    q('resolve').addEventListener('click', () => {
+      q('state-one').textContent = 'Vom Menschen geklärt';
+      q('body-one').textContent =
+        'Beispiel-Rückfrage: Der Speicher ist stillgelegt, der Durchlauferhitzer ist aktiv. Beide ursprünglichen Quellen bleiben erhalten.';
+      q('resolve').textContent = 'Begründung und Quellen erhalten';
+      q('resolve').disabled = true;
+    });
+  })();
+</script>
