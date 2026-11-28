@@ -18,6 +18,14 @@ import {
 } from './partners/clickhouse.ts';
 import { synthesizeBasementWarning, transcribeSoloVoiceNote } from './partners/gradium.ts';
 import { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA } from './partners/vonage.ts';
+import {
+  InputError,
+  ROUTE_LIMITS,
+  SECURITY_HEADERS,
+  allowRequest,
+  clientKey,
+  validateAnalyzeBody,
+} from './security.ts';
 
 const PORT = Number(process.env.API_PORT || 8787);
 
@@ -28,19 +36,29 @@ async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 25 * 1024 *
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
-      throw new Error('Payload exceeds maximum size (25 MB).');
+      throw new InputError('Anfrage zu groß (max. 25 MB).');
     }
     chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
-  return (raw.trim() ? JSON.parse(raw) : {}) as T;
+  if (!raw.trim()) return {} as T;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new InputError('JSON-Objekt erwartet.');
+    }
+    return parsed as T;
+  } catch (e) {
+    if (e instanceof InputError) throw e;
+    throw new InputError('Ungültiges JSON.');
+  }
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'X-Content-Type-Options': 'nosniff',
+    ...SECURITY_HEADERS,
   });
   res.end(body);
 }
@@ -50,6 +68,12 @@ export function createApiServer(): http.Server {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
 
     try {
+      const limit = req.method === 'POST' ? ROUTE_LIMITS[url.pathname] : undefined;
+      if (limit && !allowRequest(`${url.pathname}|${clientKey(req)}`, limit[0], limit[1])) {
+        sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/health') {
         const cfg = getServerConfig();
         sendJson(res, 200, {
@@ -95,6 +119,7 @@ export function createApiServer(): http.Server {
           transcript?: InputTranscriptSegment[];
           note?: string;
         }>(req);
+        validateAnalyzeBody(body as Record<string, unknown>);
 
         const loadedTranscript = body.reonicTranscriptFile
           ? (loadOfficialReonicTranscript(body.reonicTranscriptFile)?.segments ?? [])
@@ -216,7 +241,16 @@ export function createApiServer(): http.Server {
 
       sendJson(res, 404, { error: `Route nicht gefunden: ${req.method} ${url.pathname}` });
     } catch (e) {
-      sendJson(res, 500, { error: (e as Error).message });
+      if (e instanceof InputError) {
+        sendJson(res, 400, { error: e.message });
+        return;
+      }
+      if ((e as Error).name === 'FollowUpError') {
+        sendJson(res, 400, { error: (e as Error).message });
+        return;
+      }
+      console.error(`[api] ${req.method} ${url.pathname} failed:`, e);
+      sendJson(res, 500, { error: 'Interner Fehler. Details im Server-Log.' });
     }
   });
 }
