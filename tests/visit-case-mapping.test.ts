@@ -168,11 +168,53 @@ test('row subtitles, empty stages, conflict sources, and initial item selection 
   assert.equal(getChecklistRowSubtitle(sig), 'Unterschrift manuell erforderlich');
   assert.equal(getEmptyStageCopy(sig).kind, 'signature');
 
-  // Open count matches actual non-filled items
+  // Open count matches actual non-filled items (and includes undecided risk items when risks passed)
   assert.equal(
     getAppointmentOpenCount(tc04.items, ['solar', 'heatpump']),
     tc04.items.filter((i) => i.status !== 'filled').length,
   );
+  assert.ok(
+    getAppointmentOpenCount(tc03.items, ['solar', 'heatpump'], tc03.risks) >
+      getAppointmentOpenCount(tc03.items, ['solar', 'heatpump']),
+  );
+
+  // Filled image slots display clean German copy instead of raw .jpg filenames
+  const filledImageItem = tc04.items.find(
+    (i) => i.status === 'filled' && i.value.length === 1 && /\.jpe?g$/i.test(i.value[0]),
+  );
+  if (filledImageItem) {
+    assert.equal(getChecklistRowSubtitle(filledImageItem), 'Foto vorhanden · öffnen');
+  }
+  const multiPhotoItem = tc04.items.find(
+    (i) => i.status === 'filled' && i.value.length > 1 && i.value.every((v) => /\.jpe?g$/i.test(v)),
+  );
+  if (multiPhotoItem) {
+    assert.equal(
+      getChecklistRowSubtitle(multiPhotoItem),
+      `${multiPhotoItem.value.length} Fotos vorhanden · öffnen`,
+    );
+  }
+
+  // Conflict source resolution prefers the matching/live transcript quote over stale earlier segments
+  const multiTranscriptItem = {
+    ...tc04Initial,
+    transcriptProposal: 'Biberschwanzziegel',
+    evidenceIds: ['ev-live-seg-99', ...tc04Initial.evidenceIds],
+  };
+  const multiSources = resolveConflictSources(multiTranscriptItem, {
+    ...tc04.evidenceMap,
+    'ev-live-seg-99': {
+      id: 'ev-live-seg-99',
+      type: 'transcript',
+      title: 'Live-Gespräch (00:46)',
+      slotLabel: 'Ton 00:46',
+      timestamp: '00:46',
+      speaker: 'Kunde',
+      excerpt: '„Auf dem Hauptdach liegen rote Biberschwanzziegel.“',
+    },
+  });
+  assert.match(multiSources.transcriptSourceLabel, /00:46/);
+  assert.match(multiSources.transcriptDetail ?? '', /Biberschwanzziegel/);
 });
 
 test('loadPipelineCaseForUi falls back honestly to bundled snapshot when /api fails and rejects unknown offline cases', async () => {

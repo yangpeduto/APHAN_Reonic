@@ -144,6 +144,25 @@ export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
   );
 }
 
+function isRawImageFilename(val: string): boolean {
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.includes(' ')) return false;
+  return /\.(jpe?g|png|webp|heic)$/i.test(trimmed) || /^\d{2}_[a-z0-9_]+…$/i.test(trimmed);
+}
+
+function formatPhotoValueFallback(item: BrainstormChecklistItem, rawVal: string): string {
+  if (item.value.length > 1 && item.value.every(isRawImageFilename)) {
+    return `${item.value.length} Fotos vorhanden · öffnen`;
+  }
+  if (
+    (item.value.length === 1 && isRawImageFilename(item.value[0])) ||
+    isRawImageFilename(rawVal)
+  ) {
+    return 'Foto vorhanden · öffnen';
+  }
+  return rawVal;
+}
+
 export function getChecklistRowSubtitle(
   item: BrainstormChecklistItem,
   risk?: BrainstormRisk,
@@ -164,16 +183,18 @@ export function getChecklistRowSubtitle(
     const base = isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Angabe fehlt';
     return risk ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}` : base;
   }
+  const rawVal = item.shortValue || item.value.join(', ');
+  const cleanVal = formatPhotoValueFallback(item, rawVal);
   if (item.status === 'needs_human') {
     return risk
       ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
-      : item.shortValue || 'Manuell prüfen';
+      : cleanVal || 'Manuell prüfen';
   }
   if (risk) {
-    const val = item.shortValue || item.value.join(', ') || 'Belegt';
+    const val = cleanVal || 'Belegt';
     return `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
   }
-  return item.shortValue || item.value.join(', ') || 'Belegt';
+  return cleanVal || 'Belegt';
 }
 
 export function getEmptyStageCopy(item: BrainstormChecklistItem): {
@@ -205,11 +226,16 @@ export function getEmptyStageCopy(item: BrainstormChecklistItem): {
 export function getAppointmentOpenCount(
   items: BrainstormChecklistItem[],
   scopes: VisitScopeTag[],
+  risks?: BrainstormRisk[],
 ): number {
   const effectiveScopes: VisitScopeTag[] = scopes.length > 0 ? scopes : ['solar', 'heatpump'];
   const scoped = items.filter((item) => item.scopes.some((s) => effectiveScopes.includes(s)));
   const relevant = scoped.length > 0 ? scoped : items;
-  return relevant.filter((item) => item.status !== 'filled').length;
+  const riskIds = risks ? new Set(risks.map((r) => r.relatedItemId)) : null;
+  return relevant.filter(
+    (item) =>
+      item.status !== 'filled' || (riskIds !== null && riskIds.has(item.id) && !item.humanEdited),
+  ).length;
 }
 
 export function pickInitialSelectedItem(
@@ -270,7 +296,18 @@ export function resolveConflictSources(
     .map((id) => evidenceMap[id])
     .filter((ev): ev is BrainstormEvidence => Boolean(ev));
   const photoEv = evidences.find((ev) => ev.type === 'photo');
-  const transcriptEv = evidences.find((ev) => ev.type === 'transcript');
+  const transcriptEvidences = evidences.filter((ev) => ev.type === 'transcript');
+  const proposalNeedle = (item.transcriptProposal || '').trim().toLowerCase();
+  const transcriptEv =
+    (proposalNeedle
+      ? transcriptEvidences.find(
+          (ev) =>
+            (ev.excerpt || '').toLowerCase().includes(proposalNeedle) ||
+            (ev.title || '').toLowerCase().includes(proposalNeedle),
+        )
+      : undefined) ??
+    transcriptEvidences.find((ev) => ev.id.startsWith('ev-live-seg-')) ??
+    transcriptEvidences[0];
 
   const photoMeta = photoEv ? cleanPhotoTitle(photoEv) : undefined;
   const photoSourceLabel = photoMeta ? `Foto · ${photoMeta.fileLabel}` : 'Foto-Beleg';

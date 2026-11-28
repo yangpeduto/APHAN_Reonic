@@ -332,7 +332,10 @@
 .ap-toolbar-right {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* Demo-Tests menu (outside the device frame, so the app UI stays clean) */
@@ -352,6 +355,7 @@
   color: var(--ap-fg-muted);
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
   list-style: none;
   cursor: pointer;
   box-sizing: border-box;
@@ -3334,6 +3338,26 @@
   background: #ffffff;
 }
 
+/* Offline: same card, only the outline turns dashed — recording keeps saving locally. */
+.ap-app .ap-question-card.is-offline,
+.ap-app.ap-mono-dark .ap-question-card.is-offline.is-recording,
+.ap-app.ap-mono-light .ap-question-card.is-offline.is-recording {
+  border-style: dashed;
+  border-width: 1.5px;
+}
+
+.ap-app.ap-mono-light .ap-question-card.is-offline.is-recording {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.ap-app.ap-mono-dark .ap-question-card.is-offline:not(.is-recording) {
+  border-color: rgba(9, 9, 11, 0.35);
+}
+
+.ap-app.ap-mono-light .ap-question-card.is-offline:not(.is-recording) {
+  border-color: rgba(9, 9, 11, 0.4);
+}
+
 /* ---------- Continuous Live Transcript & Auto-Sort Strip ---------- */
 .ap-live-transcript-strip {
   margin-top: 14px;
@@ -3467,4 +3491,73 @@
 
 .ap-question-card.is-recording .ap-live-log-item strong {
   color: #ffffff;
+}
+
+/* ---------- Mobile Toolbar & Filter Empty-State Safeguards ---------- */
+@media (max-width: 767px) {
+  .ap-design-toolbar {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .ap-toolbar-center,
+  .ap-toolbar-right {
+    gap: 6px;
+  }
+
+  .ap-segmented button {
+    padding: 4px 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .ap-demo-menu summary,
+  .ap-toolbar-eval-btn {
+    min-height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .ap-demo-menu-pop {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 24px);
+    max-height: 70dvh;
+    overflow-y: auto;
+    box-sizing: border-box;
+  }
+
+  /* Prevent desktop/tablet grid overflow when viewed on a physical <768px viewport */
+  .ap-app[data-device='pc'] .ap-container,
+  .ap-app[data-device='tablet'] .ap-container {
+    width: 100%;
+    max-width: calc(100vw - 16px);
+    padding: 16px 0 40px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+.ap-list-empty {
+  padding: 28px 16px;
+  border-radius: 18px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--ap-ink-soft);
+}
+
+.ap-list-empty strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ap-ink);
+}
+
+.ap-list-empty span {
+  font-size: 13px;
+  line-height: 1.4;
 }

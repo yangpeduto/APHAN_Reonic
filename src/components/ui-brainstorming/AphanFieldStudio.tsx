@@ -14,10 +14,10 @@ import {
   Smartphone,
   Sun,
   Tablet,
+  Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
-import { useAutoAnimate } from '@formkit/auto-animate/react';
 import {
   analyzeImageBlob,
   createSampleTestPhoto,
@@ -101,7 +101,7 @@ import {
   resolveConflictSources,
 } from './visitCaseHelpers';
 import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
-import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
+import { QuoteAudioControl, useVisitRecordingPlayer } from './RecordingPlayback';
 import { VisitSummarySheet } from './VisitSummarySheet';
 import { TranscriptHistory } from './TranscriptHistory';
 import { PendingAnswerNotice } from './PendingAnswerNotice';
@@ -245,7 +245,19 @@ export function AphanFieldStudio({
   const visitSessionRef = useRef<string>(crypto.randomUUID().slice(0, 8));
   const [toast, setToast] = useState('');
 
-  const [listRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
+  useEffect(() => {
+    let wasMobile = window.innerWidth < 768;
+    const onResize = () => {
+      const nowMobile = window.innerWidth < 768;
+      if (nowMobile !== wasMobile) {
+        wasMobile = nowMobile;
+        setDeviceView(nowMobile ? 'handy' : 'pc');
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
@@ -722,6 +734,15 @@ export function AphanFieldStudio({
   }
 
   const openCount = scopedItems.filter(needsAttention).length;
+  const zoneScopedItems = useMemo(
+    () =>
+      activeZone === 'all' ? scopedItems : scopedItems.filter((item) => item.zoneId === activeZone),
+    [scopedItems, activeZone],
+  );
+  const visibleOpenCount = useMemo(
+    () => zoneScopedItems.filter((item) => item.status !== 'filled' || hasOpenRisk(item)).length,
+    [zoneScopedItems, riskItemIds],
+  );
 
   // Live open count per appointment (only for visits already loaded into visitStatesRef or active).
   const openCountByAppointmentId = useMemo(() => {
@@ -729,18 +750,18 @@ export function AphanFieldStudio({
     for (const day of WEEK_DAYS) {
       for (const appt of day.appointments) {
         if (appt.id === activeAppointment.id && visitLoadedRef.current) {
-          counts[appt.id] = getAppointmentOpenCount(items, activeScopes);
+          counts[appt.id] = getAppointmentOpenCount(items, activeScopes, risks);
           continue;
         }
         const saved = visitStatesRef.current[appt.id];
         if (saved) {
           const scopes = Array.from(new Set([...appt.scopes, ...saved.autoDetectedScopes]));
-          counts[appt.id] = getAppointmentOpenCount(saved.items, scopes);
+          counts[appt.id] = getAppointmentOpenCount(saved.items, scopes, saved.risks);
         }
       }
     }
     return counts;
-  }, [items, activeAppointment.id, activeScopes, visitStateVersion]);
+  }, [items, risks, activeAppointment.id, activeScopes, visitStateVersion]);
   const activeDay = WEEK_DAYS.find((day) => day.id === selectedDayId) ?? WEEK_DAYS[5];
 
   // Camera slots built directly from photo-capable checklist items (never hiding hak-photo after spoken notes!)
@@ -1604,6 +1625,32 @@ export function AphanFieldStudio({
               </div>
             </details>
           )}
+          {screenView === 'visit' && (
+            <div
+              className="ap-segmented"
+              role="group"
+              aria-label="Verbindung simulieren (Demo)"
+              title="Simuliert nur die Verbindung — das echte Netz bleibt unverändert"
+            >
+              <button
+                type="button"
+                aria-pressed={!isOffline}
+                disabled={!online}
+                onClick={() => setSimulatedOffline(false)}
+              >
+                <Wifi size={14} />
+                <span>Online</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={isOffline}
+                onClick={() => setSimulatedOffline(true)}
+              >
+                <WifiOff size={14} />
+                <span>Offline</span>
+              </button>
+            </div>
+          )}
           <div className="ap-segmented" role="group" aria-label="Schwarz oder Weiß">
             <button
               type="button"
@@ -1721,7 +1768,7 @@ export function AphanFieldStudio({
 
                 {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
                 <div
-                  className={`ap-question-card ${cardIsLive ? 'is-recording' : ''}`}
+                  className={`ap-question-card ${cardIsLive ? 'is-recording' : ''} ${isOffline ? 'is-offline' : ''}`}
                   role="button"
                   tabIndex={0}
                   aria-pressed={voiceCopilot.isListening}
@@ -1747,8 +1794,10 @@ export function AphanFieldStudio({
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
                           <span>
-                            {formatActiveConsentMode(activeConsent?.mode)} ·{' '}
-                            {voiceCopilot.formattedTimer}
+                            {isOffline
+                              ? 'Offline · wird lokal gespeichert'
+                              : formatActiveConsentMode(activeConsent?.mode)}{' '}
+                            · {voiceCopilot.formattedTimer}
                           </span>
                         </span>
                       ) : simulatingVoice ? (
@@ -1781,8 +1830,8 @@ export function AphanFieldStudio({
                       <span className="ap-question-action-hint">
                         {voiceCopilot.isListening
                           ? 'Tippen zum Stoppen'
-                          : isOffline && voiceCopilot.queuedOfflineCount > 0
-                            ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
+                          : isOffline
+                            ? 'Offline · speichert lokal'
                             : 'Aufnahme starten'}
                       </span>
                     )}
@@ -1855,7 +1904,10 @@ export function AphanFieldStudio({
                 <div className="ap-zones" role="tablist" aria-label="Bereiche im Haus">
                   {scopedZones.map((zone) => {
                     const zItems = scopedItems.filter((i) => i.zoneId === zone.id);
-                    const zDone = zItems.filter((i) => i.status === 'filled').length;
+                    const zDone = zItems.filter(
+                      (i) =>
+                        !needsAttention(i) && !visitPendingAnswers.some((p) => p.itemId === i.id),
+                    ).length;
                     const selected = activeZone === zone.id;
                     const progress = zItems.length > 0 ? (zDone / zItems.length) * 100 : 0;
                     return (
@@ -1866,7 +1918,9 @@ export function AphanFieldStudio({
                         aria-selected={selected}
                         aria-label={`${zone.title}: ${zDone} von ${zItems.length} erledigt`}
                         className={`ap-zone-card ${selected ? 'selected' : ''}`}
-                        onClick={() => setActiveZone(selected ? 'all' : zone.id)}
+                        onClick={() =>
+                          setActiveZone((prev) => (prev === zone.id ? 'all' : zone.id))
+                        }
                       >
                         <span className="ap-zone-name">{zone.title}</span>
                         <span className="ap-zone-count">
@@ -1891,8 +1945,11 @@ export function AphanFieldStudio({
                   <div className="ap-quiet-tabs" role="tablist" aria-label="Ansicht filtern">
                     <button
                       type="button"
-                      aria-pressed={listFilter === 'all'}
-                      onClick={() => setListFilter('all')}
+                      aria-pressed={listFilter === 'all' && activeZone === 'all'}
+                      onClick={() => {
+                        setActiveZone('all');
+                        setListFilter('all');
+                      }}
                     >
                       Alle
                     </button>
@@ -1901,7 +1958,7 @@ export function AphanFieldStudio({
                       aria-pressed={listFilter === 'open'}
                       onClick={() => setListFilter('open')}
                     >
-                      Offen <span className="ap-tab-count">{openCount}</span>
+                      Offen <span className="ap-tab-count">{visibleOpenCount}</span>
                     </button>
                   </div>
                 </div>
@@ -1918,13 +1975,7 @@ export function AphanFieldStudio({
                   </button>
                 </div>
 
-                <VisitRecordingRow
-                  recording={voiceCopilot.recording}
-                  player={recordingPlayer}
-                  visitLabel={activeAppointment.customerName}
-                />
-
-                <div className="ap-list" ref={listRef}>
+                <div className="ap-list">
                   {caseLoading ? (
                     <VisitLoadingState caseLabel={activeAppointment.customerName} />
                   ) : caseLoadError ? (
@@ -1933,6 +1984,21 @@ export function AphanFieldStudio({
                       onRetry={() => void loadCaseForAppointment(activeAppointment)}
                       onLoadDemoFallback={() => loadExplicitDemoFallback(activeAppointment)}
                     />
+                  ) : visibleItems.length === 0 ? (
+                    <div className="ap-list-empty">
+                      <strong>Keine offenen Punkte in diesem Bereich</strong>
+                      <span>Alle Prüfpunkte dieser Auswahl sind bereits geklärt.</span>
+                      <button
+                        type="button"
+                        className="ap-light-action"
+                        onClick={() => {
+                          setActiveZone('all');
+                          setListFilter('all');
+                        }}
+                      >
+                        Alle Punkte zeigen
+                      </button>
+                    </div>
                   ) : (
                     visibleItems.map((item) => {
                       const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
