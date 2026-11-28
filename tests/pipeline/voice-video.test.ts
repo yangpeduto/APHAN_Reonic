@@ -297,6 +297,104 @@ test('Gradium NDJSON stream is parsed into timestamped segments; silence and gar
   );
 });
 
+test('long audio is cut inside pauses, never in the middle of a word', () => {
+  // 60 s of "speech" with two real pauses near (not at) the even split points 20 s and 40 s.
+  const pauses: [number, number][] = [
+    [18.4, 19.0],
+    [41.2, 41.8],
+  ];
+  const audio = makeWav(60, (t) =>
+    pauses.some(([a, b]) => t >= a && t < b) || t % 0.25 >= 0.15
+      ? 0
+      : 0.2 * Math.sin(2 * Math.PI * 220 * t),
+  );
+  const info = media.parseWavPcm(audio)!;
+  const chunks = media.splitWavAtQuietPoints(audio, info);
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks[0].offsetSeconds, 0);
+  for (const [i, [from, to]] of pauses.entries()) {
+    const cut = chunks[i + 1].offsetSeconds;
+    assert.ok(cut > from && cut < to, `cut ${i + 1} at ${cut} s must be inside ${from}–${to} s`);
+  }
+  const total = chunks.reduce((sum, c) => sum + c.durationSeconds, 0);
+  assert.ok(Math.abs(total - 60) < 0.001, `no audio lost or doubled (${total} s)`);
+  for (const c of chunks) {
+    const parsed = media.parseWavPcm(c.wav);
+    assert.equal(parsed?.sampleRate, 24000);
+    assert.ok(Math.abs((parsed?.durationSeconds ?? 0) - c.durationSeconds) < 0.001);
+  }
+
+  // Short notes stay in one piece; 30 s gives two.
+  assert.equal(
+    media.splitWavAtQuietPoints(speechLike(20), media.parseWavPcm(speechLike(20))!).length,
+    1,
+  );
+  assert.equal(
+    media.splitWavAtQuietPoints(speechLike(30), media.parseWavPcm(speechLike(30))!).length,
+    2,
+  );
+});
+
+test('parallel pieces are merged on one time line; a failed piece fails the whole transcript', async () => {
+  const chunks = [
+    { wav: Buffer.alloc(0), offsetSeconds: 0, durationSeconds: 20 },
+    { wav: Buffer.alloc(0), offsetSeconds: 20, durationSeconds: 21.5 },
+    { wav: Buffer.alloc(0), offsetSeconds: 41.5, durationSeconds: 18.5 },
+  ];
+  const local = [
+    [
+      // A sentence that continues across the cut at 20 s.
+      { text: 'Der', startSeconds: 19, endSeconds: 19.2 },
+      { text: 'Zähler', startSeconds: 19.2, endSeconds: 19.8 },
+    ],
+    [{ text: 'ist alt.', startSeconds: 0.1, endSeconds: 0.9 }],
+    [{ text: 'Wallbox.', startSeconds: 3, endSeconds: 3.6 }],
+  ];
+  // The last piece answers first: order must still follow the audio.
+  const out = await gradium.transcribeChunksInParallel(chunks, async (chunk) => {
+    const i = chunks.indexOf(chunk);
+    await new Promise((r) => setTimeout(r, (3 - i) * 5));
+    return local[i];
+  });
+  assert.deepEqual(out.segments, [
+    { text: 'Der Zähler ist alt.', startSeconds: 19, endSeconds: 20.9 },
+    { text: 'Wallbox.', startSeconds: 44.5, endSeconds: 45.1 },
+  ]);
+  assert.equal(out.text, 'Der Zähler ist alt. Wallbox.');
+
+  await assert.rejects(
+    gradium.transcribeChunksInParallel(chunks, async (chunk) => {
+      if (chunk.offsetSeconds === 20) throw new Error('Gradium STT HTTP 400');
+      return local[0];
+    }),
+    /HTTP 400/,
+  );
+});
+
+test('at most 3 Gradium sessions run at once, the rest wait their turn', async () => {
+  const limit = gradium.createLimiter(gradium.GRADIUM_MAX_PARALLEL_SESSIONS);
+  let running = 0;
+  let maxRunning = 0;
+  const done: number[] = [];
+  await Promise.all(
+    Array.from({ length: 8 }, (_, i) =>
+      limit(async () => {
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        await new Promise((r) => setTimeout(r, 5));
+        if (i === 2) {
+          running--;
+          throw new Error('one task fails');
+        }
+        running--;
+        done.push(i);
+      }).catch(() => {}),
+    ),
+  );
+  assert.equal(maxRunning, 3);
+  assert.equal(done.length, 7);
+});
+
 test('empty transcript segments never reach the analysis', async () => {
   const kept = { id: 's1', speaker: 'voice_note' as const, startSeconds: 0, timestamp: '00:00' };
   const seen: string[][] = [];

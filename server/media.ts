@@ -183,6 +183,102 @@ export function looksLikeSpeech(level: AudioLevel): boolean {
   );
 }
 
+export type WavChunk = { wav: Buffer; offsetSeconds: number; durationSeconds: number };
+
+/** Chunking rules for parallel speech-to-text (see `splitWavAtQuietPoints`). */
+export const SPEECH_CHUNKS = {
+  /** Shorter pieces are not worth a cut (every cut can cost a word). */
+  minChunkSeconds: 12,
+  maxChunks: 3,
+  /** How far a cut may move away from the even split to land in a pause. */
+  searchSeconds: 3,
+};
+
+function buildPcm16Wav(pcm: Buffer, sampleRate: number, channels: number): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * 2, 28);
+  header.writeUInt16LE(channels * 2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+/**
+ * Cuts long 16-bit PCM audio into up to `maxChunks` pieces of similar length so they can be
+ * transcribed in parallel. Every cut is moved to the quietest 200 ms within ±`searchSeconds`
+ * of the even split, i.e. into a pause between words whenever there is one.
+ * Returns the audio unchanged (one chunk) when it is short or not 16-bit PCM.
+ */
+export function splitWavAtQuietPoints(
+  wav: Buffer,
+  info: WavInfo,
+  opts: { maxChunks?: number } = {},
+): WavChunk[] {
+  const whole: WavChunk[] = [{ wav, offsetSeconds: 0, durationSeconds: info.durationSeconds }];
+  const count = Math.min(
+    opts.maxChunks ?? SPEECH_CHUNKS.maxChunks,
+    Math.floor(info.durationSeconds / SPEECH_CHUNKS.minChunkSeconds),
+  );
+  if (info.bitsPerSample !== 16 || count < 2) return whole;
+
+  const blockBytes = 2 * info.channels;
+  const totalBlocks = Math.floor(info.dataLength / blockBytes);
+  const hop = Math.max(1, Math.round(info.sampleRate * 0.02)); // 20-ms steps
+  const window = hop * 10; // 200-ms pause window
+  const energyAt = (startBlock: number): number => {
+    let sum = 0;
+    const from = info.dataOffset + startBlock * blockBytes;
+    const to = from + window * blockBytes;
+    for (let o = from; o < to; o += 2) {
+      const v = wav.readInt16LE(o);
+      sum += v * v;
+    }
+    return sum;
+  };
+
+  const cuts: number[] = [];
+  const search = Math.round(SPEECH_CHUNKS.searchSeconds * info.sampleRate);
+  for (let k = 1; k < count; k++) {
+    const ideal = Math.round((k * totalBlocks) / count);
+    const lo = Math.max((cuts.at(-1) ?? 0) + hop, ideal - search);
+    const hi = Math.min(totalBlocks - window - hop, ideal + search);
+    let best = Math.min(Math.max(ideal, lo), Math.max(lo, hi));
+    let bestEnergy = Number.POSITIVE_INFINITY;
+    for (let start = lo; start <= hi; start += hop) {
+      // Prefer the pause closest to the even split when several are equally quiet.
+      const energy = energyAt(start) + Math.abs(start + window / 2 - ideal) * 1e-6;
+      if (energy < bestEnergy) {
+        bestEnergy = energy;
+        best = start + window / 2;
+      }
+    }
+    cuts.push(Math.round(best));
+  }
+
+  const bounds = [0, ...cuts, totalBlocks];
+  const chunks: WavChunk[] = [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const pcm = wav.subarray(
+      info.dataOffset + bounds[i] * blockBytes,
+      info.dataOffset + bounds[i + 1] * blockBytes,
+    );
+    chunks.push({
+      wav: buildPcm16Wav(pcm, info.sampleRate, info.channels),
+      offsetSeconds: bounds[i] / info.sampleRate,
+      durationSeconds: (bounds[i + 1] - bounds[i]) / info.sampleRate,
+    });
+  }
+  return chunks;
+}
+
 // ---------------------------------------------------------------------------
 // Container sniffing (magic bytes) — never trust the client-supplied MIME type alone
 // ---------------------------------------------------------------------------

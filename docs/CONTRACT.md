@@ -117,4 +117,4 @@ Fehler (immer JSON `{ error, code? }`):
 | 429    | Rate-Limit oder schon 2 Videos gleichzeitig in Arbeit                                         |
 | 501    | `ffmpeg` fehlt auf dem Server (`code: FFMPEG_MISSING`)                                        |
 
-Gemessen am 28.11.2026 (Demo-Laptop, WLAN): 9-s-Clip ohne Ton 0,3 s; 11-s-Clip mit Sprache 5,0 s; 60-s-Clip 1080p (45 MB) 22 s; 120 s Ton 44 s. Die Dauer kommt fast ganz aus der Spracherkennung (etwa 0,4 s je Sekunde Ton).
+Gemessen am 28.11.2026 (Demo-Laptop, WLAN): 9-s-Clip ohne Ton 0,3 s; 11-s-Clip mit Sprache 5,0 s; 60-s-Clip 1080p (45 MB) 9,3 s; 120 s Ton 16 s. Die Dauer kommt fast ganz aus der Spracherkennung. Ton ab 24 s wird an Sprechpausen in bis zu 3 Stücke geteilt und parallel transkribiert (Gradium erlaubt uns 3 gleichzeitige Sitzungen; weitere Anfragen warten, statt zu scheitern).
