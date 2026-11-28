@@ -81,6 +81,85 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
 
 export class InputError extends Error {}
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
+  return h.split(':')[0];
+}
+
+/**
+ * The API is a local, single-user service bound to 127.0.0.1 (Vite proxies `/api`). It has no
+ * login, so it must only answer requests that really target the loopback interface: a foreign
+ * `Host` header means DNS rebinding (an external page that resolved its own name to 127.0.0.1).
+ */
+export function isLoopbackHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  return LOOPBACK_HOSTS.has(hostnameOf(hostHeader));
+}
+
+/**
+ * Fail-closed CSRF guard for state-changing requests. Returns an error message or null.
+ * - Browsers send `Sec-Fetch-Site`: only `same-origin` (our own page via the Vite proxy) and
+ *   `none` (user-initiated) are accepted; `cross-site` *and* `same-site` are rejected.
+ * - An `Origin` header, when present, must point at a loopback host.
+ * - The body type must be JSON or a raw video upload. Both force a CORS preflight for any
+ *   cross-origin caller, which this server never approves (no CORS headers are sent).
+ */
+export function checkStateChangingRequest(headers: {
+  'sec-fetch-site'?: string | string[];
+  origin?: string | string[];
+  'content-type'?: string | string[];
+}): string | null {
+  const site = String(headers['sec-fetch-site'] ?? '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  const origin = headers.origin === undefined ? '' : String(headers.origin);
+  if (origin && origin !== 'null') {
+    let originHost = '';
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      return 'Cross-Site-Anfrage blockiert.';
+    }
+    if (!isLoopbackHost(originHost)) return 'Cross-Site-Anfrage blockiert.';
+  } else if (origin === 'null') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  const contentType = baseMimeType(String(headers['content-type'] ?? ''));
+  if (contentType !== 'application/json' && !contentType.startsWith('video/')) {
+    return 'Content-Type application/json erforderlich.';
+  }
+  return null;
+}
+
+/** Detects the real image type from magic bytes (never trust the declared MIME type). */
+export function sniffImageMime(
+  buf: Buffer,
+): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic' | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (
+    buf.length >= 8 &&
+    buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return 'image/png';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buf.toString('ascii', 8, 12).toLowerCase();
+    if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return 'image/heic';
+  }
+  return null;
+}
+
 function shortString(v: unknown, max: number, name: string): string | undefined {
   if (v === undefined || v === null || v === '') return undefined;
   if (typeof v !== 'string') throw new InputError(`${name} muss Text sein.`);

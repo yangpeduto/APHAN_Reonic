@@ -42,9 +42,12 @@ import {
   SECURITY_HEADERS,
   allowRequest,
   baseMimeType,
+  checkStateChangingRequest,
   clientKey,
   dropEmptyTranscriptSegments,
+  isLoopbackHost,
   redactSecrets,
+  sniffImageMime,
   validateAnalyzeBody,
   validateCustomerRequestBody,
   validateCustomerUploadBody,
@@ -156,9 +159,21 @@ export function createApiServer(): http.Server {
       }
       const url = new URL(rawUrl, 'http://127.0.0.1');
 
+      // Local single-user service: refuse DNS-rebinding requests that name a foreign host.
+      if (!isLoopbackHost(req.headers.host)) {
+        sendJson(res, 403, { error: 'Unbekannter Host.' });
+        return;
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+        sendJson(res, 405, { error: 'Methode nicht erlaubt.' });
+        return;
+      }
+
       if (req.method === 'POST') {
-        if (req.headers['sec-fetch-site'] === 'cross-site') {
-          sendJson(res, 403, { error: 'Cross-Site-Anfrage blockiert.' });
+        const csrfError = checkStateChangingRequest(req.headers);
+        if (csrfError) {
+          sendJson(res, 403, { error: csrfError });
           return;
         }
         const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
@@ -438,11 +453,17 @@ export function createApiServer(): http.Server {
         if (buf.length < 16) {
           throw new InputError('Hochgeladenes Bild ist leer oder beschädigt.');
         }
-        const isJpeg = body.mimeType.toLowerCase() === 'image/jpeg';
-        const quality = isJpeg
-          ? estimateJpegQualityFromBuffer(buf)
-          : { sharpness: 80, brightness: 115 };
-        const qualityPassed = quality.sharpness >= 35;
+        const sniffed = sniffImageMime(buf);
+        const declared =
+          body.mimeType.toLowerCase() === 'image/heif' ? 'image/heic' : body.mimeType.toLowerCase();
+        if (!sniffed || sniffed !== declared) {
+          throw new InputError('Datei ist kein gültiges Bild des angegebenen Typs.');
+        }
+        // Only JPEG sharpness can be measured server-side. Other formats are never auto-accepted:
+        // they land as needs_human instead of being marked as verified photo evidence.
+        const isJpeg = sniffed === 'image/jpeg';
+        const quality = isJpeg ? estimateJpegQualityFromBuffer(buf) : undefined;
+        const qualityPassed = Boolean(quality && quality.sharpness >= 35);
         const completed = completeCustomerPhotoUpload(body.token);
         sendJson(res, 200, {
           ok: true,
@@ -451,7 +472,9 @@ export function createApiServer(): http.Server {
           status: qualityPassed ? 'filled' : 'needs_human',
           value: [body.fileName],
           bytes: buf.length,
-          quality: { ...quality, passed: qualityPassed },
+          quality: quality
+            ? { ...quality, passed: qualityPassed }
+            : { passed: false, measured: false },
           evidence: {
             type: 'photo',
             id: `ev-customer-${completed.itemId}`,
@@ -459,7 +482,9 @@ export function createApiServer(): http.Server {
             file: body.fileName,
             observation: qualityPassed
               ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Qualität geprüft).'
-              : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf — manuelle Prüfung nötig.',
+              : quality
+                ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf — manuelle Prüfung nötig.'
+                : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht; Bildqualität serverseitig nicht messbar — manuelle Prüfung nötig.',
           },
         });
         return;

@@ -9,21 +9,39 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Guard against secrets and raw Reonic challenge data
         run: |
-          tracked_bad="$(git ls-files | grep -E '(^\.env$|^\.env\.|\.key$|\.pem$|^data/reonic-challenge/|^data/private/)' | grep -v '^\.env\.example$' || true)"
+          bad_paths='(^|/)\.env$|(^|/)\.env\.|\.key$|\.pem$|\.p12$|\.pfx$|(^|/)id_(rsa|ed25519)|\.(zip|7z|rar|tar|tgz|gz|bz2|xz)$|reonic[-_]?challenge|^data/private/'
+          tracked_bad="$(git ls-files | grep -iE "$bad_paths" | grep -v '\.env\.example$' || true)"
           if [ -n "$tracked_bad" ]; then
-            echo "ERROR: Secret file or protected Reonic challenge data tracked in git: $tracked_bad"
+            echo "ERROR: Secret file, archive or protected Reonic challenge data tracked in git: $tracked_bad"
             exit 1
           fi
-          if grep -rnE '(VITE_[A-Z0-9_]*(KEY|SECRET|PASSWORD|TOKEN)|AIza[0-9A-Za-z_-]{35}|tvly-[0-9A-Za-z_-]{16,})' src/ server/ scripts/ data/ .env.example 2>/dev/null; then
-            echo "ERROR: Never expose API keys via client-side VITE_* variables or hardcoded tokens!"
+          # Every path that ever existed in history, not just the current tree.
+          history_bad="$(git log --all --pretty=format: --name-only | sort -u | grep -iE "$bad_paths" | grep -v '\.env\.example$' || true)"
+          if [ -n "$history_bad" ]; then
+            echo "ERROR: Secret file, archive or Reonic challenge data exists in git history: $history_bad"
             exit 1
           fi
-      - uses: actions/setup-node@v4
+          if git grep -nIE 'VITE_[A-Z0-9_]*(KEY|SECRET|PASSWORD|TOKEN)' -- src server scripts data .env.example; then
+            echo "ERROR: Never expose API keys via client-side VITE_* variables!"
+            exit 1
+          fi
+          key_pattern='(AIza[0-9A-Za-z_-]{35}|tvly-[0-9A-Za-z_-]{16,}|gh[pousr]_[0-9A-Za-z]{36}|sk-[0-9A-Za-z_-]{32,}|gsk_[0-9A-Za-z]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'
+          if git grep -nIE "$key_pattern" -- . ':!package-lock.json' ':!.github/workflows/check.yml'; then
+            echo "ERROR: Hardcoded API key or private key in the repository!"
+            exit 1
+          fi
+          # Secrets that were committed and later deleted are still public once the repo is public.
+          if git log --all -p --no-color -- . ':!package-lock.json' ':!.github/workflows/check.yml' | grep -nE "^\+.*$key_pattern"; then
+            echo "ERROR: An API key or private key exists in git history."
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
