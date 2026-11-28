@@ -12,6 +12,8 @@ Vollständige Umsetzung der Pakete **F1 + F3 + F4 (API) + F5 (Runner)** aus [`do
 3. **`client.ts` (Frontend-SDK für Saschas UI in `src/App.tsx`):**
    - `analyzeVisitViaServer({ visit, schemaId, transcript })` — ruft `/api/analyze` auf und schützt `humanEdited: true` über `mergeProposals()`.
    - `speakBasementWarningViaServer(text)` — **Gradium** TTS Audio-Warnung vor Abfahrt.
+   - `transcribeVoiceNoteViaServer({ audioBlob })` + `voiceNoteToTranscriptSegments(antwort)` — Solo-Sprachnotiz über **Gradium STT** (Gemini nur als abgesicherter Ersatz). Stille oder leere Aufnahmen liefern leeren Text und kein Segment.
+   - `ingestVideoViaServer(file)` — Video (MP4/MOV/WebM) → Standbilder als `photos` + Tonspur als `transcript`-Segmente für `/api/analyze`. Braucht `ffmpeg` auf dem Server. Formate und Fehler: [`docs/CONTRACT.md`](../../docs/CONTRACT.md).
    - `runEvalViaServer()` — **ClickHouse**-gestützter Benchmark über 5 synthetische Begehungen.
 4. **Befehle:**
    - `npm run server` — startet den API-Server auf `http://127.0.0.1:8787` (von Vite unter `/api` geproxyt)
