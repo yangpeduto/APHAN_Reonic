@@ -75,6 +75,15 @@ export type PhotoTriageItem = {
   summary: string;
 };
 
+export type HazardTag =
+  | 'corrugated_fibre_cement_asbestos'
+  | 'old_meter_cabinet_screw_fuses'
+  | 'main_fuse_35a_bottleneck'
+  | 'scaffolding_blocked_conservatory'
+  | 'beaver_tail_tiles'
+  | 'narrow_access_stairs'
+  | 'hp_distance_under_5m';
+
 export type PhotoFactObservation = {
   itemId: string;
   photoId: string;
@@ -83,12 +92,7 @@ export type PhotoFactObservation = {
   box_2d?: BoundingBox2D;
   observation: string;
   closedOrUnreadable?: boolean;
-  hazardTags?: (
-    | 'corrugated_fibre_cement_asbestos'
-    | 'old_meter_cabinet_screw_fuses'
-    | 'narrow_access_stairs'
-    | 'hp_distance_under_5m'
-  )[];
+  hazardTags?: HazardTag[];
 };
 
 export type TranscriptFactObservation = {
@@ -139,8 +143,10 @@ export type PipelineItemResult = {
   partId?: string;
   label: string;
   type: ReonicItemType;
+  required?: boolean;
   value: string[];
   selectedPartIds?: string[];
+  partValues?: Record<string, string[]>;
   status: Status;
   confidence: number;
   evidence: FieldEvidence[];
@@ -160,10 +166,26 @@ export type NormCitation = {
   source: 'tavily-live' | 'curated-fallback';
 };
 
+export type RiskLevel = 'high' | 'medium' | 'low';
+
+export type RiskCategory =
+  | 'meter_cabinet'
+  | 'main_fuse_bottleneck'
+  | 'asbestos_roof'
+  | 'scaffolding'
+  | 'missing_hak'
+  | 'photo_quality'
+  | 'heat_pump'
+  | 'hot_water_conflict'
+  | 'roof_mounting'
+  | 'baseline_ok';
+
 export type RiskRadarItem = {
   id: string;
-  category: 'meter_cabinet' | 'asbestos_roof' | 'missing_hak' | 'heat_pump' | 'hot_water_conflict';
-  severity: 'high' | 'medium';
+  code: string;
+  level: RiskLevel;
+  severity: RiskLevel;
+  category: RiskCategory;
   title: string;
   explanation: string;
   costMinEur: number;
@@ -190,6 +212,7 @@ export type SiteVisitPipelineResult = {
   schemaName: string;
   mode: 'live-gemini' | 'demo-fallback';
   analyzedAt: string;
+  totalDurationMs?: number;
   photoTriage: PhotoTriageItem[];
   items: PipelineItemResult[];
   evidence: GroundedEvidence[];
@@ -206,28 +229,48 @@ export type EvalFieldTypeMetric = {
   accuracy: number;
 };
 
+export type EvalFieldMismatch = {
+  fieldId: string;
+  title: string;
+  type: ReonicItemType;
+  expectedStatus: Status;
+  actualStatus: Status;
+  expectedValue: unknown;
+  actualValue: string[];
+};
+
 export type EvalCaseScore = {
   caseId: string;
   title: string;
   schemaId: string;
+  durationMs: number;
   totalFields: number;
   correctFields: number;
   fieldAccuracy: number;
+  byFieldType: EvalFieldTypeMetric[];
   conflictsExpected: number;
   conflictsDetected: number;
   missingExpected: number;
   hallucinatedOnMissing: number;
   needsHumanExpected: number;
   needsHumanDetected: number;
+  expectedFlags: string[];
+  detectedFlags: string[];
+  matchedFlags: string[];
+  flagRecall: number;
   risksDetected: number;
+  mismatches?: EvalFieldMismatch[];
 };
 
 export type EvalBenchmarkReport = {
   runId: string;
   runAt: string;
+  dataset: 'reonic-ground-truth-tc01-tc05' | 'synthetic-fixtures';
   mode: 'live-gemini' | 'deterministic';
   clickhouseLogged: boolean;
+  totalDurationMs: number;
   overallAccuracy: number;
+  flagRecall: number;
   conflictRecall: number;
   hallucinationRateOnMissing: number;
   byFieldType: EvalFieldTypeMetric[];

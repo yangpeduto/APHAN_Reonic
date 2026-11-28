@@ -2,21 +2,28 @@
  * Small, dependency-free safety layer for the local API server.
  *
  * - Rate limits for routes that cost money (Gemini, Vonage SMS, eval runs).
- * - Input caps so a single request cannot trigger hundreds of model calls.
- * - Generic error responses (details only in the server log).
+ * - Bounded rate-limit buckets so changing client keys cannot exhaust RAM.
+ * - Input caps so a single request cannot trigger hundreds of model calls or TypeError 500s.
+ * - Hardened HTTP response headers & secret-redacted server logs.
  */
 import type http from 'node:http';
 
 export const LIMITS = {
   maxPhotosPerVisit: 40,
   maxPhotoBase64Chars: 8 * 1024 * 1024, // ~6 MB per image
+  maxTotalPhotoBase64Chars: 24 * 1024 * 1024, // ~18 MB total inline base64
+  maxAudioBase64Chars: 6 * 1024 * 1024, // ~4.5 MB audio note
   maxTranscriptSegments: 600,
   maxSegmentChars: 4000,
   maxNoteChars: 2000,
+  maxWarningChars: 500,
+  maxLabelChars: 120,
   maxIdChars: 120,
   allowedImageMime: /^image\/(jpeg|png|webp|heic|heif)$/i,
+  allowedAudioMime: /^audio\/(webm|wav|x-wav|ogg|mp4|mpeg|mp3)$/i,
 };
 
+const MAX_BUCKETS = 4096;
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
 
@@ -29,6 +36,15 @@ export function allowRequest(
 ): boolean {
   const b = buckets.get(key);
   if (!b || b.resetAt <= now) {
+    if (!b && buckets.size >= MAX_BUCKETS) {
+      for (const [k, v] of buckets) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+      if (buckets.size >= MAX_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (oldest !== undefined) buckets.delete(oldest);
+      }
+    }
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }
@@ -45,12 +61,13 @@ export function clientKey(req: http.IncomingMessage): string {
   return req.socket.remoteAddress || 'unknown';
 }
 
-/** Route → [max requests, window ms]. Only routes that cost money or send SMS. */
+/** Route → [max requests, window ms]. Every cost-bearing or state-changing POST route MUST be listed here. */
 export const ROUTE_LIMITS: Record<string, [number, number]> = {
   '/api/analyze': [30, 10 * 60_000],
   '/api/eval/run': [6, 60 * 60_000],
   '/api/customer-request': [10, 60 * 60_000],
   '/api/customer-request/verify': [30, 10 * 60_000],
+  '/api/customer-request/upload': [20, 10 * 60_000],
   '/api/voice-note': [30, 10 * 60_000],
   '/api/voice-warning': [30, 10 * 60_000],
 };
@@ -64,10 +81,21 @@ function shortString(v: unknown, max: number, name: string): string | undefined 
   return v;
 }
 
-/** Validates and trims the /api/analyze body in place. Throws InputError on bad input. */
+function requiredString(v: unknown, max: number, name: string): string {
+  if (typeof v !== 'string' || !v.trim()) {
+    throw new InputError(`${name} ist erforderlich.`);
+  }
+  if (v.length > max) {
+    throw new InputError(`${name} ist zu lang.`);
+  }
+  return v.trim();
+}
+
+/** Validates the /api/analyze body. Throws InputError on bad input. */
 export function validateAnalyzeBody(body: Record<string, unknown>): void {
   shortString(body.visitId, LIMITS.maxIdChars, 'visitId');
   shortString(body.schemaId, LIMITS.maxIdChars, 'schemaId');
+  shortString(body.testCaseId, LIMITS.maxIdChars, 'testCaseId');
   shortString(body.reonicTranscriptFile, LIMITS.maxIdChars, 'reonicTranscriptFile');
   shortString(body.note, LIMITS.maxNoteChars, 'note');
 
@@ -79,17 +107,24 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
   if (photos.length + reonicPhotos.length > LIMITS.maxPhotosPerVisit) {
     throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
   }
-  for (const f of reonicPhotos) shortString(f, LIMITS.maxIdChars, 'reonicPhotoFiles[]');
+  for (const f of reonicPhotos) requiredString(f, LIMITS.maxIdChars, 'reonicPhotoFiles[]');
+
+  let totalBase64 = 0;
   for (const p of photos as Record<string, unknown>[]) {
     if (!p || typeof p !== 'object') throw new InputError('Ungültiges Foto.');
-    shortString(p.id, LIMITS.maxIdChars, 'photo.id');
-    shortString(p.fileName, LIMITS.maxIdChars, 'photo.fileName');
+    requiredString(p.id, LIMITS.maxIdChars, 'photo.id');
+    requiredString(p.fileName, LIMITS.maxIdChars, 'photo.fileName');
+    shortString(p.visualCaptionHint, LIMITS.maxNoteChars, 'photo.visualCaptionHint');
     if (typeof p.mimeType !== 'string' || !LIMITS.allowedImageMime.test(p.mimeType)) {
       throw new InputError('Nur JPEG, PNG, WebP oder HEIC erlaubt.');
     }
     if (p.base64Data !== undefined) {
       if (typeof p.base64Data !== 'string' || p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
         throw new InputError('Foto zu groß (max. ca. 6 MB).');
+      }
+      totalBase64 += p.base64Data.length;
+      if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
+        throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
       }
     }
   }
@@ -101,8 +136,71 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
   }
   for (const s of transcript as Record<string, unknown>[]) {
     if (!s || typeof s !== 'object') throw new InputError('Ungültiges Transkript-Segment.');
-    shortString(s.text, LIMITS.maxSegmentChars, 'segment.text');
+    shortString(s.id, LIMITS.maxIdChars, 'segment.id');
+    requiredString(s.text, LIMITS.maxSegmentChars, 'segment.text');
   }
+}
+
+export function validateVoiceNoteBody(body: Record<string, unknown>): {
+  audioBase64?: string;
+  mimeType?: string;
+  fallbackText?: string;
+} {
+  const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
+  const mimeType = shortString(body.mimeType, 64, 'mimeType');
+  if (mimeType && !LIMITS.allowedAudioMime.test(mimeType)) {
+    throw new InputError('Nicht unterstütztes Audioformat.');
+  }
+  const fallbackText = shortString(body.fallbackText, LIMITS.maxNoteChars, 'fallbackText');
+  return { audioBase64, mimeType, fallbackText };
+}
+
+export function validateVoiceWarningBody(body: Record<string, unknown>): { text?: string } {
+  const text = shortString(body.text, LIMITS.maxWarningChars, 'text');
+  return { text };
+}
+
+export function validateCustomerRequestBody(body: Record<string, unknown>): {
+  visitId: string;
+  itemId: string;
+  itemLabel: string;
+} {
+  const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-demo';
+  const itemId = requiredString(body.itemId, LIMITS.maxIdChars, 'itemId');
+  const itemLabel = requiredString(body.itemLabel, LIMITS.maxLabelChars, 'itemLabel');
+  return { visitId, itemId, itemLabel };
+}
+
+export function validateCustomerVerifyBody(body: Record<string, unknown>): {
+  token: string;
+  code: string;
+} {
+  const token = requiredString(body.token, LIMITS.maxIdChars, 'token');
+  const code = requiredString(body.code, 24, 'code');
+  return { token, code };
+}
+
+export function validateCustomerUploadBody(body: Record<string, unknown>): {
+  token: string;
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+} {
+  const token = requiredString(body.token, LIMITS.maxIdChars, 'token');
+  const fileName = requiredString(body.fileName, LIMITS.maxIdChars, 'fileName');
+  const mimeType = requiredString(body.mimeType, 64, 'mimeType');
+  if (!LIMITS.allowedImageMime.test(mimeType)) {
+    throw new InputError('Nur JPEG, PNG, WebP oder HEIC erlaubt.');
+  }
+  const base64Data = requiredString(body.base64Data, LIMITS.maxPhotoBase64Chars, 'base64Data');
+  return { token, fileName, mimeType, base64Data };
+}
+
+export function redactSecrets(msg: string): string {
+  return msg
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
+    .replace(/tvly-[0-9A-Za-z_-]{10,}/g, '[REDACTED_TAVILY_KEY]')
+    .replace(/(api_key|api_secret|key|password|token)=([^&\s]+)/gi, '$1=[REDACTED]');
 }
 
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -110,4 +208,9 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-store',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
+  'Content-Security-Policy':
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
 };

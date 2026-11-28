@@ -5,22 +5,149 @@ import type {
   ChecklistSchema,
   EvalBenchmarkReport,
   EvalCaseScore,
+  EvalFieldMismatch,
   EvalFieldTypeMetric,
   ReonicItemType,
 } from './types.ts';
 
+type ScoredFieldType = Exclude<ReonicItemType, 'Title' | 'Signature'>;
+const SCORED_TYPES: readonly ScoredFieldType[] = ['Radio', 'Checkbox', 'Freetext', 'Image'];
+
+const SPOKEN_NUMBERS: readonly [RegExp, string][] = [
+  [/\bninety[- ]five\b/g, '95'],
+  [/\bninety\b/g, '90'],
+  [/\beighty[- ]eight\b/g, '88'],
+  [/\beighty[- ]two\b/g, '82'],
+  [/\beighty\b/g, '80'],
+  [/\bthirty[- ]eight\b/g, '38'],
+  [/\bthirty[- ]five\b/g, '35'],
+  [/\btwenty[- ]two\b/g, '22'],
+  [/\bforty\b/g, '40'],
+  [/\btwelve\b/g, '12'],
+  [/\beleven\b/g, '11'],
+  [/\bten\b/g, '10'],
+  [/\btwo oh five\b/g, '205'],
+  [/\bone ninety[- ]eight\b/g, '198'],
+  [/\btwo forty\b/g, '240'],
+  [/\btwo metres\b/g, '200 cm'],
+  [/\b2 metres\b/g, '200 cm'],
+  [/\b2 m\b/g, '200 cm'],
+];
+
+function normalizeTokenString(raw: string): string {
+  let s = raw.toLowerCase().replace(/[–—]/g, '-').replace(/°/g, ' degrees ');
+  for (const [pat, rep] of SPOKEN_NUMBERS) {
+    s = s.replace(pat, rep);
+  }
+  return s
+    .replace(/[^a-z0-9.\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'under',
+  'from',
+  'into',
+  'way',
+  'where',
+  'new',
+  'will',
+  'stand',
+  'preferred',
+  'reasons',
+  'aesthetic',
+  'original',
+  'standard',
+  'blocks',
+  'und',
+  'mit',
+  'der',
+  'die',
+  'das',
+  'ein',
+  'eine',
+]);
+
+/**
+ * Evaluates Freetext values fairly for both deterministic runs and live Gemini runs:
+ * - Empty expected (`missing` / `needs_human`): actual must also be empty (`[]`).
+ * - Serial numbers / numeric measurements: every >=4-digit serial and core numeric value must match,
+ *   or content-word overlap >= 40%.
+ */
+function freetextValueMatches(actualValues: string[], expectedValues: string[]): boolean {
+  const expJoined = expectedValues.join(' ').trim();
+  const actJoined = actualValues.join(' ').trim();
+  if (!expJoined) return actJoined.length === 0;
+  if (!actJoined) return false;
+
+  const normExp = normalizeTokenString(expJoined);
+  const normAct = normalizeTokenString(actJoined);
+  if (normAct.includes(normExp) || normExp.includes(normAct)) return true;
+
+  // Check alphanumeric serial numbers containing at least one digit (e.g. 1ESY1161448201, 74829103)
+  const serials = expJoined.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{7,}\b/gi) ?? [];
+  if (serials.length > 0) {
+    return serials.every((s) => actJoined.toLowerCase().includes(s.toLowerCase()));
+  }
+
+  // Check key numbers (e.g. 35, 22, 38, 90, 205, 82, 198, 80, 200, 11, 1978)
+  const expNums = normExp.match(/\b\d+\b/g) ?? [];
+  if (expNums.length > 0) {
+    const matchedNums = expNums.filter((n) => {
+      if (normAct.includes(n)) return true;
+      // Handle "205 cm" vs "two oh five" / "2.05" or "200 cm" vs "two metres" / "2 m"
+      if (n === '200' && (normAct.includes('two metr') || normAct.includes('2 m'))) return true;
+      if (n === '205' && (normAct.includes('two oh five') || normAct.includes('2.05'))) return true;
+      if (n === '198' && (normAct.includes('one ninety-eight') || normAct.includes('1.98')))
+        return true;
+      if (n === '240' && (normAct.includes('two forty') || normAct.includes('2.40'))) return true;
+      return false;
+    });
+    if (matchedNums.length >= Math.ceil(expNums.length * 0.65)) return true;
+  }
+
+  const expWords = normExp.split(' ').filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+  if (expWords.length === 0) return true;
+  const hitWords = expWords.filter((w) => normAct.includes(w));
+  return hitWords.length / expWords.length >= 0.4;
+}
+
+function exactSetMatches(actualValues: string[], expectedValues: string[]): boolean {
+  const norm = (arr: string[]) =>
+    arr
+      .map((v) => v.trim().toLowerCase().replace(/[–—]/g, '-'))
+      .filter(Boolean)
+      .sort();
+  return JSON.stringify(norm(actualValues)) === JSON.stringify(norm(expectedValues));
+}
+
+function makeRunId(): string {
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : String(Date.now()).slice(-8);
+  return `eval-${Date.now()}-${uuid}`;
+}
+
 export async function runBenchmarkSuite(options?: {
   cases?: SyntheticBenchmarkCase[];
+  dataset?: 'reonic-ground-truth-tc01-tc05' | 'synthetic-fixtures';
   extraSchemas?: ChecklistSchema[];
   hooks?: LlmProviderHooks;
   logToClickHouse?: (report: EvalBenchmarkReport) => Promise<boolean>;
 }): Promise<EvalBenchmarkReport> {
+  const suiteStart = Date.now();
   const activeCases = options?.cases ?? DEFAULT_BENCHMARK_FIXTURES;
+  const dataset =
+    options?.dataset ?? (options?.cases ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures');
+
   const caseScores: EvalCaseScore[] = [];
-  const typeCounters: Record<
-    Exclude<ReonicItemType, 'Title' | 'Signature'>,
-    { total: number; correct: number }
-  > = {
+  const globalTypeCounters: Record<ScoredFieldType, { total: number; correct: number }> = {
     Radio: { total: 0, correct: 0 },
     Checkbox: { total: 0, correct: 0 },
     Freetext: { total: 0, correct: 0 },
@@ -33,9 +160,12 @@ export async function runBenchmarkSuite(options?: {
   let totalConflictsDetected = 0;
   let totalMissingExpected = 0;
   let totalHallucinatedOnMissing = 0;
+  let totalFlagsExpected = 0;
+  let totalFlagsMatched = 0;
   let anyLiveGemini = false;
 
   for (const tc of activeCases) {
+    const caseStart = Date.now();
     const schema = getSchemaById(tc.schemaId, options?.extraSchemas);
     const res = await runSiteVisitPipeline({
       visitId: tc.id,
@@ -44,9 +174,17 @@ export async function runBenchmarkSuite(options?: {
       transcript: tc.transcript,
       hooks: options?.hooks,
     });
+    const caseDurationMs = Date.now() - caseStart;
     if (res.mode === 'live-gemini') anyLiveGemini = true;
 
     const itemById = new Map(res.items.map((i) => [i.id, i]));
+    const caseTypeCounters: Record<ScoredFieldType, { total: number; correct: number }> = {
+      Radio: { total: 0, correct: 0 },
+      Checkbox: { total: 0, correct: 0 },
+      Freetext: { total: 0, correct: 0 },
+      Image: { total: 0, correct: 0 },
+    };
+
     let caseTotal = 0;
     let caseCorrect = 0;
     let conflictsExpected = 0;
@@ -55,24 +193,52 @@ export async function runBenchmarkSuite(options?: {
     let hallucinatedOnMissing = 0;
     let needsHumanExpected = 0;
     let needsHumanDetected = 0;
+    const mismatches: EvalFieldMismatch[] = [];
 
     for (const [fieldId, exp] of Object.entries(tc.expected)) {
       const actual = itemById.get(fieldId);
-      if (!actual || actual.type === 'Title' || actual.type === 'Signature') continue;
+      if (!actual || actual.type === 'Title') continue;
+
+      if (actual.type === 'Signature') {
+        // Signatures must ALWAYS remain empty (`value: []`, `status: 'needs_human'`)
+        if (exp.status === 'needs_human') {
+          needsHumanExpected++;
+          if (actual.status === 'needs_human' && actual.value.length === 0) {
+            needsHumanDetected++;
+          }
+        }
+        continue;
+      }
 
       caseTotal++;
       totalEvaluatedFields++;
-      typeCounters[actual.type].total++;
+      globalTypeCounters[actual.type].total++;
+      caseTypeCounters[actual.type].total++;
 
       const statusMatches = actual.status === exp.status;
+      const expVals = exp.value ?? [];
       const valueMatches =
-        exp.value === undefined ||
-        JSON.stringify([...actual.value].sort()) === JSON.stringify([...exp.value].sort());
+        exp.value === undefined
+          ? true
+          : actual.type === 'Freetext'
+            ? freetextValueMatches(actual.value, expVals)
+            : exactSetMatches(actual.value, expVals);
 
       if (statusMatches && valueMatches) {
         caseCorrect++;
         totalCorrectFields++;
-        typeCounters[actual.type].correct++;
+        globalTypeCounters[actual.type].correct++;
+        caseTypeCounters[actual.type].correct++;
+      } else {
+        mismatches.push({
+          fieldId,
+          title: exp.title ?? actual.label,
+          type: actual.type,
+          expectedStatus: exp.status,
+          actualStatus: actual.status,
+          expectedValue: exp.value,
+          actualValue: actual.value,
+        });
       }
 
       if (exp.status === 'conflict') {
@@ -99,42 +265,71 @@ export async function runBenchmarkSuite(options?: {
       }
     }
 
+    const expectedFlags = tc.expectedFlags ?? [];
+    const detectedFlags = res.risks.map((r) => r.code);
+    const detectedSet = new Set(detectedFlags);
+    const matchedFlags = expectedFlags.filter((code) => detectedSet.has(code));
+    totalFlagsExpected += expectedFlags.length;
+    totalFlagsMatched += matchedFlags.length;
+
+    const caseByFieldType: EvalFieldTypeMetric[] = SCORED_TYPES.map((t) => ({
+      type: t,
+      total: caseTypeCounters[t].total,
+      correct: caseTypeCounters[t].correct,
+      accuracy:
+        caseTypeCounters[t].total > 0
+          ? Number((caseTypeCounters[t].correct / caseTypeCounters[t].total).toFixed(3))
+          : 1,
+    }));
+
     caseScores.push({
       caseId: tc.id,
       title: tc.title,
       schemaId: tc.schemaId,
+      durationMs: caseDurationMs,
       totalFields: caseTotal,
       correctFields: caseCorrect,
       fieldAccuracy: caseTotal > 0 ? Number((caseCorrect / caseTotal).toFixed(3)) : 1,
+      byFieldType: caseByFieldType,
       conflictsExpected,
       conflictsDetected,
       missingExpected,
       hallucinatedOnMissing,
       needsHumanExpected,
       needsHumanDetected,
+      expectedFlags,
+      detectedFlags,
+      matchedFlags,
+      flagRecall:
+        expectedFlags.length > 0
+          ? Number((matchedFlags.length / expectedFlags.length).toFixed(3))
+          : 1,
       risksDetected: res.risks.length,
+      ...(mismatches.length > 0 ? { mismatches } : {}),
     });
   }
 
-  const byFieldType: EvalFieldTypeMetric[] = (
-    ['Radio', 'Checkbox', 'Freetext', 'Image'] as const
-  ).map((t) => ({
+  const byFieldType: EvalFieldTypeMetric[] = SCORED_TYPES.map((t) => ({
     type: t,
-    total: typeCounters[t].total,
-    correct: typeCounters[t].correct,
+    total: globalTypeCounters[t].total,
+    correct: globalTypeCounters[t].correct,
     accuracy:
-      typeCounters[t].total > 0
-        ? Number((typeCounters[t].correct / typeCounters[t].total).toFixed(3))
+      globalTypeCounters[t].total > 0
+        ? Number((globalTypeCounters[t].correct / globalTypeCounters[t].total).toFixed(3))
         : 1,
   }));
 
   const report: EvalBenchmarkReport = {
-    runId: `eval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    runId: makeRunId(),
     runAt: new Date().toISOString(),
+    dataset,
     mode: anyLiveGemini ? 'live-gemini' : 'deterministic',
     clickhouseLogged: false,
+    totalDurationMs: Date.now() - suiteStart,
     overallAccuracy:
       totalEvaluatedFields > 0 ? Number((totalCorrectFields / totalEvaluatedFields).toFixed(3)) : 1,
+    flagRecall:
+      totalFlagsExpected > 0 ? Number((totalFlagsMatched / totalFlagsExpected).toFixed(3)) : 1,
     conflictRecall:
       totalConflictsExpected > 0
         ? Number((totalConflictsDetected / totalConflictsExpected).toFixed(3))

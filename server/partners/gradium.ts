@@ -4,6 +4,19 @@ import path from 'node:path';
 import { getServerConfig } from '../env.ts';
 import { generateGeminiJson } from './gemini.ts';
 
+function enforceWavCacheCap(cacheDir: string, maxEntries = 200): void {
+  try {
+    const entries = fs.readdirSync(cacheDir);
+    if (entries.length <= maxEntries) return;
+    for (const f of entries.slice(0, entries.length - maxEntries)) {
+      const p = path.resolve(cacheDir, f);
+      if (p.startsWith(cacheDir + path.sep)) fs.unlinkSync(p);
+    }
+  } catch {
+    // Non-critical cache housekeeping
+  }
+}
+
 function buildDemoWav(): Buffer {
   const sampleRate = 8000;
   const samples = Math.floor(sampleRate * 0.5);
@@ -41,7 +54,7 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
   cached: boolean;
 }> {
   const cfg = getServerConfig();
-  const text = rawText.trim().slice(0, 400);
+  const text = (typeof rawText === 'string' ? rawText : '').trim().slice(0, 400);
   if (!cfg.gradiumKey || !text) {
     return {
       audioBase64: buildDemoWav().toString('base64'),
@@ -51,14 +64,14 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
     };
   }
 
-  const cacheDir = path.join(process.cwd(), '.cache', 'gradium');
+  const cacheDir = path.resolve(process.cwd(), '.cache', 'gradium');
   fs.mkdirSync(cacheDir, { recursive: true });
   const hash = crypto
     .createHash('sha256')
     .update(`${cfg.gradiumVoiceId}:${text}`)
     .digest('hex')
     .slice(0, 28);
-  const cacheFile = path.join(cacheDir, `${hash}.wav`);
+  const cacheFile = path.resolve(cacheDir, `${hash}.wav`);
   if (fs.existsSync(cacheFile)) {
     return {
       audioBase64: fs.readFileSync(cacheFile).toString('base64'),
@@ -74,7 +87,8 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
       'Content-Type': 'application/json',
       'x-api-key': cfg.gradiumKey,
     },
-    signal: AbortSignal.timeout(20000),
+    redirect: 'error',
+    signal: AbortSignal.timeout(18000),
     body: JSON.stringify({
       text,
       voice_id: cfg.gradiumVoiceId,
@@ -84,10 +98,11 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
   });
 
   if (!res.ok) {
-    throw new Error(`Gradium HTTP ${res.status}: ${(await res.text()).slice(0, 140)}`);
+    throw new Error(`Gradium HTTP ${res.status}`);
   }
 
   const buf = Buffer.from(await res.arrayBuffer());
+  enforceWavCacheCap(cacheDir, 200);
   fs.writeFileSync(cacheFile, buf);
   return {
     audioBase64: buf.toString('base64'),
@@ -99,7 +114,6 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
 
 /**
  * F4: Solo voice note transcription (§ 201 StGB safe — consultant's own short voice memo).
- * Tries Gradium STT first if available, falls back cleanly to Gemini multimodal audio or demo text.
  */
 export async function transcribeSoloVoiceNote(params: {
   audioBase64?: string;
@@ -107,10 +121,11 @@ export async function transcribeSoloVoiceNote(params: {
   fallbackText?: string;
 }): Promise<{ text: string; mode: 'live-gradium' | 'live-gemini-audio' | 'demo-note' }> {
   const cfg = getServerConfig();
+  const fallback = typeof params.fallbackText === 'string' ? params.fallbackText.trim() : '';
   if (!params.audioBase64) {
     return {
       text:
-        params.fallbackText?.trim() ||
+        fallback ||
         'Zählerschrank im Keller auf alter Holztafel, Hausanschlusskasten noch verplombt.',
       mode: 'demo-note',
     };
@@ -129,13 +144,14 @@ export async function transcribeSoloVoiceNote(params: {
         },
         { text: 'Transcribe verbatim.' },
       ],
-      timeoutMs: 20000,
+      thinkingLevel: 'MINIMAL',
+      timeoutMs: 18000,
     });
-    return { text: out.data.transcript.trim(), mode: 'live-gemini-audio' };
+    return { text: String(out.data?.transcript ?? '').trim(), mode: 'live-gemini-audio' };
   }
 
   return {
-    text: params.fallbackText?.trim() || 'Sprachnotiz lokal übernommen.',
+    text: fallback || 'Sprachnotiz lokal übernommen.',
     mode: 'demo-note',
   };
 }

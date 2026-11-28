@@ -1,49 +1,72 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { runSiteVisitPipeline } from '../src/pipeline/analyze.ts';
 import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { getServerConfig } from './env.ts';
 import { createLiveServerHooks } from './gemini-hooks.ts';
 import {
-  listOfficialReonicPhotos,
-  loadAllServerSchemas,
-  loadOfficialReonicPhotoSubset,
-  loadOfficialReonicTranscript,
-  resolveServerSchema,
-} from './reonic-loader.ts';
-import {
   fetchRecentEvalRunsFromClickHouse,
   logEvalReportToClickHouse,
   logVisitSummaryToClickHouse,
 } from './partners/clickhouse.ts';
 import { synthesizeBasementWarning, transcribeSoloVoiceNote } from './partners/gradium.ts';
-import { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA } from './partners/vonage.ts';
+import {
+  completeCustomerPhotoUpload,
+  createCustomerMissingItemRequest,
+  verifyCustomerFollowUp2FA,
+} from './partners/vonage.ts';
+import {
+  listOfficialReonicPhotos,
+  loadAllServerSchemas,
+  loadOfficialReonicPhotoSubset,
+  loadOfficialReonicTranscript,
+  resolveSafeOfficialReonicPhotoPath,
+  resolveServerSchema,
+} from './reonic-loader.ts';
 import {
   InputError,
   ROUTE_LIMITS,
   SECURITY_HEADERS,
   allowRequest,
   clientKey,
+  redactSecrets,
   validateAnalyzeBody,
+  validateCustomerRequestBody,
+  validateCustomerUploadBody,
+  validateCustomerVerifyBody,
+  validateVoiceNoteBody,
+  validateVoiceWarningBody,
 } from './security.ts';
+import { loadGroundTruthTestCases, resolveSafeTestCasePhotoPath } from './test-case-loader.ts';
 
 const PORT = Number(process.env.API_PORT || 8787);
 
-async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 25 * 1024 * 1024): Promise<T> {
+async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 64 * 1024): Promise<T> {
+  const declaredLen = Number(req.headers['content-length'] ?? 0);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    req.destroy();
+    throw new InputError(`Anfrage zu groß (max. ${Math.round(maxBytes / 1024)} KB).`);
+  }
+
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
-      throw new InputError('Anfrage zu groß (max. 25 MB).');
+      req.destroy();
+      throw new InputError(`Anfrage zu groß (max. ${Math.round(maxBytes / 1024)} KB).`);
     }
     chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw.trim()) return {} as T;
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(raw, (k, v) =>
+      k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v,
+    );
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new InputError('JSON-Objekt erwartet.');
     }
@@ -63,15 +86,46 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body);
 }
 
-export function createApiServer(): http.Server {
-  return http.createServer(async (req, res) => {
-    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+function sendImageFile(res: http.ServerResponse, fullPath: string): void {
+  const ext = path.extname(fullPath).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  const buf = fs.readFileSync(fullPath);
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Content-Length': String(buf.length),
+    ...SECURITY_HEADERS,
+    'Cache-Control': 'private, max-age=300',
+  });
+  res.end(buf);
+}
 
+export function createApiServer(): http.Server {
+  const server = http.createServer(async (req, res) => {
     try {
-      const limit = req.method === 'POST' ? ROUTE_LIMITS[url.pathname] : undefined;
-      if (limit && !allowRequest(`${url.pathname}|${clientKey(req)}`, limit[0], limit[1])) {
-        sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+      const rawUrl = req.url || '/';
+      if (!rawUrl.startsWith('/')) {
+        sendJson(res, 400, { error: 'Ungültige Anfrage-URL.' });
         return;
+      }
+      const url = new URL(rawUrl, 'http://127.0.0.1');
+
+      if (req.method === 'POST') {
+        if (req.headers['sec-fetch-site'] === 'cross-site') {
+          sendJson(res, 403, { error: 'Cross-Site-Anfrage blockiert.' });
+          return;
+        }
+        const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
+          ? ROUTE_LIMITS[url.pathname]
+          : undefined;
+        if (limit && !allowRequest(`${url.pathname}|${clientKey(req)}`, limit[0], limit[1])) {
+          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+          return;
+        }
+      } else if (req.method === 'GET' && url.pathname === '/api/eval/history') {
+        if (!allowRequest(`GET:/api/eval/history|${clientKey(req)}`, 30, 10 * 60_000)) {
+          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+          return;
+        }
       }
 
       if (req.method === 'GET' && url.pathname === '/api/health') {
@@ -109,22 +163,82 @@ export function createApiServer(): http.Server {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/test-cases') {
+        const cases = loadGroundTruthTestCases();
+        sendJson(res, 200, {
+          cases: cases.map((tc) => ({
+            id: tc.id,
+            title: tc.title,
+            schemaId: tc.schemaId,
+            photoCount: tc.photos.length,
+            photos: tc.photos.map((p) => ({
+              id: p.id,
+              fileName: p.fileName,
+              url: `/api/test-case-photo/${encodeURIComponent(tc.id)}/${encodeURIComponent(p.fileName)}`,
+            })),
+            transcriptSegments: tc.transcript.length,
+            expectedFlags: tc.expectedFlags ?? [],
+          })),
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname.startsWith('/api/test-case-photo/')) {
+        const parts = url.pathname.slice('/api/test-case-photo/'.length).split('/');
+        if (parts.length !== 2) {
+          sendJson(res, 404, { error: 'Foto nicht gefunden.' });
+          return;
+        }
+        const safePath = resolveSafeTestCasePhotoPath(
+          decodeURIComponent(parts[0]),
+          decodeURIComponent(parts[1]),
+        );
+        if (!safePath) {
+          sendJson(res, 404, { error: 'Foto nicht gefunden.' });
+          return;
+        }
+        sendImageFile(res, safePath);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname.startsWith('/api/reonic-photo/')) {
+        const rawFile = decodeURIComponent(url.pathname.slice('/api/reonic-photo/'.length));
+        const safePath = resolveSafeOfficialReonicPhotoPath(rawFile);
+        if (!safePath) {
+          sendJson(res, 404, { error: 'Foto nicht gefunden.' });
+          return;
+        }
+        sendImageFile(res, safePath);
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/analyze') {
         const body = await readJsonBody<{
           visitId?: string;
           schemaId?: string;
+          testCaseId?: string;
+          useCache?: boolean;
           photos?: InputPhoto[];
           reonicPhotoFiles?: string[];
           reonicTranscriptFile?: string;
           transcript?: InputTranscriptSegment[];
           note?: string;
-        }>(req);
+        }>(req, 25 * 1024 * 1024);
         validateAnalyzeBody(body as Record<string, unknown>);
+
+        const matchedTestCase = body.testCaseId
+          ? loadGroundTruthTestCases().find(
+              (c) =>
+                c.id === body.testCaseId ||
+                c.id.toLowerCase().startsWith(`${body.testCaseId!.toLowerCase()}-`),
+            )
+          : undefined;
 
         const loadedTranscript = body.reonicTranscriptFile
           ? (loadOfficialReonicTranscript(body.reonicTranscriptFile)?.segments ?? [])
           : [];
         const transcript: InputTranscriptSegment[] = [
+          ...(matchedTestCase ? matchedTestCase.transcript : []),
           ...loadedTranscript,
           ...(body.transcript ?? []),
         ];
@@ -141,16 +255,21 @@ export function createApiServer(): http.Server {
         const loadedPhotos = body.reonicPhotoFiles?.length
           ? loadOfficialReonicPhotoSubset(body.reonicPhotoFiles)
           : [];
-        const schema = resolveServerSchema(body.schemaId);
+        const schema = resolveServerSchema(body.schemaId ?? matchedTestCase?.schemaId);
         const result = await runSiteVisitPipeline({
-          visitId: body.visitId || `visit-${Date.now()}`,
+          visitId: body.visitId || matchedTestCase?.id || `visit-${Date.now()}`,
           schema,
-          photos: [...loadedPhotos, ...(body.photos ?? [])],
+          photos: [
+            ...(matchedTestCase ? matchedTestCase.photos : []),
+            ...loadedPhotos,
+            ...(body.photos ?? []),
+          ],
           transcript,
-          hooks: createLiveServerHooks(),
+          hooks: createLiveServerHooks({ useCache: body.useCache }),
         });
 
-        await logVisitSummaryToClickHouse({
+        // Fire-and-forget ClickHouse telemetry so cold Cloud wakeups NEVER stall stage response!
+        void logVisitSummaryToClickHouse({
           visitId: result.visitId,
           schemaId: result.schemaId,
           mode: result.mode,
@@ -161,25 +280,23 @@ export function createApiServer(): http.Server {
           needsHumanCount: result.items.filter((i) => i.status === 'needs_human').length,
           riskMinEur: result.totalRiskMinEur,
           riskMaxEur: result.totalRiskMaxEur,
-        });
+        }).catch(() => {});
 
         sendJson(res, 200, result);
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/voice-note') {
-        const body = await readJsonBody<{
-          audioBase64?: string;
-          mimeType?: string;
-          fallbackText?: string;
-        }>(req);
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
+        const body = validateVoiceNoteBody(rawBody);
         const out = await transcribeSoloVoiceNote(body);
         sendJson(res, 200, out);
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/voice-warning') {
-        const body = await readJsonBody<{ text?: string }>(req);
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
+        const body = validateVoiceWarningBody(rawBody);
         const out = await synthesizeBasementWarning(
           body.text || 'Achtung vor Abfahrt: Foto vom Hausanschlusskasten fehlt noch.',
         );
@@ -188,20 +305,9 @@ export function createApiServer(): http.Server {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/customer-request') {
-        const body = await readJsonBody<{
-          visitId?: string;
-          itemId?: string;
-          itemLabel?: string;
-        }>(req);
-        if (!body.itemId || !body.itemLabel) {
-          sendJson(res, 400, { error: 'itemId und itemLabel erforderlich.' });
-          return;
-        }
-        const ticket = await createCustomerMissingItemRequest({
-          visitId: body.visitId || 'visit-demo',
-          itemId: body.itemId,
-          itemLabel: body.itemLabel,
-        });
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
+        const body = validateCustomerRequestBody(rawBody);
+        const ticket = await createCustomerMissingItemRequest(body);
         sendJson(res, 200, {
           token: ticket.token,
           visitId: ticket.visitId,
@@ -214,19 +320,51 @@ export function createApiServer(): http.Server {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/customer-request/verify') {
-        const body = await readJsonBody<{ token?: string; code?: string }>(req);
-        if (!body.token || !body.code) {
-          sendJson(res, 400, { error: 'token und code erforderlich.' });
-          return;
-        }
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
+        const body = validateCustomerVerifyBody(rawBody);
         const verified = verifyCustomerFollowUp2FA(body.token, body.code);
         sendJson(res, 200, { ok: true, itemId: verified.itemId, verified: verified.verified });
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/customer-request/upload') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 10 * 1024 * 1024);
+        const body = validateCustomerUploadBody(rawBody);
+        const completed = completeCustomerPhotoUpload(body.token);
+        sendJson(res, 200, {
+          ok: true,
+          visitId: completed.visitId,
+          itemId: completed.itemId,
+          status: 'filled',
+          value: [body.fileName],
+          evidence: {
+            type: 'photo',
+            id: `ev-customer-${completed.itemId}`,
+            photoId: `customer-${Date.now()}`,
+            file: body.fileName,
+            observation: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht.',
+          },
+        });
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/eval/run') {
+        const rawBody = await readJsonBody<{
+          mode?: 'live' | 'deterministic';
+          useCache?: boolean;
+        }>(req, 32 * 1024);
+        const extraSchemas = loadAllServerSchemas();
+        const groundTruthCases = loadGroundTruthTestCases();
+        const forceDeterministic = rawBody.mode === 'deterministic';
+        const liveHooks = createLiveServerHooks({ useCache: rawBody.useCache });
+        const hooks = forceDeterministic ? { lookupNorm: liveHooks.lookupNorm } : liveHooks;
+
         const report = await runBenchmarkSuite({
-          hooks: { lookupNorm: createLiveServerHooks().lookupNorm },
+          cases: groundTruthCases.length > 0 ? groundTruthCases : undefined,
+          dataset:
+            groundTruthCases.length > 0 ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures',
+          extraSchemas,
+          hooks,
           logToClickHouse: logEvalReportToClickHouse,
         });
         sendJson(res, 200, report);
@@ -239,7 +377,7 @@ export function createApiServer(): http.Server {
         return;
       }
 
-      sendJson(res, 404, { error: `Route nicht gefunden: ${req.method} ${url.pathname}` });
+      sendJson(res, 404, { error: 'Route nicht gefunden.' });
     } catch (e) {
       if (e instanceof InputError) {
         sendJson(res, 400, { error: e.message });
@@ -249,10 +387,16 @@ export function createApiServer(): http.Server {
         sendJson(res, 400, { error: (e as Error).message });
         return;
       }
-      console.error(`[api] ${req.method} ${url.pathname} failed:`, e);
+      const safeMsg = redactSecrets(e instanceof Error ? e.message : String(e));
+      console.error(`[api] ${req.method} request failed: ${safeMsg}`);
       sendJson(res, 500, { error: 'Interner Fehler. Details im Server-Log.' });
     }
   });
+
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 45_000;
+  server.keepAliveTimeout = 5_000;
+  return server;
 }
 
 if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/')}`) {

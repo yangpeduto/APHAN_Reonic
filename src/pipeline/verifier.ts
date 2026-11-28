@@ -10,6 +10,7 @@ function normalizeForQuoteMatch(text: string): string {
   return text
     .toLowerCase()
     .replace(/[„“”"‚‘’']/g, '')
+    .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -37,8 +38,10 @@ export function matchAllowedOptions(
   if (!allowedOptions || allowedOptions.length === 0) return null;
   const matched: string[] = [];
   for (const val of proposedValues) {
-    const clean = val.trim().toLowerCase();
-    const exact = allowedOptions.find((opt) => opt.toLowerCase() === clean);
+    const clean = val.trim().toLowerCase().replace(/[–—]/g, '-');
+    const exact = allowedOptions.find(
+      (opt) => opt.trim().toLowerCase().replace(/[–—]/g, '-') === clean,
+    );
     if (exact) {
       if (!matched.includes(exact)) matched.push(exact);
       continue;
@@ -53,10 +56,20 @@ function mapSelectedPartIds(item: ChecklistItemSchema, values: string[]): string
   if (!item.optionParts || item.optionParts.length === 0) return undefined;
   const ids: string[] = [];
   for (const v of values) {
-    const found = item.optionParts.find((p) => p.text.toLowerCase() === v.toLowerCase());
+    const clean = v.trim().toLowerCase().replace(/[–—]/g, '-');
+    const found = item.optionParts.find(
+      (p) => p.text.trim().toLowerCase().replace(/[–—]/g, '-') === clean,
+    );
     if (found) ids.push(found.id);
   }
   return ids;
+}
+
+function isUncertainOptionValue(values: string[]): boolean {
+  return (
+    values.length === 1 &&
+    /^(not sure|nicht sicher|unsure|unbekannt|unklar)$/i.test(values[0].trim())
+  );
 }
 
 function toInlineFieldEvidence(ev: GroundedEvidence): FieldEvidence | null {
@@ -87,9 +100,10 @@ function toInlineFieldEvidence(ev: GroundedEvidence): FieldEvidence | null {
 
 /**
  * Deterministic Code Guardrail:
- * 1. Signature items ALWAYS remain empty (`value: []`, `status: 'missing'`).
- * 2. Missing items ALWAYS have `value: []` (0% hallucination).
- * 3. Radio/Checkbox values MUST match allowed options, else degrade to `needs_human` (never guess!).
+ * 1. Signature items ALWAYS remain empty (`value: []`, `status: 'needs_human'`).
+ * 2. Missing items ALWAYS have `value: []` (0% hallucination), while preserving explanatory context evidence if any.
+ * 3. Radio/Checkbox values MUST match allowed options, else degrade to `needs_human` with `value: []` (never guess!).
+ *    If a valid option is "Not sure" / "Nicht sicher", status is set to `needs_human` with that option retained.
  * 4. Filled/conflict items MUST carry verified inline `evidence` (`photo`+`box_2d` or `transcript`+verbatim quote).
  */
 export function enforceItemGuardrails(
@@ -102,11 +116,12 @@ export function enforceItemGuardrails(
       ...draft,
       value: [],
       selectedPartIds: undefined,
-      status: 'missing',
+      partValues: undefined,
+      status: 'needs_human',
       confidence: 0,
       evidence: [],
       evidenceIds: [],
-      note: 'Unterschriften werden niemals automatisch durch KI gesetzt.',
+      note: 'Unterschriften bleiben grundsätzlich leer und müssen vor Ort manuell geleistet werden.',
     };
   }
 
@@ -127,13 +142,32 @@ export function enforceItemGuardrails(
       ...draft,
       value: [],
       selectedPartIds: undefined,
-      evidence: [],
-      evidenceIds: [],
+      evidence: inlineEvidence,
+      evidenceIds: validEvidenceIds,
       confidence: 0,
     };
   }
 
   if (draft.status === 'needs_human') {
+    if (item.type === 'Image') {
+      return {
+        ...draft,
+        evidence: inlineEvidence,
+        evidenceIds: validEvidenceIds,
+      };
+    }
+    if ((item.type === 'Radio' || item.type === 'Checkbox') && draft.value.length > 0) {
+      const validated = matchAllowedOptions(draft.value, item.options, item.type === 'Radio');
+      if (validated) {
+        return {
+          ...draft,
+          value: validated,
+          selectedPartIds: mapSelectedPartIds(item, validated),
+          evidence: inlineEvidence,
+          evidenceIds: validEvidenceIds,
+        };
+      }
+    }
     return {
       ...draft,
       value: [],
@@ -170,8 +204,11 @@ export function enforceItemGuardrails(
         note: `Vorschlag (${draft.value.join(', ') || 'leer'}) entspricht keiner erlaubten Auswahloption — bitte manuell prüfen.`,
       };
     }
+    const status =
+      draft.status === 'filled' && isUncertainOptionValue(validated) ? 'needs_human' : draft.status;
     return {
       ...draft,
+      status,
       value: validated,
       selectedPartIds: mapSelectedPartIds(item, validated),
       evidence: inlineEvidence,
