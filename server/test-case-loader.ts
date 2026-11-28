@@ -4,6 +4,7 @@ import type { Status } from '../src/domain.ts';
 import type { SyntheticBenchmarkCase } from '../src/pipeline/fixtures.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { formatSeconds } from './reonic-loader.ts';
+import { isContainedRegularFile } from './safe-cache.ts';
 
 /**
  * Pure-JS JPEG SOF0/SOF2 parser: extracts image dimensions directly from JPEG header bytes
@@ -54,6 +55,14 @@ export function estimateJpegQualityFromBuffer(buf: Buffer): {
   return { sharpness: 78, brightness: 115 };
 }
 
+function isRealDirectory(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 type RawExpectedFile = {
   caseId: string;
   title: string;
@@ -81,7 +90,7 @@ type RawExpectedFile = {
  */
 export function listGroundTruthCaseDirs(rootDir = process.cwd()): string[] {
   const baseDir = path.resolve(rootDir, 'data', 'test-cases');
-  if (!fs.existsSync(baseDir) || !fs.statSync(baseDir).isDirectory()) return [];
+  if (!isRealDirectory(baseDir)) return [];
   return fs
     .readdirSync(baseDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && /^TC-\d{2}-[a-z0-9-]+$/i.test(d.name))
@@ -102,7 +111,7 @@ export function resolveSafeTestCasePhotoPath(
   if (!validCaseDir) return null;
 
   const photosDir = path.resolve(baseDir, validCaseDir, 'photos');
-  if (!photosDir.startsWith(baseDir + path.sep) || !fs.existsSync(photosDir)) return null;
+  if (!photosDir.startsWith(baseDir + path.sep) || !isRealDirectory(photosDir)) return null;
 
   const availableFiles = fs
     .readdirSync(photosDir)
@@ -112,16 +121,56 @@ export function resolveSafeTestCasePhotoPath(
   if (!diskFile) return null;
 
   const full = path.resolve(photosDir, diskFile);
-  if (!full.startsWith(photosDir + path.sep) || !fs.statSync(full).isFile()) return null;
+  if (!full.startsWith(photosDir + path.sep) || !isContainedRegularFile(full, baseDir)) return null;
   return full;
 }
 
+const loadedCasesCache = new Map<string, { signature: string; cases: SyntheticBenchmarkCase[] }>();
+
+function mtimeOf(p: string): number {
+  try {
+    return fs.lstatSync(p).mtimeMs;
+  } catch {
+    return -1;
+  }
+}
+
+/**
+ * Cached view of the ground-truth cases: the 46 photos are read and base64-encoded once and
+ * reused until a case directory, its JSON files or its photo folder change on disk. Keeps
+ * `GET /api/test-cases` from blocking the event loop with synchronous file reads per request.
+ */
 export function loadGroundTruthTestCases(
   rootDir = process.cwd(),
   schemaId = 'reonic-official-h360-offer',
 ): SyntheticBenchmarkCase[] {
   const baseDir = path.resolve(rootDir, 'data', 'test-cases');
   const dirs = listGroundTruthCaseDirs(rootDir);
+  const signature = dirs
+    .map((d) => {
+      const caseDir = path.resolve(baseDir, d);
+      return [
+        d,
+        mtimeOf(caseDir),
+        mtimeOf(path.resolve(caseDir, 'expected.json')),
+        mtimeOf(path.resolve(caseDir, 'transcript.json')),
+        mtimeOf(path.resolve(caseDir, 'photos')),
+      ].join(':');
+    })
+    .join('|');
+  const cacheKey = `${baseDir}|${schemaId}`;
+  const hit = loadedCasesCache.get(cacheKey);
+  if (hit && hit.signature === signature) return hit.cases;
+  const cases = readGroundTruthTestCases(baseDir, dirs, schemaId);
+  loadedCasesCache.set(cacheKey, { signature, cases });
+  return cases;
+}
+
+function readGroundTruthTestCases(
+  baseDir: string,
+  dirs: string[],
+  schemaId: string,
+): SyntheticBenchmarkCase[] {
   const out: SyntheticBenchmarkCase[] = [];
 
   for (const dirName of dirs) {
@@ -132,7 +181,12 @@ export function loadGroundTruthTestCases(
     const transcriptPath = path.resolve(caseDir, 'transcript.json');
     const photosDir = path.resolve(caseDir, 'photos');
 
-    if (!fs.existsSync(expectedPath) || !fs.existsSync(transcriptPath)) continue;
+    if (
+      !isContainedRegularFile(expectedPath, baseDir) ||
+      !isContainedRegularFile(transcriptPath, baseDir)
+    ) {
+      continue;
+    }
 
     const rawExpected = JSON.parse(fs.readFileSync(expectedPath, 'utf8')) as RawExpectedFile;
     const rawTranscript = JSON.parse(fs.readFileSync(transcriptPath, 'utf8')) as {
@@ -149,14 +203,16 @@ export function loadGroundTruthTestCases(
     }));
 
     const photos: InputPhoto[] = [];
-    if (fs.existsSync(photosDir) && fs.statSync(photosDir).isDirectory()) {
+    if (isRealDirectory(photosDir)) {
       const photoFiles = fs
         .readdirSync(photosDir)
         .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('.'))
         .sort();
       for (const f of photoFiles) {
         const full = path.resolve(photosDir, f);
-        if (!full.startsWith(photosDir + path.sep) || !fs.statSync(full).isFile()) continue;
+        if (!full.startsWith(photosDir + path.sep) || !isContainedRegularFile(full, baseDir)) {
+          continue;
+        }
         const buf = fs.readFileSync(full);
         const ext = path.extname(f).toLowerCase();
         const mimeType =

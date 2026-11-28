@@ -25,19 +25,18 @@ const MAX_VERIFY_ATTEMPTS = 5;
 const MAX_REQUESTS_PER_VISIT = 3;
 const MAX_TICKETS = 1000;
 const MAX_VISIT_COUNTERS = 2000;
+/** Global cap on real SMS per hour — independent of the caller-chosen visitId. */
+const MAX_LIVE_SMS_PER_HOUR = 10;
 
 const requestsPerVisit = new Map<string, { count: number; resetAt: number }>();
 const tickets = new Map<string, CustomerFollowUpTicket>();
+let liveSmsWindow = { count: 0, resetAt: 0 };
 
 function sweepState(now = Date.now()): void {
   for (const [tok, t] of tickets) {
     if (now - Date.parse(t.createdAt) > TICKET_TTL_MS || t.completed) {
       tickets.delete(tok);
     }
-  }
-  if (tickets.size >= MAX_TICKETS) {
-    const oldest = tickets.keys().next().value;
-    if (oldest !== undefined) tickets.delete(oldest);
   }
   if (requestsPerVisit.size >= MAX_VISIT_COUNTERS) {
     for (const [k, v] of requestsPerVisit) {
@@ -62,6 +61,11 @@ export async function createCustomerMissingItemRequest(params: {
 }): Promise<CustomerFollowUpTicket> {
   const now = Date.now();
   sweepState(now);
+  // Live tickets are never evicted to make room: a flood of new requests must not invalidate
+  // a homeowner's pending 2FA code. Instead new requests wait until old ones expire.
+  if (tickets.size >= MAX_TICKETS) {
+    throw new FollowUpError('Zu viele offene Kundenanfragen. Bitte später erneut versuchen.');
+  }
 
   const cfg = getServerConfig();
   const safeVisitId = params.visitId.trim().slice(0, 120) || 'visit-demo';
@@ -85,9 +89,18 @@ export async function createCustomerMissingItemRequest(params: {
   let deliveryMode: CustomerFollowUpTicket['deliveryMode'] = 'demo-outbox';
   let targetMasked = 'demo-outbox (Code 000000)';
 
-  if (cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo) {
+  if (liveSmsWindow.resetAt <= now) liveSmsWindow = { count: 0, resetAt: now + 60 * 60_000 };
+  const liveSmsConfigured = Boolean(cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo);
+  if (liveSmsConfigured && liveSmsWindow.count >= MAX_LIVE_SMS_PER_HOUR) {
+    throw new FollowUpError(
+      'SMS-Kontingent für diese Stunde erschöpft. Bitte später erneut senden.',
+    );
+  }
+
+  if (liveSmsConfigured && cfg.smsRedirectTo) {
     const cleanPhone = cfg.smsRedirectTo.replace(/[^\d]/g, '');
     if (/^(49|43|41)\d{6,14}$/.test(cleanPhone)) {
+      liveSmsWindow.count += 1;
       const candidateCode = String(crypto.randomInt(100000, 1_000_000));
       const text = `[APHAN Reonic Demo] Bitte Foto nachreichen (${safeLabel}). 2FA-Code: ${candidateCode}`;
       const res = await fetch('https://rest.nexmo.com/sms/json', {
@@ -125,6 +138,13 @@ export async function createCustomerMissingItemRequest(params: {
   };
   tickets.set(token, ticket);
   return ticket;
+}
+
+/** Test helper: clears tickets, per-visit counters and the live SMS budget. */
+export function resetFollowUpState(): void {
+  tickets.clear();
+  requestsPerVisit.clear();
+  liveSmsWindow = { count: 0, resetAt: 0 };
 }
 
 export function verifyCustomerFollowUp2FA(token: string, code: string): CustomerFollowUpTicket {

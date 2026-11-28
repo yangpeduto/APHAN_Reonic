@@ -1229,6 +1229,26 @@ function selectPrimaryTranscriptFact(
  * - Step 4: Cross-Check + Deterministic Schema Verifier (`filled | missing | conflict | needs_human`)
  * - Step 5: Euro Risk Radar + Parallel Tavily Norm Citations
  */
+/**
+ * Every photo needs its own id: triage, facts and evidence are joined by `photoId`, so two
+ * uploads sharing an id (e.g. `IMG_0001` twice) could let facts of a failed photo pass the
+ * quality gate of the other one. Later duplicates get a stable `~2`, `~3` … suffix.
+ */
+export function withUniquePhotoIds(photos: InputPhoto[]): InputPhoto[] {
+  const seen = new Set<string>();
+  return photos.map((p) => {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      return p;
+    }
+    let n = 2;
+    while (seen.has(`${p.id}~${n}`)) n += 1;
+    const id = `${p.id}~${n}`;
+    seen.add(id);
+    return { ...p, id };
+  });
+}
+
 export async function runSiteVisitPipeline(params: {
   visitId: string;
   schema?: ChecklistSchema;
@@ -1244,6 +1264,7 @@ export async function runSiteVisitPipeline(params: {
     transcript: params.transcript.filter(
       (s) => typeof s.text === 'string' && s.text.trim().length > 0,
     ),
+    photos: withUniquePhotoIds(params.photos),
   };
   const pipelineStart = Date.now();
   const schema = params.schema ?? getSchemaById(params.schemaId);
