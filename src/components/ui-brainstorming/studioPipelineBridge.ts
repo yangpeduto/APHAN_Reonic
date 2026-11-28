@@ -11,6 +11,7 @@ import {
 import type {
   InputPhoto,
   InputTranscriptSegment,
+  ReonicItemType,
   SiteVisitPipelineResult,
 } from '../../pipeline/types.ts';
 import type {
@@ -72,11 +73,27 @@ const SNAPSHOT_BY_CASE_ID: Record<string, SiteVisitPipelineResult> = {
   'TC-04-hot-water-conflict': tc04Snapshot as unknown as SiteVisitPipelineResult,
 };
 
-function mapStudioZoneToUiZone(zone: StudioZoneId, idAndLabel: string): ZoneId {
-  if (zone === 'dach') return 'dach';
-  if (zone === 'aufstellort') return 'aussen';
+function shortCaseCode(caseId: string): string {
+  const match = caseId.match(/^(TC-\d+)/i);
+  return match ? match[1].toUpperCase() : caseId;
+}
+
+export function mapStudioZoneToUiZone(
+  zone: StudioZoneId,
+  idAndLabel: string,
+  itemType?: ReonicItemType,
+): ZoneId {
   const s = idAndLabel.toLowerCase();
+
+  // Signatures and general customer/building/paperwork questions belong to Wohnraum (Gespräch & Gebäude)
   if (
+    itemType === 'Signature' ||
+    s.includes('signature') ||
+    s.includes('unterschrift') ||
+    s.includes('date of birth') ||
+    s.includes('geburtsdatum') ||
+    s.includes('power of attorney') ||
+    s.includes('vollmacht') ||
     s.includes('radiator') ||
     s.includes('heizkörper') ||
     s.includes('underfloor') ||
@@ -84,32 +101,171 @@ function mapStudioZoneToUiZone(zone: StudioZoneId, idAndLabel: string): ZoneId {
     s.includes('heat distribution') ||
     s.includes('wärmeverteilung') ||
     s.includes('living') ||
-    s.includes('wohnraum')
+    s.includes('wohnraum') ||
+    s.includes('implementation_timeline') ||
+    s.includes('project be carried out') ||
+    s.includes('projekt umgesetzt') ||
+    s.includes('competing offer') ||
+    s.includes('wettbewerbsangebot') ||
+    s.includes('smart energy') ||
+    s.includes('customer wishes') ||
+    s.includes('listed_building') ||
+    s.includes('heritage protection') ||
+    s.includes('denkmalschutz') ||
+    s.includes('ownership') ||
+    s.includes('property type') ||
+    s.includes('about the building') ||
+    s.includes('anything else noticeable')
   ) {
     return 'wohnraum';
   }
+
+  // Outdoor unit, neighbour setback, outside wall penetration, outdoor area -> Außen
+  if (
+    zone === 'aufstellort' ||
+    s.includes('outdoor') ||
+    s.includes('outside') ||
+    s.includes('außen') ||
+    s.includes('aussen') ||
+    s.includes('aufstellort') ||
+    s.includes('neighbour') ||
+    s.includes('neighbor') ||
+    s.includes('nachbar')
+  ) {
+    return 'aussen';
+  }
+
+  // Inside wall penetration, cellar/heating/meter/HAK/electrics/hot-water -> Keller
+  if (
+    s.includes('wall penetration, inside') ||
+    s.includes('wanddurchbruch innen') ||
+    s.includes('indoor unit') ||
+    s.includes('inneneinheit') ||
+    s.includes('passage') ||
+    s.includes('durchgang') ||
+    s.includes('meter') ||
+    s.includes('zähler') ||
+    s.includes('cabinet') ||
+    s.includes('schrank') ||
+    s.includes('service connection') ||
+    s.includes('house_connection') ||
+    s.includes('hausanschluss') ||
+    s.includes('hak') ||
+    s.includes('fuse') ||
+    s.includes('sicherung') ||
+    s.includes('14a enwg') ||
+    s.includes('control box') ||
+    s.includes('steuerbox') ||
+    s.includes('wallbox') ||
+    s.includes('charging') ||
+    s.includes('cable_route') ||
+    s.includes('leitungsweg') ||
+    s.includes('hot water') ||
+    s.includes('warmwasser') ||
+    s.includes('heating') ||
+    s.includes('heizung') ||
+    s.includes('boiler') ||
+    s.includes('kessel') ||
+    s.includes('speicher') ||
+    s.includes('quality check') ||
+    s.includes('qualitätscheck')
+  ) {
+    return 'keller';
+  }
+
+  // Roof, tiles, pitch, scaffolding, PV sizing, existing PV, solar thermal -> Dach
+  if (
+    s.includes('roof') ||
+    s.includes('dach') ||
+    s.includes('tile') ||
+    s.includes('ziegel') ||
+    s.includes('pitch') ||
+    s.includes('neigung') ||
+    s.includes('scaffolding') ||
+    s.includes('gerüst') ||
+    s.includes('kwp') ||
+    s.includes('pv') ||
+    s.includes('solar') ||
+    s.includes('balcony') ||
+    s.includes('inverter') ||
+    s.includes('wechselrichter') ||
+    s.includes('existing system') ||
+    s.includes('asbest') ||
+    s.includes('wellplatten')
+  ) {
+    return 'dach';
+  }
+
+  if (zone === 'dach') return 'dach';
   return 'keller';
 }
 
-function inferItemScopes(zoneId: ZoneId, idAndLabel: string): VisitScopeTag[] {
-  if (zoneId === 'dach') return ['solar'];
-  if (zoneId === 'aussen' || zoneId === 'wohnraum') return ['heatpump'];
+export function inferItemScopes(
+  zoneId: ZoneId,
+  idAndLabel: string,
+  itemType?: ReonicItemType,
+): VisitScopeTag[] {
   const s = idAndLabel.toLowerCase();
+
+  // Signatures and general project/building/customer questions apply to both scopes
   if (
+    itemType === 'Signature' ||
+    s.includes('signature') ||
+    s.includes('unterschrift') ||
+    s.includes('date of birth') ||
+    s.includes('power of attorney') ||
+    s.includes('ownership') ||
+    s.includes('property type') ||
+    s.includes('heritage') ||
+    s.includes('denkmalschutz') ||
+    s.includes('listed_building') ||
+    s.includes('about the building') ||
+    s.includes('carried out') ||
+    s.includes('projekt umgesetzt') ||
+    s.includes('implementation_timeline') ||
+    s.includes('competing offer') ||
+    s.includes('smart energy') ||
+    s.includes('customer wishes') ||
+    s.includes('anything else noticeable')
+  ) {
+    return ['solar', 'heatpump'];
+  }
+
+  if (zoneId === 'aussen') return ['heatpump'];
+
+  if (
+    s.includes('radiator') ||
+    s.includes('heizkörper') ||
+    s.includes('underfloor') ||
+    s.includes('fußboden') ||
+    s.includes('heat distribution') ||
+    s.includes('wärmeverteilung') ||
     s.includes('boiler') ||
     s.includes('hot water') ||
     s.includes('warmwasser') ||
     s.includes('heating') ||
     s.includes('heizung') ||
+    s.includes('heat pump') ||
+    s.includes('wärmepumpe') ||
+    s.includes('indoor unit') ||
+    s.includes('passage') ||
+    s.includes('wall penetration') ||
     s.includes('speicher') ||
     s.includes('nameplate') ||
     s.includes('typenschild')
   ) {
     return ['heatpump'];
   }
+
+  if (zoneId === 'dach') {
+    if (s.includes('solar thermal')) return ['solar', 'heatpump'];
+    return ['solar'];
+  }
+
   if (s.includes('pv') || s.includes('inverter') || s.includes('wechselrichter')) {
     return ['solar'];
   }
+
   return ['solar', 'heatpump'];
 }
 
@@ -119,6 +275,7 @@ export type MappedUiPipelineState = {
   risks: BrainstormRisk[];
   sourceLabel: string;
   mode: string;
+  isSnapshot: boolean;
 };
 
 const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
@@ -152,6 +309,7 @@ export function adaptPipelineResultForUi(
     localPhotoUrlsByFileName?: Record<string, string>;
     currentItems?: BrainstormChecklistItem[];
     sourceLabel?: string;
+    isSnapshot?: boolean;
   },
 ): MappedUiPipelineState {
   const studio = mapPipelineResultToStudioView(result, {
@@ -159,17 +317,22 @@ export function adaptPipelineResultForUi(
     localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
   });
 
+  const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
   const currentList = options?.currentItems ?? [];
 
   const items: BrainstormChecklistItem[] = studio.items.map((it) => {
+    const rawItem = rawById.get(it.id);
+    const rawType = rawItem?.type;
+    const itemType = rawType && rawType !== 'Title' ? rawType : undefined;
     const idAndLabel = `${it.id} ${it.label}`;
-    const zoneId = mapStudioZoneToUiZone(it.zoneId, idAndLabel);
-    const scopes = inferItemScopes(zoneId, idAndLabel);
+    const zoneId = mapStudioZoneToUiZone(it.zoneId, idAndLabel, rawType);
+    const scopes = inferItemScopes(zoneId, idAndLabel, rawType);
     const preserved = findPreservedHumanEdit(it.id, currentList);
 
     if (preserved) {
       return {
         ...preserved,
+        itemType: preserved.itemType ?? itemType,
         evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
         note:
           it.status === 'conflict'
@@ -178,12 +341,18 @@ export function adaptPipelineResultForUi(
       };
     }
 
+    const shortValue =
+      itemType === 'Signature' && it.status !== 'filled'
+        ? 'Unterschrift manuell erforderlich'
+        : it.shortValue;
+
     return {
       id: it.id,
       zoneId,
       scopes,
+      itemType,
       label: it.label,
-      shortValue: it.shortValue,
+      shortValue,
       value: it.value,
       status: it.status,
       evidenceIds: it.evidenceIds,
@@ -234,8 +403,9 @@ export function adaptPipelineResultForUi(
     risks,
     sourceLabel:
       options?.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Gemini-Pipeline' : 'Deterministische Pipeline'),
+      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Live · Deterministisch'),
     mode: result.mode,
+    isSnapshot: Boolean(options?.isSnapshot),
   };
 }
 
@@ -260,27 +430,34 @@ export async function loadPipelineCaseForUi(params: {
   note?: string;
   currentItems?: BrainstormChecklistItem[];
 }): Promise<MappedUiPipelineState> {
+  const code = shortCaseCode(params.testCaseId);
   try {
     const { result } = await analyzeTestCaseViaServer({
       testCaseId: params.testCaseId,
       note: params.note,
       useCache: true,
     });
+    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Live (Fallback)';
     return adaptPipelineResultForUi(result, {
-      testCaseId: result.visitId,
+      testCaseId: params.testCaseId,
       currentItems: params.currentItems,
-      sourceLabel: `Pipeline live · ${result.visitId}`,
+      sourceLabel: `${modeTag} · ${code}`,
+      isSnapshot: false,
     });
   } catch (err) {
     const snapshot = SNAPSHOT_BY_CASE_ID[params.testCaseId];
     if (snapshot) {
       return adaptPipelineResultForUi(snapshot, {
-        testCaseId: snapshot.visitId,
+        testCaseId: params.testCaseId,
         currentItems: params.currentItems,
-        sourceLabel: `Snapshot · ${snapshot.visitId} (Server offline)`,
+        sourceLabel: `Snapshot · ${code} (Offline)`,
+        isSnapshot: true,
       });
     }
-    throw err;
+    const reason = err instanceof Error ? err.message : 'Server nicht erreichbar';
+    throw new Error(
+      `Fall ${code} konnte nicht geladen werden (${reason}). Kein Offline-Snapshot hinterlegt.`,
+    );
   }
 }
 
@@ -316,6 +493,7 @@ export async function analyzeUploadedPayloadsForUi(params: {
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     currentItems: params.currentItems,
     sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
+    isSnapshot: false,
   });
 }
 

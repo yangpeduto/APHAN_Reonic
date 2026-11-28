@@ -46,6 +46,7 @@ export type BrainstormChecklistItem = {
   id: string;
   zoneId: ZoneId;
   scopes: VisitScopeTag[];
+  itemType?: 'Radio' | 'Checkbox' | 'Freetext' | 'Image' | 'Signature';
   label: string;
   shortValue: string;
   value: string[];
@@ -80,8 +81,8 @@ export const BRAINSTORM_ZONES: BrainstormZone[] = [
   {
     id: 'wohnraum',
     title: 'Wohnraum',
-    subtitle: 'Wärmeverteilung & Heizkörper',
-    scopes: ['heatpump'],
+    subtitle: 'Wärmeverteilung, Gebäude & Gespräch',
+    scopes: ['solar', 'heatpump'],
   },
   {
     id: 'aussen',
