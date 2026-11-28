@@ -122,7 +122,7 @@ test('conflict points ask to clarify with both values when available and fall ba
   });
   assert.equal(
     formatConciseQuestion(conciseConflict),
-    'Speicher oder Durchlauferhitzer — was stimmt?',
+    'Speicher oder Durchlauferhitzer: Was stimmt?',
   );
 
   const studioConflict = makeItem({
@@ -134,7 +134,7 @@ test('conflict points ask to clarify with both values when available and fall ba
   });
   assert.equal(
     formatConciseQuestion(studioConflict),
-    'Warmwasserspeicher oder Durchlauferhitzer — was stimmt?',
+    'Warmwasserspeicher oder Durchlauferhitzer: Was stimmt?',
   );
 
   const tc04EnglishConflict = makeItem({
@@ -146,7 +146,7 @@ test('conflict points ask to clarify with both values when available and fall ba
   });
   assert.equal(
     formatConciseQuestion(tc04EnglishConflict),
-    'Warmwasserspeicher oder Durchlauferhitzer — was stimmt?',
+    'Warmwasserspeicher oder Durchlauferhitzer: Was stimmt?',
   );
 
   const conflictWithoutProposals = makeItem({

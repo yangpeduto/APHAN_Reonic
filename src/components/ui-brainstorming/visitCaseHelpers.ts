@@ -319,11 +319,11 @@ export type ResolvedConflictSources = {
 
 function cleanPhotoTitle(ev: BrainstormEvidence): { fileLabel: string; observation?: string } {
   const raw = ev.title || ev.slotLabel;
-  const dashIdx = raw.indexOf('—');
-  if (dashIdx > 0) {
+  const sepMatch = raw.match(/\s+—\s+|:\s+/);
+  if (sepMatch && sepMatch.index !== undefined && sepMatch.index > 0) {
     return {
-      fileLabel: raw.slice(0, dashIdx).trim(),
-      observation: raw.slice(dashIdx + 1).trim() || undefined,
+      fileLabel: raw.slice(0, sepMatch.index).trim(),
+      observation: raw.slice(sepMatch.index + sepMatch[0].length).trim() || undefined,
     };
   }
   return { fileLabel: ev.slotLabel || raw, observation: ev.boxLabel };
@@ -451,7 +451,7 @@ export function resolveConflictSources(
     ? (transcriptEv.timestamp ?? transcriptEv.slotLabel.replace(/^Ton\s*·?\s*/i, '')).trim()
     : '';
 
-  const photoValue = item.photoProposal || item.value[0] || 'Foto-Befund';
+  const photoValue = item.photoProposal || item.value[0] || 'Fotobefund';
   const transcriptValue = item.transcriptProposal || item.value[1] || 'Gesprächsaussage';
 
   return {
@@ -526,7 +526,9 @@ export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
   }
   const slotMatch = ev.slotLabel.match(/^Foto\s*(\d+)/i);
   const photoNum = slotMatch ? `Foto ${slotMatch[1]}` : 'Foto';
-  const rawName = (ev.title.split('—')[0] ?? '').trim().replace(/\.(jpe?g|png|webp)$/i, '');
+  const rawName = (ev.title.split(/\s+—\s+|:\s+/)[0] ?? '')
+    .trim()
+    .replace(/\.(jpe?g|png|webp)$/i, '');
   const shortName = rawName.replace(/^\d+_/, '').replace(/_/g, ' ').trim();
   if (!shortName) return photoNum;
   for (const [pattern, germanLabel] of PHOTO_TOPIC_TRANSLATIONS) {

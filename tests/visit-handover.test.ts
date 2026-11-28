@@ -268,7 +268,7 @@ test('visitHandover preserves humanEdited, carries photo & transcript evidence, 
   assert.equal(summaryText.includes('blob:'), false);
   assert.ok(summaryText.includes('2 belegt · 1 offen · 0 Fachprüfung · 1 Widerspruch'));
   assert.ok(summaryText.includes('Menschlich bestätigt: 1 Angabe'));
-  assert.ok(summaryText.includes('1.200 – 2.200 €'));
+  assert.ok(summaryText.includes('1.200 bis 2.200 €'));
   assert.ok(summaryText.includes('nicht in dieser Datei eingebettet'));
 
   assert.equal(buildHandoverFileName(doc), 'aphan-uebergabe-herr-mueller-2026-11-28.json');

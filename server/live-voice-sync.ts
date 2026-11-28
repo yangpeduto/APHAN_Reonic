@@ -749,7 +749,7 @@ export function extractDeterministicLiveTurn(
     if (target) {
       updates.push({
         itemId: target.id,
-        proposedValue: 'Faserzement-Wellplatten · Asbest-Prüfung',
+        proposedValue: 'Faserzement-Wellplatten · Asbestprüfung',
         verbatimQuote: findMatchingSentenceOrClause(
           effectiveText,
           /eternit|ethanit|asbest|faserzement|wellplatten/i,
@@ -932,9 +932,9 @@ async function buildRiskForHazard(
       id: `risk-live-cabinet-${itemId}`,
       relatedItemId: itemId,
       severity: 'high',
-      title: 'Zählerschrank-Ertüchtigung / Kompletttausch',
+      title: 'Zählerschrank erneuern oder nachrüsten',
       explanation:
-        'Alte Schraubsicherungen bzw. fehlender SLS/ÜSS im Gespräch genannt — führt ohne Umbau zum Baustopp bei Inbetriebnahme.',
+        'Alte Schraubsicherungen bzw. fehlender SLS/ÜSS im Gespräch genannt: führt ohne Umbau zum Baustopp bei Inbetriebnahme.',
       costMinEur: 1500,
       costMaxEur: 3500,
       normCode: cite.normCode || 'VDE-AR-N 4100 / DIN VDE 0100-443',
@@ -950,9 +950,9 @@ async function buildRiskForHazard(
       id: `risk-live-hak35-${itemId}`,
       relatedItemId: itemId,
       severity: 'medium',
-      title: 'Hausanschluss 35 A — Leistungserhöhung prüfen',
+      title: 'Hausanschluss 35 A: Leistungserhöhung prüfen',
       explanation:
-        'Bei 35 A Hauptsicherung + Wärmepumpe/PV/Wallbox droht Gleichzeitigkeits-Engpass; Netzbetreiber-Freigabe auf 50/63 A kalkulieren.',
+        'Bei 35 A Hauptsicherung mit Wärmepumpe, PV oder Wallbox droht ein Gleichzeitigkeitsengpass; Freigabe des Netzbetreibers auf 50/63 A kalkulieren.',
       costMinEur: 900,
       costMaxEur: 2200,
       normCode: cite.normCode || 'VDE-AR-N 4100 · § 14a EnWG',
@@ -968,7 +968,7 @@ async function buildRiskForHazard(
       id: `risk-live-r290-${itemId}`,
       relatedItemId: itemId,
       severity: 'medium',
-      title: 'Aufstellort Wärmepumpe — Schutzbereich & Schallschutz',
+      title: 'Aufstellort Wärmepumpe: Schutzbereich & Schallschutz',
       explanation:
         'Geringer Abstand zu Nachbargrenze, Fenster oder Kellerlichtschacht genannt. R290-Schutzzone und TA-Lärm vor Angebot messen.',
       costMinEur: 800,
@@ -1035,7 +1035,10 @@ async function applyVerifiedCandidateExtraction(params: {
     const target = itemById.get(itemId);
     if (!target) continue;
 
-    const proposedValue = String(rawUpd.proposedValue ?? '').trim();
+    const proposedValue = String(rawUpd.proposedValue ?? '')
+      .replace(/\s+[—–]\s+|—/g, ': ')
+      .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+      .trim();
     const quote = String(rawUpd.verbatimQuote ?? '').trim();
     const minQuoteLen = (recentSegments?.length ?? 0) > 0 || activeQuestion ? 2 : 4;
     const normQuote = quote
@@ -1098,7 +1101,7 @@ async function applyVerifiedCandidateExtraction(params: {
             : 'Sprachhinweis notiert · Foto fehlt',
         verbatimQuote: quote,
         speakerRole: speakerLabel,
-        note: `Im Gespräch genannt (${timestamp}): „${quote}“ — Pflichtfoto muss weiterhin aufgenommen werden.`,
+        note: `Im Gespräch genannt (${timestamp}): „${quote}“. Pflichtfoto muss weiterhin aufgenommen werden.`,
         photoStillRequired: true,
         matchedActiveQuestion,
       });
@@ -1121,7 +1124,10 @@ async function applyVerifiedCandidateExtraction(params: {
         speakerRole: speakerLabel,
         transcriptProposal: proposedValue,
         note:
-          rawUpd.reason?.trim() ||
+          rawUpd.reason
+            ?.replace(/\s+[—–]\s+|—/g, ': ')
+            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+            .trim() ||
           `Widerspruch erkannt: Foto zeigt „${existingPhotoText}“, ${speakerLabel === 'Kunde' ? 'Kunde' : 'Berater'} sagt bei ${timestamp}: „${quote}“.`,
         matchedActiveQuestion,
       });
@@ -1140,7 +1146,10 @@ async function applyVerifiedCandidateExtraction(params: {
         verbatimQuote: quote,
         speakerRole: speakerLabel,
         note:
-          rawUpd.reason?.trim() ||
+          rawUpd.reason
+            ?.replace(/\s+[—–]\s+|—/g, ': ')
+            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+            .trim() ||
           `Fachprüfung aus Gespräch (${timestamp}) vorgemerkt: „${quote}“.`,
         matchedActiveQuestion,
       });

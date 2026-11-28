@@ -1376,11 +1376,11 @@ export function CameraViewfinderModal({
           line = tour ? 'Live-Check nicht verfügbar' : 'Rundgang filmen & sprechen';
           break;
         case 'tour-failed':
-          title = 'Test-Rundgang';
+          title = 'Testrundgang';
           line = 'Testbilder nicht ladbar · Server läuft?';
           break;
         case 'tour-done':
-          title = 'Test-Rundgang beendet';
+          title = 'Testrundgang beendet';
           line = live.count === 1 ? '1 Punkt live erfasst' : `${live.count} Punkte live erfasst`;
           confirmed = live.count > 0;
           break;

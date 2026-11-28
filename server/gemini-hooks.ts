@@ -215,8 +215,9 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           '   - Radio/Checkbox `v` MUST match exact strings from `options` (distinguish `"Frankfurt pan tile"` = flat-trough concrete tile with rounded roll vs `"Pantile"` = continuous S-curved clay tile; for weathered grey corrugated fibre-cement / Eternit sheets choose `"Other"` plus `haz:["corrugated_fibre_cement_asbestos"]`!).',
           '   - If a sharp roof photo clearly shows solar thermal collectors (dark flat-plate or glass evacuated-tube solar thermal panels on the roof), extract `"Yes"` for `"Is there a solar thermal system?"` with `haz:["solar_thermal_present"]`.',
           '   - If a sharp photo shows a closed/sealed HAK with NO external amperage label (no "63A", no "35A"), set `iss:["closed_cover"]` in triage AND emit `haz:["sealed_hak_unreadable"]` (and `closed=true`, `v=[]` if a main-fuse question exists).',
-          '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, ONLY the solar thermal collector array, or a 3–5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`) — omit `box` if the entire scene applies uniformly.',
+          '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, ONLY the solar thermal collector array, or a 3 to 5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`); omit `box` if the entire scene applies uniformly.',
           '   - Include <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m","solar_thermal_present","existing_pv_present","sealed_hak_unreadable"]`.',
+          '   - Keine Gedankenstriche (— oder –) in Sätzen verwenden; stattdessen Doppelpunkt, Komma oder Punkt nutzen (no em-dashes or spaced en-dashes in `sum` or `obs`).',
           'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"...","box":[240,280,620,710]}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[260,310,540,680],"obs":"...","closed":false,"haz":[]}]}',
         ].join('\n'),
         parts,
@@ -284,7 +285,9 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           assignedSlotItemIds: mappedSlots,
           qualityPassed,
           qualityIssues: Array.from(issues),
-          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`)
+            .replace(/\s+[—–]\s+|—/g, ': ')
+            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', '),
           ...(focusBox2d ? { focusBox2d } : {}),
         };
       });
@@ -319,7 +322,9 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         const box = sanitizeBox2d(r.box ?? r.box_2d);
         const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
         const conf = clampConfidence(r.c ?? r.confidence, 0.88);
-        const obs = String(r.obs ?? r.observation ?? '');
+        const obs = String(r.obs ?? r.observation ?? '')
+          .replace(/\s+[—–]\s+|—/g, ': ')
+          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ');
         const closed = Boolean(r.closed ?? r.closedOrUnreadable);
 
         for (const itemObj of matchedItems) {
@@ -368,9 +373,10 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           'RULES:',
           '1. `q` MUST be an exact character-for-character contiguous substring copied from that segment (no `...`, no edits!).',
           '2. Radio/Checkbox `v` MUST use exact option strings from `options` (e.g. grey corrugated 1978 sheets -> `"Other"` when only standard clay/concrete tile names exist).',
-          '3. CONTRADICTIONS vs. ON-SITE INSPECTION: If `[H]` guesses early on (e.g. assuming a closed meter cabinet needs no replacement) and `[C]` later physically opens/inspects it and states the technical finding, extract ONLY `[C]`’s inspected finding. HOWEVER, whenever speakers CONTRADICT themselves or each other WITHOUT a physical on-site inspection resolving it — e.g. `[H]` first says `"no heritage protection"` and later says `"actually our street facade is listed under heritage protection"`, OR changes desired kWp from `"10-15 kWp"` to `"5-7 kWp"`, OR first says `"owner and primary residence"` and later says `"deed is in my father\'s name, not the owner"`, OR two DIFFERENT meter serial numbers are stated, OR `[H]` says `"no existing PV"` while also mentioning an existing balcony solar system (`Existing PV system (incl. balcony solar)` -> `"No"` AND `"Yes"`) — you MUST extract ALL conflicting segments as SEPARATE fact entries so Step 4 detects the contradiction!',
+          '3. CONTRADICTIONS vs. ON-SITE INSPECTION: If `[H]` guesses early on (e.g. assuming a closed meter cabinet needs no replacement) and `[C]` later physically opens/inspects it and states the technical finding, extract ONLY `[C]`’s inspected finding. HOWEVER, whenever speakers CONTRADICT themselves or each other WITHOUT a physical on-site inspection resolving it (e.g. `[H]` first says `"no heritage protection"` and later says `"actually our street facade is listed under heritage protection"`, OR changes desired kWp from `"10-15 kWp"` to `"5-7 kWp"`, OR first says `"owner and primary residence"` and later says `"deed is in my father\'s name, not the owner"`, OR two DIFFERENT meter serial numbers are stated, OR `[H]` says `"no existing PV"` while also mentioning an existing balcony solar system (`Existing PV system (incl. balcony solar)` -> `"No"` AND `"Yes"`)): you MUST extract ALL conflicting segments as SEPARATE fact entries so Step 4 detects the contradiction!',
           '4. Map any stated electricity meter serial number to `Meter cabinet number` / `Meter number`, and note special building constraints (e.g. 1978 corrugated sheets / conservatory) under `More information about the building`.',
-          '5. UNCERTAINTY / MISSING: If a speaker explicitly says they are unsure about a question that has a `"Not sure"` option (such as Meter cabinet replacement), extract `"Not sure"`. If they say `"I don\'t know"` / `"haven\'t measured"` for a question WITHOUT a `"Not sure"` option, OMIT that fact — NEVER guess!',
+          '5. UNCERTAINTY / MISSING: If a speaker explicitly says they are unsure about a question that has a `"Not sure"` option (such as Meter cabinet replacement), extract `"Not sure"`. If they say `"I don\'t know"` / `"haven\'t measured"` for a question WITHOUT a `"Not sure"` option, OMIT that fact; NEVER guess!',
+          '6. Keine Gedankenstriche (— oder –) in generierten Sätzen verwenden; stattdessen Doppelpunkt, Komma oder Punkt nutzen (keep verbatim quote `q` 100% exact).',
           'Return JSON: {"facts":[{"i":"F1","s":"S5","v":["..."],"q":"exact substring","c":0.92}]}',
         ].join('\n'),
         parts: [

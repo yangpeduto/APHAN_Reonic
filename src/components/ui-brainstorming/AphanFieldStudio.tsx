@@ -876,7 +876,7 @@ export function AphanFieldStudio({
   // Office test: test-case photos run through the viewfinder, each frame is checked live.
   function openLiveCheckTour() {
     if (isOffline) {
-      notify('Test-Rundgang braucht Verbindung — „Wieder online“ wählen');
+      notify('Testrundgang braucht Verbindung: bitte „Wieder online“ wählen');
       return;
     }
     if (!cameraTargetSlots.length) return;
@@ -1170,7 +1170,7 @@ export function AphanFieldStudio({
       risks: INITIAL_RISKS,
       sourceLabel: 'Beispielfall · Demo (Fallback)',
     });
-    notify('Lokaler Demo-Beispielfall geladen (keine echte Analyse)');
+    notify('Lokaler Beispielfall geladen (Demo, keine echte Analyse)');
   }
 
   function openAppointment(appointment: FieldAppointment) {
@@ -1242,7 +1242,7 @@ export function AphanFieldStudio({
       if (isOffline) {
         pendingOfflineVideosRef.current.push(...videos);
         const queued = pendingOfflineVideosRef.current.length;
-        notify(`Video lokal gesichert (${queued}) — wird bei Verbindung automatisch ausgewertet`);
+        notify(`Video lokal gesichert (${queued}): wird bei Verbindung automatisch ausgewertet`);
         return;
       }
       setPipelineBusy(true);
@@ -1314,7 +1314,7 @@ export function AphanFieldStudio({
     if (first.report.status === 'warn') {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
-      notify(`Qualitätscheck (offline): ${first.report.summary} — bitte neu aufnehmen`);
+      notify(`Qualitätscheck (offline): ${first.report.summary}. Bitte neu aufnehmen.`);
       return;
     }
 
@@ -1593,7 +1593,7 @@ export function AphanFieldStudio({
         </div>
 
         <div className="ap-toolbar-center">
-          <div className="ap-segmented" role="group" aria-label="Geräte-Ansicht">
+          <div className="ap-segmented" role="group" aria-label="Geräteansicht">
             <button
               type="button"
               aria-pressed={deviceView === 'handy'}
@@ -1671,7 +1671,7 @@ export function AphanFieldStudio({
                   {simulatingVoice ? 'Gespräch läuft …' : 'Live-Gespräch testen (Demo)'}
                 </button>
                 <button type="button" onClick={openLiveCheckTour}>
-                  Live-Check Test-Rundgang (Demo)
+                  Live-Check Testrundgang (Demo)
                 </button>
                 <button
                   type="button"
@@ -2147,7 +2147,7 @@ export function AphanFieldStudio({
         {/* ================= RIGHT COLUMN (iPad & PC Master-Detail / Mobile Slide-Up Sheet) ================= */}
         <aside
           className={`ap-right-pane ${mobileDrawerOpen ? 'open' : ''}`}
-          aria-label={screenView === 'appointments' ? 'Terminvorschau' : 'Beleg-Ansicht'}
+          aria-label={screenView === 'appointments' ? 'Terminvorschau' : 'Belegansicht'}
         >
           <div
             className="ap-backdrop"
@@ -2556,7 +2556,7 @@ export function AphanFieldStudio({
           <div className="ap-eval-modal">
             <div className="ap-eval-modal-head">
               <div>
-                <span className="ap-eyebrow">Jury-Prüfstand · Nicht im Endkunden-Produkt</span>
+                <span className="ap-eyebrow">Prüfstand · Nicht im Endkundenprodukt</span>
                 <h3>KI-Evaluation (Ground Truth)</h3>
               </div>
               <button
@@ -2615,9 +2615,7 @@ export function AphanFieldStudio({
                     <div key={c.caseId} className="ap-eval-row">
                       <div>
                         <strong>{c.title}</strong>
-                        <span>
-                          {c.knownLimit === '—' ? 'Alle Quellen verifiziert' : c.knownLimit}
-                        </span>
+                        <span>{c.knownLimit}</span>
                       </div>
                       <em>{c.fieldsMatched}</em>
                     </div>

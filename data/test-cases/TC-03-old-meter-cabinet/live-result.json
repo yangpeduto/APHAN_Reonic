@@ -312,7 +312,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": true
     },
@@ -671,7 +671,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": true
     },
@@ -801,7 +801,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": true
     },
@@ -819,7 +819,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": true
     },
@@ -913,7 +913,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": true
     },
@@ -961,7 +961,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -997,7 +997,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1079,7 +1079,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1149,7 +1149,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1185,7 +1185,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1250,7 +1250,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": false
     },
@@ -1268,7 +1268,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": false
     },
@@ -1313,7 +1313,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": false
     },
@@ -1326,7 +1326,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1350,7 +1350,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1468,7 +1468,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     },
     {
@@ -1509,7 +1509,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": false
     },
@@ -1527,7 +1527,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "note": "Pflichtfoto fehlt: vor Abfahrt aufnehmen oder beim Kunden anfragen.",
       "humanEdited": false,
       "required": false
     },
@@ -1540,7 +1540,7 @@
       "confidence": 0,
       "evidence": [],
       "evidenceIds": [],
-      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "note": "Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.",
       "humanEdited": false
     }
   ],
@@ -1620,7 +1620,7 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Level paved driveway along facade allows straightforward scaffolding erection.",
+      "label": "01_roof_south_pantile.jpg: Level paved driveway along facade allows straightforward scaffolding erection.",
       "wholeImage": true
     },
     {
@@ -1648,7 +1648,7 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Full view of pitched roof with clay pantiles and paved driveway.",
+      "label": "01_roof_south_pantile.jpg: Full view of pitched roof with clay pantiles and paved driveway.",
       "wholeImage": true
     },
     {
@@ -1666,7 +1666,7 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_pantile",
       "file": "02_roof_tile_closeup_pantile.jpg",
-      "label": "02_roof_tile_closeup_pantile.jpg — Interlocking S-curved clay pantiles.",
+      "label": "02_roof_tile_closeup_pantile.jpg: Interlocking S-curved clay pantiles.",
       "box_2d": [389, 2, 989, 946]
     },
     {
@@ -1684,7 +1684,7 @@
       "type": "photo",
       "photoId": "02_roof_tile_closeup_pantile",
       "file": "02_roof_tile_closeup_pantile.jpg",
-      "label": "02_roof_tile_closeup_pantile.jpg — Close-up of S-shaped clay pantiles on roof.",
+      "label": "02_roof_tile_closeup_pantile.jpg: Close-up of S-shaped clay pantiles on roof.",
       "box_2d": [389, 2, 989, 946]
     },
     {
@@ -1692,7 +1692,7 @@
       "type": "photo",
       "photoId": "03_meter_cabinet_old_diazed_wood",
       "file": "03_meter_cabinet_old_diazed_wood.jpg",
-      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open historical wooden meter panel with Diazed screw fuses.",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg: Open historical wooden meter panel with Diazed screw fuses.",
       "box_2d": [223, 219, 874, 706]
     },
     {
@@ -1700,7 +1700,7 @@
       "type": "photo",
       "photoId": "03_meter_cabinet_old_diazed_wood",
       "file": "03_meter_cabinet_old_diazed_wood.jpg",
-      "label": "03_meter_cabinet_old_diazed_wood.jpg — Obsolete wooden panel with open Diazed screw fuses requires renewal.",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg: Obsolete wooden panel with open Diazed screw fuses requires renewal.",
       "box_2d": [223, 221, 375, 701]
     },
     {
@@ -1728,7 +1728,7 @@
       "type": "photo",
       "photoId": "05_heating_oil_boiler_basement",
       "file": "05_heating_oil_boiler_basement.jpg",
-      "label": "05_heating_oil_boiler_basement.jpg — Standing Buderus blue hot water storage tank CT160.",
+      "label": "05_heating_oil_boiler_basement.jpg: Standing Buderus blue hot water storage tank CT160.",
       "box_2d": [123, 737, 810, 936]
     },
     {
@@ -1746,7 +1746,7 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — Roof surface has skylight and vents, no solar thermal collectors.",
+      "label": "01_roof_south_pantile.jpg: Roof surface has skylight and vents, no solar thermal collectors.",
       "wholeImage": true
     },
     {
@@ -1774,7 +1774,7 @@
       "type": "photo",
       "photoId": "05_heating_oil_boiler_basement",
       "file": "05_heating_oil_boiler_basement.jpg",
-      "label": "05_heating_oil_boiler_basement.jpg — Oil boiler with burner and separate hot water storage cylinder.",
+      "label": "05_heating_oil_boiler_basement.jpg: Oil boiler with burner and separate hot water storage cylinder.",
       "box_2d": [345, 321, 911, 597]
     },
     {
@@ -1802,7 +1802,7 @@
       "type": "photo",
       "photoId": "06_heat_pump_outdoor_spot_driveway",
       "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor gravel area marked for heat pump installation.",
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg: Outdoor gravel area marked for heat pump installation.",
       "box_2d": [763, 420, 848, 563]
     },
     {
@@ -1810,7 +1810,7 @@
       "type": "photo",
       "photoId": "06_heat_pump_outdoor_spot_driveway",
       "file": "06_heat_pump_outdoor_spot_driveway.jpg",
-      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Neighboring residential building visible within 5 to 10 meters.",
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg: Neighboring residential building visible within 5 to 10 meters.",
       "box_2d": [67, 634, 448, 868]
     },
     {
@@ -1848,7 +1848,7 @@
       "type": "photo",
       "photoId": "01_roof_south_pantile",
       "file": "01_roof_south_pantile.jpg",
-      "label": "01_roof_south_pantile.jpg — No existing PV panels installed on roof.",
+      "label": "01_roof_south_pantile.jpg: No existing PV panels installed on roof.",
       "wholeImage": true
     },
     {
@@ -1896,7 +1896,7 @@
       "type": "photo",
       "photoId": "04_hak_old_cast_iron_35a",
       "file": "04_hak_old_cast_iron_35a.jpg",
-      "label": "04_hak_old_cast_iron_35a.jpg — Cast-iron service connection box labeled 3x 35A.",
+      "label": "04_hak_old_cast_iron_35a.jpg: Cast-iron service connection box labeled 3x 35A.",
       "box_2d": [239, 313, 856, 694]
     },
     {
@@ -1956,7 +1956,7 @@
         "normCode": "VDE-AR-N 4100",
         "title": "Zählerplatz & Zählerschrank 2026: VDE-AR-N 4100 & Smart Meter",
         "url": "https://dein-elektriker-info.de/zaehleranlage-zaehlerplatz",
-        "snippet": "- Bei Anmeldung einer PV-Anlage — der Netzbetreiber verlangt oft einen VDE-AR-N-4100-konformen Zählerplatz - Bei Wallbox über 11 kW — meist ist Modernisierung nötig - Bei Wärmepumpe mit eigenem Tarif — Zusatzzähler braucht Platz - Bei Ansch",
+        "snippet": "Bei Anmeldung einer PV-Anlage: der Netzbetreiber verlangt oft einen VDE-AR-N-4100-konformen Zählerplatz; Bei Wallbox über 11 kW: meist ist Modernisierung nötig; Bei Wärmepumpe mit eigenem Tarif: Zusatzzähler braucht Platz; Bei Ansch",
         "source": "tavily-live"
       }
     },
@@ -2011,7 +2011,7 @@
       "step": "5-euro-risk-radar",
       "mode": "live-tavily",
       "durationMs": 1668,
-      "summary": "2 Flags (2 Kostenrisiken): 3500–7500 €"
+      "summary": "2 Flags (2 Kostenrisiken): 3500 bis 7500 €"
     }
   ]
 }

@@ -94,9 +94,8 @@ export function convertOfficialReonicChecklist(
             })),
             required: parts.some((p) => p.required),
             hint:
-              [item.description, partHint ? `Parts: ${partHint}` : '']
-                .filter(Boolean)
-                .join(' — ') || undefined,
+              [item.description, partHint ? `Parts: ${partHint}` : ''].filter(Boolean).join(': ') ||
+              undefined,
             conditionalAction: item.conditionalAction,
           });
           continue;

@@ -5,7 +5,7 @@ import type { ChecklistItemSchema, ChecklistSchema } from './types.ts';
  */
 export const PV_HEATPUMP_SCHEMA: ChecklistSchema = {
   id: 'reonic-pv-heatpump-v1',
-  name: 'PV, Speicher & Wärmepumpe — Hausbegehung',
+  name: 'PV, Speicher & Wärmepumpe: Hausbegehung',
   version: '1.0.0',
   source: 'context-spec',
   blocks: [

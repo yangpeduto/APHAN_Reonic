@@ -723,7 +723,7 @@ export function formatStorageErrorMessage(err: unknown): string {
   if (name === 'QuotaExceededError') {
     return 'Lokales Speichern fehlgeschlagen: Gerätespeicher voll';
   }
-  return 'Lokales Speichern fehlgeschlagen — Daten nur bis zum Neuladen aktiv';
+  return 'Lokales Speichern fehlgeschlagen: Daten nur bis zum Neuladen aktiv';
 }
 
 // ---------------------------------------------------------------------------

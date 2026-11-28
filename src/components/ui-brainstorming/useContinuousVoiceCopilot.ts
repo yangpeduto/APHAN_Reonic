@@ -1289,7 +1289,7 @@ export function useContinuousVoiceCopilot(params: {
       }
       if (audioCtx.state !== 'running') {
         paramsRef.current.onNotify?.(
-          'Audio im Browser angehalten — bitte die Karte noch einmal antippen',
+          'Audio im Browser angehalten: bitte die Karte noch einmal antippen',
         );
       }
 
@@ -1512,7 +1512,7 @@ export function useContinuousVoiceCopilot(params: {
       setIsListening(false);
       setWaveBars(IDLE_BARS);
       paramsRef.current.onNotify?.(
-        'Mikrofon blockiert — in Safari: Einstellungen für 127.0.0.1 → Mikrofon „Erlauben“',
+        'Mikrofon blockiert. In Safari: Einstellungen für 127.0.0.1 → Mikrofon „Erlauben“',
       );
     }
   }, [getCurrentTimelineSec, handleSealedWavChunk, refreshVisitRecordingSummary, setVisitBadge]);

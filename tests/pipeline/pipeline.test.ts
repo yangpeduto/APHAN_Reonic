@@ -746,7 +746,7 @@ test('component box_2d guardrail keeps tight component boxes and marks oversized
 
 test('German TTS pronunciation replacement expands technical acronyms for Anton while keeping natural compound nouns and UI text intact', () => {
   const uiWarning =
-    'Achtung: HAK und ÜSS prüfen — am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
+    'Achtung: HAK und ÜSS prüfen: am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
   const spoken = applyGermanTtsPronunciation(uiWarning);
   assert.ok(uiWarning.includes('HAK'));
   assert.ok(spoken.includes('Hausanschlusskasten'));
@@ -754,4 +754,72 @@ test('German TTS pronunciation replacement expands technical acronyms for Anton 
   assert.ok(spoken.includes('Zählerschrank'));
   assert.ok(spoken.includes('Schraubsicherungen'));
   assert.ok(spoken.includes('Wärmepumpe'));
+});
+
+test('visible German UI copy, risk cards, and Studio snapshots contain no em-dashes or spaced sentence dashes', async () => {
+  const { INITIAL_ITEMS, INITIAL_EVIDENCE, INITIAL_RISKS, formatEurRange } =
+    await import('../../src/components/ui-brainstorming/brainstormingData.ts');
+  const { adaptPipelineResultForUi } =
+    await import('../../src/components/ui-brainstorming/studioPipelineBridge.ts');
+  const tc03 = (
+    await import('../../data/test-cases/TC-03-old-meter-cabinet/live-result.json', {
+      with: { type: 'json' },
+    })
+  ).default;
+  const tc04 = (
+    await import('../../data/test-cases/TC-04-hot-water-conflict/live-result.json', {
+      with: { type: 'json' },
+    })
+  ).default;
+
+  assert.equal(formatEurRange(600, 1600), '600 bis 1.600 €');
+  assert.equal(formatEurRange(1200, 1200), '1.200 €');
+
+  const sentenceDashPattern = /—|\s–\s|\s-\s/;
+  for (const item of INITIAL_ITEMS) {
+    assert.doesNotMatch(item.label, sentenceDashPattern);
+    assert.doesNotMatch(item.shortValue, sentenceDashPattern);
+    assert.doesNotMatch(item.note, sentenceDashPattern);
+  }
+  for (const risk of INITIAL_RISKS) {
+    assert.doesNotMatch(risk.title, sentenceDashPattern);
+    assert.doesNotMatch(risk.explanation, sentenceDashPattern);
+    assert.doesNotMatch(risk.normSnippet, sentenceDashPattern);
+  }
+  for (const ev of Object.values(INITIAL_EVIDENCE)) {
+    assert.doesNotMatch(ev.title, sentenceDashPattern);
+    if (ev.boxLabel) assert.doesNotMatch(ev.boxLabel, sentenceDashPattern);
+  }
+
+  for (const [caseId, raw] of [
+    ['TC-03-old-meter-cabinet', tc03],
+    ['TC-04-hot-water-conflict', tc04],
+  ] as const) {
+    const mapped = adaptPipelineResultForUi(raw as never, {
+      testCaseId: caseId,
+      isSnapshot: true,
+    });
+    for (const item of mapped.items) {
+      assert.doesNotMatch(item.note, sentenceDashPattern, `${caseId} item ${item.id} note`);
+    }
+    for (const risk of mapped.risks) {
+      assert.doesNotMatch(risk.title, sentenceDashPattern, `${caseId} risk ${risk.id} title`);
+      assert.doesNotMatch(
+        risk.explanation,
+        sentenceDashPattern,
+        `${caseId} risk ${risk.id} explanation`,
+      );
+      assert.doesNotMatch(
+        risk.normSnippet,
+        sentenceDashPattern,
+        `${caseId} risk ${risk.id} normSnippet`,
+      );
+    }
+    for (const ev of Object.values(mapped.evidenceMap)) {
+      assert.doesNotMatch(ev.title, sentenceDashPattern, `${caseId} ev ${ev.id} title`);
+      if (ev.boxLabel) {
+        assert.doesNotMatch(ev.boxLabel, sentenceDashPattern, `${caseId} ev ${ev.id} boxLabel`);
+      }
+    }
+  }
 });

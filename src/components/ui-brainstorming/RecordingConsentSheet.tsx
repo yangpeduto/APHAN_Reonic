@@ -29,7 +29,7 @@ export function RecordingConsentModeLine({
         type="button"
         className="ap-consent-mode-btn"
         onClick={onChangeClick}
-        aria-label={`Aufnahme-Auswahl ändern (aktuell: ${currentLabel})`}
+        aria-label={`Aufnahmeauswahl ändern (aktuell: ${currentLabel})`}
       >
         {currentLabel} · Auswahl ändern
       </button>

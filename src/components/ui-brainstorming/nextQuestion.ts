@@ -131,7 +131,7 @@ const KNOWN_QUESTION_BY_NORMALIZED_LABEL: Record<string, string> = {
     'Wie groß ist der Abstand zum Nachbargebäude?',
   'more information about the outdoor area': 'Gibt es draußen noch etwas zu beachten?',
   "customer's date of birth": 'Wie lautet Ihr Geburtsdatum für den Netzantrag?',
-  'option for reduced grid fees (§ 14a enwg)': 'Welche § 14a-Netzentgelt-Option ist gewünscht?',
+  'option for reduced grid fees (§ 14a enwg)': 'Welche Option nach § 14a EnWG ist gewünscht?',
   'connection to the control box': 'Wie wird die Steuerbox angebunden?',
   'existing pv system (incl. balcony solar)':
     'Gibt es schon eine PV-Anlage oder ein Balkonkraftwerk?',
@@ -283,7 +283,7 @@ export function formatConciseQuestion(item: BrainstormChecklistItem): string {
     const sideA = cleanConflictValue(item.photoProposal);
     const sideB = cleanConflictValue(item.transcriptProposal);
     if (sideA && sideB && sideA.toLowerCase() !== sideB.toLowerCase()) {
-      return `${sideA} oder ${sideB} — was stimmt?`;
+      return `${sideA} oder ${sideB}: Was stimmt?`;
     }
   }
 

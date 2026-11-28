@@ -67,7 +67,7 @@ export function evaluateCapturedPhotoDecision(params: {
     return {
       status: 'reject',
       headline: 'Foto passt noch nicht',
-      detail: `${localReport.summary} — ${localReport.guidance}`,
+      detail: `${localReport.summary}: ${localReport.guidance}`,
       source: 'offline-local',
       reasons: localReport.issues,
     };
@@ -88,8 +88,8 @@ export function evaluateCapturedPhotoDecision(params: {
       status: 'reject',
       headline: 'KI-Prüfung nicht erreichbar',
       detail: liveError
-        ? `Motiv konnte nicht geprüft werden (${liveError}) — bitte erneut aufnehmen`
-        : 'Motiv konnte nicht durch die KI geprüft werden — bitte erneut aufnehmen',
+        ? `Motiv konnte nicht geprüft werden (${liveError}). Bitte erneut aufnehmen.`
+        : 'Motiv konnte nicht durch die KI geprüft werden. Bitte erneut aufnehmen.',
       source: 'live-ai',
       reasons: ['ai_unavailable'],
     };
@@ -112,8 +112,8 @@ export function evaluateCapturedPhotoDecision(params: {
   const detail =
     liveResult.hint ||
     (reasonTags.length > 0
-      ? `${reasonTags.join(' · ')} — bitte neu aufnehmen`
-      : 'Infos reichen noch nicht aus — bitte neu aufnehmen');
+      ? `${reasonTags.join(' · ')}: bitte neu aufnehmen`
+      : 'Infos reichen noch nicht aus: bitte neu aufnehmen');
 
   return {
     status: 'reject',

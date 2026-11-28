@@ -274,7 +274,7 @@ function deterministicPhotoFacts(
           proposedValues: [opt],
           confidence: 0.91,
           box_2d: [240, 220, 700, 780],
-          observation: 'Graue gewellte Faserzementplatten — Asbestverdacht vor Montage klären.',
+          observation: 'Graue gewellte Faserzementplatten: Asbestverdacht vor Montage klären.',
           hazardTags: ['corrugated_fibre_cement_asbestos'],
         });
       }
@@ -407,7 +407,7 @@ function deterministicPhotoFacts(
           proposedValues: [changeOpt],
           confidence: 0.92,
           box_2d: [300, 260, 720, 700],
-          observation: 'Mechanischer Ferraris-Drehscheibenzähler — Zählerwechsel erforderlich.',
+          observation: 'Mechanischer Ferraris-Drehscheibenzähler: Zählerwechsel erforderlich.',
         });
       }
     } else if (
@@ -452,7 +452,7 @@ function deterministicPhotoFacts(
           confidence: 0.9,
           box_2d: [300, 280, 720, 720],
           closedOrUnreadable: true,
-          observation: 'Hausanschlusskasten geschlossen/verplombt — Nennstrom nicht ablesbar.',
+          observation: 'Hausanschlusskasten geschlossen/verplombt: Nennstrom nicht ablesbar.',
           hazardTags: ['sealed_hak_unreadable'],
         });
       } else if (hakImageItem) {
@@ -530,7 +530,7 @@ function deterministicPhotoFacts(
           proposedValues: [opt],
           confidence: 0.87,
           box_2d: [240, 150, 840, 860],
-          observation: 'Aufstellfläche mit ca. 8 m Abstand zum Nachbargebäude (5–10 m).',
+          observation: 'Aufstellfläche mit ca. 8 m Abstand zum Nachbargebäude (5 bis 10 m).',
         });
       }
     } else if (hint.includes('location_garden')) {
@@ -542,7 +542,8 @@ function deterministicPhotoFacts(
           proposedValues: [opt],
           confidence: 0.88,
           box_2d: [220, 140, 840, 860],
-          observation: 'Freier Gartenstreifen mit ca. 14 m Abstand zum Nachbargebäude (10–20 m).',
+          observation:
+            'Freier Gartenstreifen mit ca. 14 m Abstand zum Nachbargebäude (10 bis 20 m).',
         });
       }
     }
@@ -1431,7 +1432,7 @@ export async function runSiteVisitPipeline(params: {
         type: 'photo',
         photoId: photo.id,
         file: photo.fileName,
-        label: `${photo.fileName} — ${pf.observation}`,
+        label: `${photo.fileName}: ${pf.observation}`,
         ...(normBox.box_2d ? { box_2d: normBox.box_2d } : { wholeImage: true }),
       };
       evidenceMap.set(evId, ev);
@@ -1697,7 +1698,7 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: evIds,
-              note: `Aufnahme (${files.join(', ')}) unscharf oder zu dunkel — Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.`,
+              note: `Aufnahme (${files.join(', ')}) unscharf oder zu dunkel: Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.`,
               humanEdited: false,
             };
           } else {
@@ -1755,7 +1756,7 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: evIds,
-              note: `Qualitätswarnung bei ${failedTriagePhotos.map((b) => b.fileName).join(', ')} — manuelle Prüfung/Neuaufnahme erforderlich.`,
+              note: `Qualitätswarnung bei ${failedTriagePhotos.map((b) => b.fileName).join(', ')}: manuelle Prüfung oder Neuaufnahme erforderlich.`,
               humanEdited: false,
             },
             evidenceMap,
@@ -1799,7 +1800,7 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: [evId],
-              note: `Zählerschrank-Aufnahme (${bp.fileName}) unscharf — Wert nicht geraten.`,
+              note: `Aufnahme vom Zählerschrank (${bp.fileName}) unscharf: Wert nicht geraten.`,
               humanEdited: false,
             },
             evidenceMap,
@@ -1873,7 +1874,7 @@ export async function runSiteVisitPipeline(params: {
             confidence: Math.min(pA.confidence, pB.confidence),
             evidence: [],
             evidenceIds: evIds,
-            note: `Widerspruch zwischen Fotos: „${fileA}“ zeigt „${valA}“, während „${fileB}“ „${valB}“ zeigt — bitte klären.`,
+            note: `Widerspruch zwischen Fotos: „${fileA}“ zeigt „${valA}“, während „${fileB}“ „${valB}“ zeigt. Bitte klären.`,
             humanEdited: false,
           };
           inconsistencies.push({
@@ -1922,7 +1923,7 @@ export async function runSiteVisitPipeline(params: {
             confidence: Math.min(tA.confidence, tB.confidence),
             evidence: [],
             evidenceIds: evIds,
-            note: `Widerspruch im Gespräch: bei ${tsA} „${valA}“, später bei ${tsB} jedoch „${valB}“ — bitte mit Kunden klären.`,
+            note: `Widerspruch im Gespräch: bei ${tsA} „${valA}“, später bei ${tsB} jedoch „${valB}“. Bitte mit Kunden klären.`,
             humanEdited: false,
           };
           inconsistencies.push({
@@ -2060,8 +2061,8 @@ export async function runSiteVisitPipeline(params: {
             evidence: [],
             evidenceIds: [],
             note: item.required
-              ? 'Keine Angabe in Fotos oder Gespräch gefunden — bitte ergänzen.'
-              : 'Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.',
+              ? 'Keine Angabe in Fotos oder Gespräch gefunden: bitte ergänzen.'
+              : 'Nicht vor Ort erfasst: bei Bedarf durch Fachperson nachtragen.',
             humanEdited: false,
           };
         }
@@ -2105,7 +2106,7 @@ export async function runSiteVisitPipeline(params: {
     step: '5-euro-risk-radar',
     mode: anyLiveTavily ? 'live-tavily' : 'deterministic',
     durationMs: Date.now() - t5,
-    summary: `${risks.length} Flags (${risks.filter((r) => r.level !== 'low').length} Kostenrisiken): ${totalRiskMinEur}–${totalRiskMaxEur} €`,
+    summary: `${risks.length} Flags (${risks.filter((r) => r.level !== 'low').length} Kostenrisiken): ${totalRiskMinEur} bis ${totalRiskMaxEur} €`,
   });
 
   return {

@@ -468,7 +468,7 @@ export function createApiServer(): http.Server {
             file: body.fileName,
             observation: qualityPassed
               ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Qualität geprüft).'
-              : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf — manuelle Prüfung nötig.',
+              : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf: manuelle Prüfung nötig.',
           },
         });
         return;

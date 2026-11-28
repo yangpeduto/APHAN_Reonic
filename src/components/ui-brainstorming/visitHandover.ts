@@ -310,7 +310,7 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
 
   const mediaNotice =
     photoEvidenceCount > 0
-      ? `Mediendateien (Fotos, Audio, Video) sind nicht in dieser Datei eingebettet (${photoEvidenceCount} Foto-Verweis${photoEvidenceCount === 1 ? '' : 'e'} als Slot-/Dateireferenz dokumentiert; Originaldateien separat übergeben).`
+      ? `Mediendateien (Fotos, Audio, Video) sind nicht in dieser Datei eingebettet (${photoEvidenceCount} Fotoverweis${photoEvidenceCount === 1 ? '' : 'e'} als Slot- oder Dateireferenz dokumentiert; Originaldateien separat übergeben).`
       : 'Mediendateien (Fotos, Audio, Video) sind nicht in dieser Datei eingebettet.';
 
   return {
@@ -399,7 +399,7 @@ export function buildHandoverSummaryText(doc: VisitHandoverDocument): string {
   if (doc.openItems.length > 0) {
     lines.push(`Offene Punkte (${doc.openItems.length}):`);
     for (const open of doc.openItems) {
-      const detail = open.shortValue ? ` — ${open.shortValue}` : '';
+      const detail = open.shortValue ? `: ${open.shortValue}` : '';
       lines.push(`- [${statusLabelDe(open.status)}] ${open.label}${detail}`);
     }
   } else {

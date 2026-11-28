@@ -153,7 +153,7 @@ test('row subtitles, empty stages, conflict sources, and initial item selection 
   assert.ok(tc03Initial);
   const meterRisk = tc03.risks.find((r) => r.relatedItemId === tc03Initial.id);
   assert.ok(meterRisk);
-  assert.match(getChecklistRowSubtitle(tc03Initial, meterRisk), /2\.500 – 4\.500 €/);
+  assert.match(getChecklistRowSubtitle(tc03Initial, meterRisk), /2\.500 bis 4\.500 €/);
 
   // Non-photo missing Freetext item must say "Angabe fehlt", NOT "Foto fehlt"
   const missingText = tc04.items.find((i) => i.status === 'missing' && i.itemType === 'Freetext');

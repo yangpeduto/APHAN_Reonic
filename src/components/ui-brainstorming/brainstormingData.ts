@@ -148,7 +148,7 @@ export const INITIAL_EVIDENCE: Record<string, BrainstormEvidence> = {
   'ev-photo-roof': {
     id: 'ev-photo-roof',
     type: 'photo',
-    title: 'Hauptdach & Garagen-Anbau (schematisch)',
+    title: 'Hauptdach & Garagenanbau (schematisch)',
     slotLabel: 'Foto 03 · Dachfläche',
     illustrationKind: 'roof',
     box_2d: [250, 560, 620, 910],
@@ -168,7 +168,7 @@ export const INITIAL_EVIDENCE: Record<string, BrainstormEvidence> = {
   'ev-photo-hak': {
     id: 'ev-photo-hak',
     type: 'photo',
-    title: 'Hausanschlusskasten · Kunden-Nachreichung (schematisch)',
+    title: 'Hausanschlusskasten · Nachreichung durch Kunden (schematisch)',
     slotLabel: 'Kundenfoto · HAK',
     illustrationKind: 'hak',
     box_2d: [220, 240, 790, 760],
@@ -202,7 +202,7 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
     value: [],
     status: 'missing',
     evidenceIds: [],
-    note: 'Für Netzbetreiber-Anmeldung nötig. Verplombte Abdeckung niemals öffnen — Übersichtsfoto genügt.',
+    note: 'Für die Anmeldung beim Netzbetreiber nötig. Verplombte Abdeckung niemals öffnen, ein Übersichtsfoto genügt.',
     humanEdited: false,
     required: true,
   },
@@ -211,7 +211,7 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
     zoneId: 'keller',
     scopes: ['solar', 'heatpump'],
     label: 'Zählerschrank',
-    shortValue: '1.500 – 3.500 € · Fachprüfung',
+    shortValue: '1.500 bis 3.500 € · Fachprüfung',
     value: ['Austauschbedarf durch Elektrofachkraft prüfen'],
     status: 'needs_human',
     evidenceIds: ['ev-photo-cabinet'],
@@ -273,11 +273,11 @@ export const INITIAL_ITEMS: BrainstormChecklistItem[] = [
     zoneId: 'dach',
     scopes: ['solar'],
     label: 'Nebendach Garage (PV-Erweiterung)',
-    shortValue: 'Wellplatten · Asbest-Freigabe prüfen',
+    shortValue: 'Wellplatten · Asbestfreigabe prüfen',
     value: ['Vor Belegung Schadstofffreiheit prüfen'],
     status: 'needs_human',
     evidenceIds: ['ev-photo-roof'],
-    note: 'Graue Faserzement-Wellplatten auf Anbau sichtbar — Baujahr vor 1993 vor Ort abklären.',
+    note: 'Graue Faserzement-Wellplatten auf Anbau sichtbar: Baujahr vor 1993 vor Ort abklären.',
     humanEdited: false,
   },
 ];
@@ -287,7 +287,7 @@ export const INITIAL_RISKS: BrainstormRisk[] = [
     id: 'risk-cabinet',
     relatedItemId: 'meter-cabinet',
     severity: 'high',
-    title: 'Zählerschrank-Ertüchtigung / Kompletttausch',
+    title: 'Zählerschrank erneuern oder nachrüsten',
     explanation:
       'Schraubsicherungen auf schwarzer Tafel ohne SLS & Überspannungsschutz führen bei PV/WP-Inbetriebnahme zum Baustopp.',
     costMinEur: 1500,
@@ -318,7 +318,7 @@ export const SYNTHETIC_EVAL_PREVIEW: BrainstormEvalCase[] = [
     fieldsMatched: '8 / 8',
     conflictsMatched: '0 / 0',
     missingNoHallucination: '0 fehlen',
-    knownLimit: '—',
+    knownLimit: 'Alle Quellen verifiziert',
     passed: true,
   },
   {
@@ -343,5 +343,6 @@ export const SYNTHETIC_EVAL_PREVIEW: BrainstormEvalCase[] = [
 
 export function formatEurRange(min: number, max: number): string {
   const fmt = new Intl.NumberFormat('de-DE');
-  return `${fmt.format(min)} – ${fmt.format(max)} €`;
+  if (min === max) return `${fmt.format(min)} €`;
+  return `${fmt.format(min)} bis ${fmt.format(max)} €`;
 }
