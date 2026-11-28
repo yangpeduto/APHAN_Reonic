@@ -1245,12 +1245,18 @@ export async function runSiteVisitPipeline(params: {
   };
 
   const failedTriagePhotos = photoTriage.filter((tr) => !tr.qualityPassed);
+  const itemLabelById = new Map(allItems.map((it) => [it.id, it.label.toLowerCase()]));
   const meterCabinetTriageFailed = photoTriage.filter(
     (tr) =>
       !tr.qualityPassed &&
-      (tr.assignedSlotItemIds.some((id) =>
-        /9b1143a1-f60c-4c6a-8344-c20a9f6817ee|photo_meter_cabinet|meter/i.test(id),
-      ) ||
+      (tr.assignedSlotItemIds.some((id) => {
+        const slotLbl = itemLabelById.get(id) ?? '';
+        return (
+          /photo_meter_cabinet|meter/i.test(id) ||
+          slotLbl.includes('meter cabinet') ||
+          slotLbl.includes('zählerschrank')
+        );
+      }) ||
         /meter|zähler|zaehler/i.test(tr.fileName)),
   );
 
@@ -1277,14 +1283,12 @@ export async function runSiteVisitPipeline(params: {
     }
   }
 
-  // Sync dictated meter serial numbers between "Meter number" (02312763 / 8d990f28) and "Meter cabinet number" (adf45a2f)
+  // Sync dictated meter serial numbers across equivalent "Meter number" / "Meter cabinet number" Freetext fields
   const meterSerialGroup = allItems.filter((it) => {
     const lbl = it.label.trim().toLowerCase();
     return (
       it.type === 'Freetext' &&
-      (it.id === 'adf45a2f-3f33-4c4f-a737-c1ea25e40034' ||
-        lbl === 'meter cabinet number' ||
-        lbl === 'meter number')
+      (lbl === 'meter cabinet number' || lbl === 'meter number' || lbl === 'zählernummer')
     );
   });
   if (meterSerialGroup.length > 1) {
@@ -1488,11 +1492,12 @@ export async function runSiteVisitPipeline(params: {
           continue;
         }
 
-        // Photo quality check item (`148134d0-069e-402e-8098-3799af32c279`) -> flag `needs_human` when any photo failed quality!
+        // Photo quality check item -> flag `needs_human` when any photo failed quality (schema-agnostic by label)!
+        const itemLabelLower = item.label.trim().toLowerCase();
         if (
-          /^(148134d0-069e-402e-8098-3799af32c279|025b3032-678d-4113-828c-ac733e37f1cf)$/.test(
-            item.id,
-          ) &&
+          (itemLabelLower === 'photo quality check' ||
+            itemLabelLower.includes('photo quality') ||
+            itemLabelLower.includes('fotoqualität')) &&
           failedTriagePhotos.length > 0
         ) {
           const evIds = failedTriagePhotos.map((bp) =>
@@ -1533,9 +1538,10 @@ export async function runSiteVisitPipeline(params: {
           meterCabinetTriageFailed.length > 0 &&
           pFacts.length === 0 &&
           tFacts.length === 0 &&
-          /9e18fc3f-02f8-4064-bc94-9179ee9393de|meter_cabinet_replacement|adf45a2f-3f33-4c4f-a737-c1ea25e40034|meter cabinet number/i.test(
-            `${item.id} ${item.label}`,
-          )
+          (item.id === 'meter_cabinet_replacement' ||
+            (itemLabelLower.includes('meter cabinet') &&
+              (itemLabelLower.includes('replace') || itemLabelLower.includes('number'))) ||
+            (itemLabelLower.includes('zählerschrank') && itemLabelLower.includes('ersetz')))
         ) {
           const bp = meterCabinetTriageFailed[0];
           const evId = registerPhotoEvidence({

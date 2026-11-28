@@ -199,6 +199,147 @@ export async function fetchRecentEvalRunsFromClickHouse(limit = 5): Promise<
   }
 }
 
+export type ClickHouseAnalyticsSummary = {
+  configured: boolean;
+  visits: {
+    totalRuns: number;
+    totalFilled: number;
+    totalConflicts: number;
+    totalMissing: number;
+    totalNeedsHuman: number;
+    avgRiskMinEur: number;
+    avgRiskMaxEur: number;
+    totalRiskMinEur: number;
+    totalRiskMaxEur: number;
+  };
+  bySchemaMode: {
+    schemaId: string;
+    mode: string;
+    runs: number;
+    avgFilled: number;
+    avgConflicts: number;
+    avgRiskMaxEur: number;
+  }[];
+  evals: {
+    totalRuns: number;
+    avgAccuracy: number;
+    avgConflictRecall: number;
+    avgHallucinationRate: number;
+    latestAccuracy: number | null;
+  };
+};
+
+const EMPTY_ANALYTICS: ClickHouseAnalyticsSummary = {
+  configured: false,
+  visits: {
+    totalRuns: 0,
+    totalFilled: 0,
+    totalConflicts: 0,
+    totalMissing: 0,
+    totalNeedsHuman: 0,
+    avgRiskMinEur: 0,
+    avgRiskMaxEur: 0,
+    totalRiskMinEur: 0,
+    totalRiskMaxEur: 0,
+  },
+  bySchemaMode: [],
+  evals: {
+    totalRuns: 0,
+    avgAccuracy: 0,
+    avgConflictRecall: 0,
+    avgHallucinationRate: 0,
+    latestAccuracy: null,
+  },
+};
+
+export async function fetchAnalyticsSummaryFromClickHouse(): Promise<ClickHouseAnalyticsSummary> {
+  const cfg = getServerConfig();
+  if (!cfg.clickhouseUrl || !cfg.clickhousePassword) return EMPTY_ANALYTICS;
+  try {
+    await ensureTables();
+    const [visitAggRes, schemaRes, evalAggRes] = await Promise.all([
+      execClickHouse(`
+        SELECT
+          count() AS total_runs,
+          sum(filled_count) AS total_filled,
+          sum(conflict_count) AS total_conflicts,
+          sum(missing_count) AS total_missing,
+          sum(needs_human_count) AS total_needs_human,
+          round(avg(risk_min_eur), 0) AS avg_risk_min_eur,
+          round(avg(risk_max_eur), 0) AS avg_risk_max_eur,
+          sum(risk_min_eur) AS total_risk_min_eur,
+          sum(risk_max_eur) AS total_risk_max_eur
+        FROM reonic_visit_runs
+        FORMAT JSON
+      `),
+      execClickHouse(`
+        SELECT
+          schema_id,
+          mode,
+          count() AS runs,
+          round(avg(filled_count), 1) AS avg_filled,
+          round(avg(conflict_count), 2) AS avg_conflicts,
+          round(avg(risk_max_eur), 0) AS avg_risk_max_eur
+        FROM reonic_visit_runs
+        GROUP BY schema_id, mode
+        ORDER BY runs DESC
+        LIMIT 12
+        FORMAT JSON
+      `),
+      execClickHouse(`
+        SELECT
+          count() AS total_runs,
+          round(avg(overall_accuracy), 4) AS avg_accuracy,
+          round(avg(conflict_recall), 4) AS avg_conflict_recall,
+          round(avg(hallucination_rate), 4) AS avg_hallucination_rate,
+          argMax(overall_accuracy, ts) AS latest_accuracy
+        FROM reonic_eval_runs
+        FORMAT JSON
+      `),
+    ]);
+
+    const visitJson = (await visitAggRes.json()) as { data?: Record<string, unknown>[] };
+    const schemaJson = (await schemaRes.json()) as { data?: Record<string, unknown>[] };
+    const evalJson = (await evalAggRes.json()) as { data?: Record<string, unknown>[] };
+
+    const v = visitJson.data?.[0] ?? {};
+    const e = evalJson.data?.[0] ?? {};
+    const evalRuns = Number(e.total_runs ?? 0);
+
+    return {
+      configured: true,
+      visits: {
+        totalRuns: Number(v.total_runs ?? 0),
+        totalFilled: Number(v.total_filled ?? 0),
+        totalConflicts: Number(v.total_conflicts ?? 0),
+        totalMissing: Number(v.total_missing ?? 0),
+        totalNeedsHuman: Number(v.total_needs_human ?? 0),
+        avgRiskMinEur: Number(v.avg_risk_min_eur ?? 0),
+        avgRiskMaxEur: Number(v.avg_risk_max_eur ?? 0),
+        totalRiskMinEur: Number(v.total_risk_min_eur ?? 0),
+        totalRiskMaxEur: Number(v.total_risk_max_eur ?? 0),
+      },
+      bySchemaMode: (schemaJson.data ?? []).map((row) => ({
+        schemaId: String(row.schema_id ?? ''),
+        mode: String(row.mode ?? ''),
+        runs: Number(row.runs ?? 0),
+        avgFilled: Number(row.avg_filled ?? 0),
+        avgConflicts: Number(row.avg_conflicts ?? 0),
+        avgRiskMaxEur: Number(row.avg_risk_max_eur ?? 0),
+      })),
+      evals: {
+        totalRuns: evalRuns,
+        avgAccuracy: evalRuns > 0 ? Number(e.avg_accuracy ?? 0) : 0,
+        avgConflictRecall: evalRuns > 0 ? Number(e.avg_conflict_recall ?? 0) : 0,
+        avgHallucinationRate: evalRuns > 0 ? Number(e.avg_hallucination_rate ?? 0) : 0,
+        latestAccuracy: evalRuns > 0 ? Number(e.latest_accuracy ?? 0) : null,
+      },
+    };
+  } catch {
+    return { ...EMPTY_ANALYTICS, configured: true };
+  }
+}
+
 export async function probeClickHouseLive(): Promise<{ ok: boolean; detail: string }> {
   const cfg = getServerConfig();
   if (!cfg.clickhouseUrl || !cfg.clickhousePassword) {

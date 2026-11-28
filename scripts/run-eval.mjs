@@ -2,7 +2,7 @@
 import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import { createLiveServerHooks } from '../server/gemini-hooks.ts';
 import { logEvalReportToClickHouse } from '../server/partners/clickhouse.ts';
-import { loadAllServerSchemas } from '../server/reonic-loader.ts';
+import { hasOfficialReonicSchema, loadAllServerSchemas } from '../server/reonic-loader.ts';
 import { loadGroundTruthTestCases } from '../server/test-case-loader.ts';
 
 const args = process.argv.slice(2);
@@ -11,9 +11,18 @@ const noCache = args.includes('--no-cache');
 const jsonOnly = args.includes('--json');
 
 const extraSchemas = loadAllServerSchemas();
-const cases = loadGroundTruthTestCases();
+const officialSchemaPresent = hasOfficialReonicSchema(extraSchemas);
+const cases = officialSchemaPresent ? loadGroundTruthTestCases() : [];
 const liveHooks = createLiveServerHooks({ useCache: !noCache });
 const hooks = forceDeterministic ? { lookupNorm: liveHooks.lookupNorm } : liveHooks;
+
+if (!officialSchemaPresent && !jsonOnly) {
+  console.log(
+    '[eval] Note: data/reonic-challenge/checklist.example.en.json is gitignored by hackathon rules.\n' +
+      '[eval] Running built-in 5-case synthetic-fixtures benchmark (reonic-pv-heatpump-v1 + wallbox schema).\n' +
+      "[eval] Drop Reonic's checklist.example.en.json into data/reonic-challenge/ to run TC-01..TC-05 against the official h360Offer UUID schema.",
+  );
+}
 
 const report = await runBenchmarkSuite({
   cases: cases.length > 0 ? cases : undefined,

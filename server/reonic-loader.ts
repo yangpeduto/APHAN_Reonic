@@ -151,17 +151,52 @@ export function convertOfficialReonicChecklist(
   };
 }
 
+const OFFICIAL_CHECKLIST_CANDIDATES: readonly (readonly string[])[] = [
+  ['data', 'reonic-challenge', 'checklist.example.en.json'],
+  ['data', 'reonic-challenge', 'checklist', 'examples', 'checklist.example.en.json'],
+  ['data', 'reonic-challenge', 'data_reonic_big_hack', 'checklist.example.en.json'],
+];
+
+const OFFICIAL_TRANSCRIPT_DIRS: readonly (readonly string[])[] = [
+  ['data', 'reonic-challenge'],
+  ['data', 'reonic-challenge', 'transcripts'],
+  ['data', 'reonic-challenge', 'data_reonic_big_hack'],
+];
+
+const OFFICIAL_PHOTO_DIRS: readonly (readonly string[])[] = [
+  ['data', 'reonic-challenge', 'images', 'Hackathon Images'],
+  ['data', 'reonic-challenge', 'images'],
+];
+
+function resolveOfficialPhotoDir(rootDir: string): string | null {
+  for (const segments of OFFICIAL_PHOTO_DIRS) {
+    const dir = path.resolve(rootDir, ...segments);
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+    const hasImages = fs
+      .readdirSync(dir)
+      .some((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('._') && !f.startsWith('.'));
+    if (hasImages) return dir;
+  }
+  return null;
+}
+
+export function hasOfficialReonicSchema(schemas: ChecklistSchema[]): boolean {
+  return schemas.some((s) => s.id === 'reonic-official-h360-offer');
+}
+
 export function loadAllServerSchemas(rootDir = process.cwd()): ChecklistSchema[] {
   const extra: ChecklistSchema[] = [];
-  const officialPath = path.join(rootDir, 'data', 'reonic-challenge', 'checklist.example.en.json');
-  if (fs.existsSync(officialPath)) {
+  for (const segments of OFFICIAL_CHECKLIST_CANDIDATES) {
+    const officialPath = path.resolve(rootDir, ...segments);
+    if (!fs.existsSync(officialPath) || !fs.statSync(officialPath).isFile()) continue;
     try {
       const raw = JSON.parse(fs.readFileSync(officialPath, 'utf8')) as OfficialChecklist;
       if (Array.isArray(raw.blocks)) {
         extra.push(convertOfficialReonicChecklist(raw));
+        break;
       }
     } catch {
-      // Ignore malformed file
+      // Ignore malformed file and try next layout
     }
   }
   return [...extra, ...getBuiltInSchemas()];
@@ -192,11 +227,20 @@ export function loadOfficialReonicTranscript(
 ): { meetingName: string; segments: InputTranscriptSegment[] } | null {
   const canonicalName = ALLOWED_TRANSCRIPTS.get(fileName);
   if (!canonicalName) return null;
-  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge');
-  const full = path.resolve(baseDir, canonicalName);
-  if (!full.startsWith(baseDir + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
-    return null;
+  let full: string | null = null;
+  for (const segments of OFFICIAL_TRANSCRIPT_DIRS) {
+    const baseDir = path.resolve(rootDir, ...segments);
+    const candidate = path.resolve(baseDir, canonicalName);
+    if (
+      candidate.startsWith(baseDir + path.sep) &&
+      fs.existsSync(candidate) &&
+      fs.statSync(candidate).isFile()
+    ) {
+      full = candidate;
+      break;
+    }
   }
+  if (!full) return null;
   const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as {
     meetingName?: string;
     segments?: { timeSeconds: number; speaker: string; text: string }[];
@@ -215,8 +259,8 @@ export function loadOfficialReonicTranscript(
 }
 
 export function listOfficialReonicPhotos(rootDir = process.cwd()): string[] {
-  const imgDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
-  if (!fs.existsSync(imgDir) || !fs.statSync(imgDir).isDirectory()) return [];
+  const imgDir = resolveOfficialPhotoDir(rootDir);
+  if (!imgDir) return [];
   return fs
     .readdirSync(imgDir)
     .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('._') && !f.startsWith('.'))
@@ -227,7 +271,8 @@ export function resolveSafeOfficialReonicPhotoPath(
   fileName: string,
   rootDir = process.cwd(),
 ): string | null {
-  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  const baseDir = resolveOfficialPhotoDir(rootDir);
+  if (!baseDir) return null;
   const target = path.basename(fileName);
   const diskName = listOfficialReonicPhotos(rootDir).find((f) => f === target);
   if (!diskName) return null;
@@ -240,7 +285,8 @@ export function loadOfficialReonicPhotoSubset(
   fileNames: string[],
   rootDir = process.cwd(),
 ): InputPhoto[] {
-  const baseDir = path.resolve(rootDir, 'data', 'reonic-challenge', 'images', 'Hackathon Images');
+  const baseDir = resolveOfficialPhotoDir(rootDir);
+  if (!baseDir) return [];
   const requested = new Set(fileNames.map((n) => path.basename(n)));
   const availableOnDisk = listOfficialReonicPhotos(rootDir);
   const out: InputPhoto[] = [];

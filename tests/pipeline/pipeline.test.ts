@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
-import { loadAllServerSchemas } from '../../server/reonic-loader.ts';
+import { hasOfficialReonicSchema, loadAllServerSchemas } from '../../server/reonic-loader.ts';
 import { loadGroundTruthTestCases } from '../../server/test-case-loader.ts';
 import { mergeProposals } from '../../src/domain.ts';
 import { runSiteVisitPipeline } from '../../src/pipeline/analyze.ts';
@@ -298,6 +301,7 @@ test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE
   assert.ok((blurryPhoto.quality?.sharpness ?? 100) < 35);
 
   const extraSchemas = loadAllServerSchemas();
+  const hasOfficial = hasOfficialReonicSchema(extraSchemas);
   const report = await runBenchmarkSuite({
     cases,
     dataset: 'reonic-ground-truth-tc01-tc05',
@@ -305,16 +309,25 @@ test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE
   });
 
   assert.equal(report.cases.length, 5);
-  assert.equal(report.overallAccuracy, 1);
   assert.equal(report.flagRecall, 1);
-  assert.equal(report.conflictRecall, 1);
-  assert.equal(report.hallucinationRateOnMissing, 0);
+
+  if (hasOfficial) {
+    for (const c of report.cases) {
+      assert.ok(c.totalFields >= 15, `Expected >=15 evaluated fields on ${c.caseId}`);
+    }
+    assert.equal(report.overallAccuracy, 1);
+    assert.equal(report.conflictRecall, 1);
+    assert.equal(report.hallucinationRateOnMissing, 0);
+  } else {
+    // Fresh clone without gitignored Reonic JSON: schema UUIDs do not match built-in IDs -> must NOT fake 100% accuracy!
+    assert.equal(report.overallAccuracy, 0);
+  }
 
   const tc03Score = report.cases.find((c) => c.caseId.startsWith('TC-03'))!;
   assert.ok(tc03Score.detectedFlags.includes('MC_FULL_REPLACEMENT_MANDATORY'));
   assert.ok(tc03Score.detectedFlags.includes('MAIN_FUSE_BOTTLENECK_DIVERSITY'));
 
-  // Verify every emitted RiskRadarItem across all 5 cases has level in {'high','medium','low'}
+  // Verify every emitted RiskRadarItem across all 5 cases has level in {'high','medium','low'} and costBasis
   for (const tc of cases) {
     const res = await runSiteVisitPipeline({
       visitId: tc.id,
@@ -326,11 +339,155 @@ test('TC-01..TC-05 ground-truth benchmark hits 100% Flag Recall (incl. MAIN_FUSE
       assert.ok(r.level === 'high' || r.level === 'medium' || r.level === 'low');
       assert.equal(r.severity, r.level);
       assert.ok(r.code.length > 0);
+      assert.ok(
+        r.costBasis === 'vz-rlp-2026-median' ||
+          r.costBasis === 'dach-guideline' ||
+          r.costBasis === 'baseline',
+      );
     }
 
     const studio = mapPipelineResultToStudioView(res, { testCaseId: tc.id });
     assert.ok(studio.items.length > 10);
     assert.ok(studio.risks.length >= 1);
+  }
+});
+
+test('eval suite never reports fake 100% accuracy when expected fields do not exist in loaded schema', async () => {
+  const mismatched = await runBenchmarkSuite({
+    cases: [
+      {
+        id: 'mismatch-1',
+        title: 'Unloaded schema IDs',
+        schemaId: 'non-existent-schema-id',
+        photos: [],
+        transcript: [],
+        expected: {
+          'non-existent-uuid-1': { status: 'filled', value: ['Yes'] },
+        },
+        expectedFlags: [],
+      },
+    ],
+    dataset: 'synthetic-fixtures',
+  });
+  assert.equal(mismatched.cases[0].totalFields, 0);
+  assert.equal(mismatched.cases[0].fieldAccuracy, 0);
+  assert.equal(mismatched.overallAccuracy, 0);
+});
+
+test('reonic-loader supports both root and checklist/examples directory layouts', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-reonic-loader-'));
+  try {
+    const nestedDir = path.join(tmpDir, 'data', 'reonic-challenge', 'checklist', 'examples');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(nestedDir, 'checklist.example.en.json'),
+      JSON.stringify({
+        type: 'h360Offer',
+        name: 'Test Official Layout',
+        blocks: [
+          {
+            name: 'PV',
+            segments: [
+              {
+                name: 'Roof',
+                items: [{ id: 'item-1', type: 'Freetext', title: 'Roof pitch', required: false }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const loaded = loadAllServerSchemas(tmpDir);
+    assert.equal(hasOfficialReonicSchema(loaded), true);
+    assert.equal(loaded[0].name, 'Test Official Layout');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo upload quality check work end to end', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  const prevRedirect = process.env.SMS_REDIRECT_TO;
+  process.env.DEMO_FORCE_MOCK = '1';
+  delete process.env.SMS_REDIRECT_TO;
+
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+
+  try {
+    const analyticsRes = await fetch(`http://127.0.0.1:${port}/api/analytics/summary`);
+    assert.equal(analyticsRes.status, 200);
+    const analytics = (await analyticsRes.json()) as {
+      configured: boolean;
+      visits: { totalRuns: number };
+      evals: { totalRuns: number };
+    };
+    assert.equal(analytics.configured, false);
+    assert.equal(analytics.visits.totalRuns, 0);
+    assert.equal(analytics.evals.totalRuns, 0);
+
+    const evalRes = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'deterministic' }),
+    });
+    assert.equal(evalRes.status, 200);
+    const evalReport = (await evalRes.json()) as {
+      overallAccuracy: number;
+      cases: { totalFields: number }[];
+    };
+    assert.ok(evalReport.cases.every((c) => c.totalFields > 0));
+    assert.equal(evalReport.overallAccuracy, 1);
+
+    // 2FA follow-up + JPEG quality gate on uploaded customer photo (using real TC-05 blurry photo!)
+    const reqRes = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitId: 'v-upload-test', itemId: 'hak', itemLabel: 'HAK' }),
+    });
+    assert.equal(reqRes.status, 200);
+    const ticket = (await reqRes.json()) as { token: string; demoCodeHint: string };
+
+    const verRes = await fetch(`http://127.0.0.1:${port}/api/customer-request/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: ticket.token, code: ticket.demoCodeHint }),
+    });
+    assert.equal(verRes.status, 200);
+
+    const blurryPath = path.resolve(
+      process.cwd(),
+      'data',
+      'test-cases',
+      'TC-05-gaps-and-blurry',
+      'photos',
+      '03_meter_cabinet_blurry.jpg',
+    );
+    const blurryBase64 = fs.readFileSync(blurryPath).toString('base64');
+    const upRes = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: ticket.token,
+        fileName: '03_meter_cabinet_blurry.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: blurryBase64,
+      }),
+    });
+    assert.equal(upRes.status, 200);
+    const uploaded = (await upRes.json()) as {
+      status: string;
+      bytes: number;
+      quality: { passed: boolean; sharpness: number };
+    };
+    assert.ok(uploaded.bytes > 1000);
+    assert.equal(uploaded.quality.passed, false);
+    assert.equal(uploaded.status, 'needs_human');
+  } finally {
+    process.env.DEMO_FORCE_MOCK = prevMock;
+    if (prevRedirect !== undefined) process.env.SMS_REDIRECT_TO = prevRedirect;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
