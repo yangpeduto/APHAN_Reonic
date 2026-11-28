@@ -426,3 +426,29 @@ test('visit persistence preserves extra plain fields added by merged branches an
     /Lokales Speichern fehlgeschlagen/,
   );
 });
+test('persistence: a hand-drawn signature survives serialize and restore', () => {
+  const signatureDataUrl = `data:image/png;base64,${'iVBORw0KGgo'.repeat(12)}`;
+  const snapshot = makeSampleSnapshot();
+  snapshot.items = [
+    ...snapshot.items,
+    makeItem('visit_signature', {
+      zoneId: 'wohnraum',
+      label: 'Unterschrift Begehungsprotokoll',
+      itemType: 'Signature',
+      value: ['Eigenhändig unterschrieben'],
+      humanEdited: true,
+      signatureDataUrl,
+      signedAt: '2026-11-29T13:35:00.000Z',
+    }),
+  ];
+  const bundle = serializeVisitSnapshot(snapshot);
+  const restored = deserializeVisitSnapshot(structuredClone(bundle.record), bundle.blobs, {
+    createObjectURL: () => 'blob:restored/1',
+  });
+
+  assert.ok(restored);
+  const signature = restored.snapshot.items.find((i) => i.id === 'visit_signature');
+  assert.equal(signature?.signatureDataUrl, signatureDataUrl);
+  assert.equal(signature?.signedAt, '2026-11-29T13:35:00.000Z');
+  assert.equal(signature?.humanEdited, true);
+});

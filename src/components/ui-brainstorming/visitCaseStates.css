@@ -61,51 +61,6 @@
   margin-top: 8px;
 }
 
-/* Signature Notice Box */
-.ap-signature-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 13px 14px;
-  border-radius: 16px;
-  background: var(--ap-stone-elevated);
-  border: 1px solid var(--ap-stone-line);
-  box-sizing: border-box;
-  min-width: 0;
-}
-
-.ap-signature-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--ap-stone-pill);
-  color: var(--ap-ink);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.ap-signature-box > div {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.ap-signature-box strong {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--ap-ink);
-}
-
-.ap-signature-box span {
-  font-size: 13px;
-  line-height: 1.42;
-  color: var(--ap-ink-soft);
-  overflow-wrap: anywhere;
-}
-
 /* Inline Manual Entry for Non-Photo Missing Fields */
 .ap-manual-entry {
   display: flex;

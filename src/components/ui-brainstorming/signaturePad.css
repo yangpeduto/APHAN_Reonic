@@ -1,0 +1,121 @@
+/* Eigenhändige Unterschrift: monochromes Signaturfeld in der Detail-Karte.
+   Ruhig, ohne Rahmen-Lärm; nutzt die Tokens aus aphanFieldStudio.css. */
+
+.ap-signature-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-signature-surface {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 2;
+  min-height: 150px;
+  max-height: 260px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-ink) 10%, transparent);
+  overflow: hidden;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-signature-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--ap-ink);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ap-signature-baseline {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 30%;
+  height: 1px;
+  background: color-mix(in srgb, var(--ap-ink) 14%, transparent);
+  pointer-events: none;
+}
+
+.ap-signature-placeholder {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(30% + 10px);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: color-mix(in srgb, var(--ap-ink) 32%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+
+.ap-signature-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.ap-signature-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-signature-actions .ap-dark-action,
+.ap-signature-actions .ap-light-action,
+.ap-signature-resign {
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ap-signature-actions button:disabled {
+  opacity: 0.38;
+  cursor: default;
+  transform: none;
+}
+
+.ap-signature-cancel {
+  align-self: center;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ap-ink-faint);
+  cursor: pointer;
+}
+
+.ap-signature-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.ap-app.ap-mono-light .ap-detail-card .ap-signature-surface {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+}

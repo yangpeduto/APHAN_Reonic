@@ -104,7 +104,9 @@ import {
   resolveConflictSources,
   shouldShowDetailNote,
 } from './visitCaseHelpers';
-import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
+import { VisitErrorState, VisitLoadingState } from './VisitCaseStates';
+import { SignatureImage, SignaturePad, type SignaturePadResult } from './SignaturePad';
+import { applyHandSignature, formatSignedAtLabel, isHandSignedItem } from './signaturePadLogic';
 import { QuoteAudioControl, useVisitRecordingPlayer } from './RecordingPlayback';
 import { VisitSummarySheet } from './VisitSummarySheet';
 import { TranscriptHistory } from './TranscriptHistory';
@@ -192,6 +194,7 @@ export function AphanFieldStudio({
   // Answers heard in the conversation wait here until the consultant confirms them.
   const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
   const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
+  const [resigningItemId, setResigningItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
   const [consentSheetOpen, setConsentSheetOpen] = useState(false);
   // The recording choice is asked once per opening of a visit; to change it, go back to the
@@ -1400,6 +1403,19 @@ export function AphanFieldStudio({
     notify(`Geklärt & geschützt: ${choiceLabel}`);
   }
 
+  /** The only way a signature gets filled: real human strokes from the SignaturePad. */
+  function saveHandSignature(item: BrainstormChecklistItem, result: SignaturePadResult) {
+    const updated = applyHandSignature(item, result);
+    if (!updated) return;
+    const nextItems = itemsRef.current.map((x) => (x.id === updated.id ? updated : x));
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    setPendingAnswers((prev) =>
+      removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
+    );
+    setResigningItemId(null);
+    notify(`Unterschrift gespeichert: ${updated.label}`);
+  }
   function applyManualItemUpdate(updated: BrainstormChecklistItem) {
     const nextItems = itemsRef.current.map((item) => (item.id === updated.id ? updated : item));
     itemsRef.current = nextItems;
@@ -2315,7 +2331,8 @@ export function AphanFieldStudio({
               /* Single Clean Stage + Focused Decision Card */
               <>
                 {/* Top Stage: Either Photo Viewer OR Calm Audio Quote Stage */}
-                {activeEvidence?.type === 'photo' ? (
+                {/* Signatures need no stage: the signing field lives in the card below. */}
+                {isSignatureItem(selectedItem) ? null : activeEvidence?.type === 'photo' ? (
                   <ZoomablePhotoStage
                     kind={activeEvidence.illustrationKind}
                     customImageUrl={activeEvidence.customImageUrl}
@@ -2361,7 +2378,7 @@ export function AphanFieldStudio({
                 )}
 
                 {/* Source Switcher Pills (only when field has multiple sources, e.g. Photo + Audio!) */}
-                {selectedItem.evidenceIds.length > 1 && (
+                {selectedItem.evidenceIds.length > 1 && !isSignatureItem(selectedItem) && (
                   <div className="ap-source-pills">
                     {selectedItem.evidenceIds.map((id) => {
                       const ev = evidenceMap[id];
@@ -2388,7 +2405,7 @@ export function AphanFieldStudio({
                       {getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
                     </span>
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
-                    {dataSourceLabel === 'Beispielfall' && (
+                    {dataSourceLabel === 'Beispielfall' && !isSignatureItem(selectedItem) && (
                       <span className="ap-demo-tag">Demo</span>
                     )}
                   </div>
@@ -2401,16 +2418,29 @@ export function AphanFieldStudio({
                       onAskAgain={() => askAgainForPendingAnswer(selectedPendingAnswer)}
                     />
                   )}
-                  {/* Generic filler on agreeing fields, conflicts and empty open points stays hidden. */}
-                  {selectedItem.status !== 'conflict' && shouldShowDetailNote(selectedItem) && (
-                    <p className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}>
-                      {selectedPendingAnswer ? 'Vorher: ' : ''}
-                      {selectedItem.note}
+                  {isSignatureItem(selectedItem) && (
+                    <p className="ap-detail-desc">
+                      {isHandSignedItem(selectedItem)
+                        ? ['Eigenhändig unterschrieben', formatSignedAtLabel(selectedItem.signedAt)]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : 'Vor Ort eigenhändig unterschreiben'}
                     </p>
                   )}
+                  {/* Generic filler on agreeing fields, conflicts and empty open points stays hidden. */}
+                  {!isSignatureItem(selectedItem) &&
+                    selectedItem.status !== 'conflict' &&
+                    shouldShowDetailNote(selectedItem) && (
+                      <p
+                        className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}
+                      >
+                        {selectedPendingAnswer ? 'Vorher: ' : ''}
+                        {selectedItem.note}
+                      </p>
+                    )}
 
                   {/* Filled value: one clean line (the eyebrow already says who confirmed it) */}
-                  {selectedItem.status === 'filled' && (
+                  {selectedItem.status === 'filled' && !isSignatureItem(selectedItem) && (
                     <div className="ap-confirmed-box">
                       <span className="ap-check filled">
                         <Check size={14} strokeWidth={2.5} />
@@ -2435,10 +2465,34 @@ export function AphanFieldStudio({
                     />
                   )}
 
-                  {/* Signature Guardrail: Never auto-signed */}
-                  {isSignatureItem(selectedItem) && selectedItem.status !== 'filled' && (
-                    <SignatureNoticeBox />
-                  )}
+                  {/* Signature guardrail: only real human strokes can sign, never the AI. */}
+                  {isSignatureItem(selectedItem) &&
+                    (isHandSignedItem(selectedItem) && resigningItemId !== selectedItem.id ? (
+                      <div className="ap-signature-saved">
+                        <SignatureImage
+                          dataUrl={selectedItem.signatureDataUrl!}
+                          alt={`Gespeicherte Unterschrift: ${selectedItem.label}`}
+                        />
+                        <button
+                          type="button"
+                          className="ap-light-action ap-signature-resign"
+                          onClick={() => setResigningItemId(selectedItem.id)}
+                        >
+                          Neu unterschreiben
+                        </button>
+                      </div>
+                    ) : (
+                      <SignaturePad
+                        key={selectedItem.id}
+                        label={`Unterschriftsfeld: ${selectedItem.label}`}
+                        onSave={(result) => saveHandSignature(selectedItem, result)}
+                        onCancel={
+                          isHandSignedItem(selectedItem)
+                            ? () => setResigningItemId(null)
+                            : undefined
+                        }
+                      />
+                    ))}
 
                   {/* Missing Item Follow-Up: Photo slot -> Camera/SMS; Text/Radio slot -> Manual entry/SMS */}
                   {selectedItem.status === 'missing' && !isSignatureItem(selectedItem) && (

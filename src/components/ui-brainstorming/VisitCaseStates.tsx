@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Check, Loader2, PenLine, RefreshCw } from 'lucide-react';
+import { AlertCircle, Check, Loader2, RefreshCw } from 'lucide-react';
 import './visitCaseStates.css';
 
 export function VisitLoadingState({
@@ -52,23 +52,6 @@ export function VisitErrorState({
         <button type="button" className="ap-light-action" onClick={onLoadDemoFallback}>
           <span>Lokalen Beispielfall laden (Demo)</span>
         </button>
-      </div>
-    </div>
-  );
-}
-
-export function SignatureNoticeBox() {
-  return (
-    <div className="ap-signature-box" role="note">
-      <span className="ap-signature-icon" aria-hidden="true">
-        <PenLine size={16} strokeWidth={2} />
-      </span>
-      <div>
-        <strong>Manuelle Unterschrift nötig</strong>
-        <span>
-          Unterschriften werden niemals automatisch von der KI gesetzt. Vor Übergabe im Protokoll
-          eigenhändig unterzeichnen.
-        </span>
       </div>
     </div>
   );

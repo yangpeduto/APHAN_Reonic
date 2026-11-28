@@ -58,6 +58,13 @@ export type BrainstormChecklistItem = {
   humanEdited: boolean;
   auditReason?: string;
   required?: boolean;
+  /**
+   * Local proof of a hand-drawn signature (PNG data URL). Only ever set by human strokes in
+   * `SignaturePad` via `applyHandSignature`; the AI pipeline never writes this field.
+   */
+  signatureDataUrl?: string;
+  /** ISO timestamp of the hand-drawn signature. */
+  signedAt?: string;
 };
 
 export type BrainstormEvalCase = {
