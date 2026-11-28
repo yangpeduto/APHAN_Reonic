@@ -506,6 +506,8 @@ export function AphanFieldStudio({
       itemsRef.current = restored.items;
       evidenceMapRef.current = restored.evidenceMap;
       activeAppointmentIdRef.current = restored.activeAppointment.id;
+      // A restored checklist counts as loaded, so it is not fetched again and keeps being saved.
+      visitLoadedRef.current = restored.items.length > 0;
       setScreenView(restored.screenView);
       setSelectedDayId(restored.selectedDayId);
       setActiveAppointment(restored.activeAppointment);
