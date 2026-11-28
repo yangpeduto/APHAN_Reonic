@@ -21,11 +21,13 @@ import {
   conflictDetailWorthShowing,
   getAppointmentOpenCount,
   getChecklistRowSubtitle,
+  getDetailStatusEyebrow,
   getEmptyStageCopy,
   isPhotoChecklistItem,
   isSignatureItem,
   pickInitialSelectedItem,
   resolveConflictSources,
+  shouldShowDetailNote,
 } from '../src/components/ui-brainstorming/visitCaseHelpers.ts';
 
 const VALID_ZONE_IDS = new Set(BRAINSTORM_ZONES.map((z) => z.id));
@@ -266,4 +268,60 @@ test('conflict card details only show German context that the value does not alr
   const quote = 'Für Warmwasser haben wir nur einen kleinen Durchlauferhitzer unter der Spüle.';
   assert.equal(conflictDetailWorthShowing(quote, 'Durchlauferhitzer'), quote);
   assert.equal(conflictDetailWorthShowing(undefined, 'Durchlauferhitzer'), undefined);
+});
+
+test('detail card keeps the status line short and hides generic filler, never demo markers or human notes', () => {
+  const base: BrainstormChecklistItem = {
+    id: 'hp_distance_neighbour',
+    zoneId: 'aussen',
+    scopes: ['heatpump'],
+    itemType: 'Radio',
+    label: 'Abstand des Wärmepumpen-Aufstellorts zum Nachbargebäude',
+    shortValue: '<5 m',
+    value: ['<5 m'],
+    status: 'filled',
+    evidenceIds: ['ev-photo', 'ev-audio'],
+    note: 'Übereinstimmend durch Foto und Gespräch belegt.',
+    humanEdited: false,
+  };
+
+  assert.equal(getDetailStatusEyebrow(base), 'Belegt');
+  assert.equal(getDetailStatusEyebrow({ ...base, humanEdited: true }), 'Bestätigt');
+  assert.equal(getDetailStatusEyebrow({ ...base, status: 'conflict' }), 'Widerspruch');
+  assert.equal(getDetailStatusEyebrow(base, true), 'Wartet auf OK');
+  assert.equal(
+    getDetailStatusEyebrow({ ...base, status: 'missing', itemType: 'Image', evidenceIds: [] }),
+    'Foto fehlt',
+  );
+  assert.equal(getDetailStatusEyebrow({ ...base, status: 'missing', evidenceIds: [] }), 'Offen');
+
+  // Generic pipeline filler on an agreeing field is redundant with the evidence tabs.
+  assert.equal(shouldShowDetailNote(base), false);
+  assert.equal(
+    shouldShowDetailNote({ ...base, note: '2 geprüfte Aufnahme(n) zugeordnet.' }),
+    false,
+  );
+  assert.equal(
+    shouldShowDetailNote({ ...base, note: 'Belegt durch wörtliches Zitat („unter fünf Meter“).' }),
+    false,
+  );
+
+  // Honesty markers, real observations and human clarifications always stay visible.
+  assert.equal(
+    shouldShowDetailNote({
+      ...base,
+      note: 'Schematischer Beleg im Demofall ergänzt; keine echte Aufnahme ausgewertet.',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldShowDetailNote({ ...base, note: 'Hauswand des Nachbarn rund 4 m entfernt.' }),
+    true,
+  );
+  assert.equal(shouldShowDetailNote({ ...base, humanEdited: true }), true);
+  assert.equal(
+    shouldShowDetailNote({ ...base, status: 'conflict', note: 'Widerspruch: Foto vs. Gespräch.' }),
+    true,
+  );
+  assert.equal(shouldShowDetailNote({ ...base, status: 'missing', evidenceIds: [] }), false);
 });

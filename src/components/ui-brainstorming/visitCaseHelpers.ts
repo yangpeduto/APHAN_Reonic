@@ -197,6 +197,41 @@ export function getChecklistRowSubtitle(
   return cleanVal || 'Belegt';
 }
 
+/** One short word or two for the detail card head, so it never wraps on a phone. */
+export function getDetailStatusEyebrow(
+  item: BrainstormChecklistItem,
+  hasPendingAnswer = false,
+): string {
+  if (hasPendingAnswer) return 'Wartet auf OK';
+  if (item.status === 'conflict') return 'Widerspruch';
+  if (isSignatureItem(item) && item.status !== 'filled') return 'Unterschrift';
+  if (item.status === 'needs_human') return 'Fachprüfung';
+  if (item.status === 'missing') return isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Offen';
+  return item.humanEdited ? 'Bestätigt' : 'Belegt';
+}
+
+/**
+ * Standard sentences the pipeline writes on every agreeing field. The evidence tabs and the value
+ * box already say the same, so the detail card leaves them out. Demo markers and real observations
+ * stay visible.
+ */
+const GENERIC_FILLED_NOTE_PATTERNS: RegExp[] = [
+  /^Übereinstimmend durch Foto und Gespräch belegt\.?$/,
+  /^\d+ geprüfte Aufnahme\(n\) zugeordnet\.?$/,
+  /^Belegt durch wörtliches Zitat\b/,
+];
+
+export function shouldShowDetailNote(item: BrainstormChecklistItem): boolean {
+  const note = item.note?.trim();
+  if (!note) return false;
+  // An empty open point needs no extra sentence: the eyebrow already says what is missing.
+  if (item.status === 'missing' && item.evidenceIds.length === 0) return false;
+  if (item.status === 'filled' && !item.humanEdited) {
+    return !GENERIC_FILLED_NOTE_PATTERNS.some((pattern) => pattern.test(note));
+  }
+  return true;
+}
+
 export function getEmptyStageCopy(item: BrainstormChecklistItem): {
   kind: 'signature' | 'photo' | 'field';
   title: string;

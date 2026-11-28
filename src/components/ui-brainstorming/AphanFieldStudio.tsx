@@ -96,11 +96,13 @@ import {
   formatEvidencePillLabel,
   getAppointmentOpenCount,
   getChecklistRowSubtitle,
+  getDetailStatusEyebrow,
   getEmptyStageCopy,
   isPhotoChecklistItem,
   isSignatureItem,
   pickInitialSelectedItem,
   resolveConflictSources,
+  shouldShowDetailNote,
 } from './visitCaseHelpers';
 import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
 import { QuoteAudioControl, useVisitRecordingPlayer } from './RecordingPlayback';
@@ -2383,24 +2385,11 @@ export function AphanFieldStudio({
                 <div className="ap-detail-card">
                   <div className="ap-detail-meta">
                     <span className="ap-eyebrow">
-                      {selectedPendingAnswer
-                        ? 'Neue Antwort wartet auf OK'
-                        : selectedItem.status === 'conflict'
-                          ? 'Widerspruch'
-                          : isSignatureItem(selectedItem) && selectedItem.status !== 'filled'
-                            ? 'Unterschrift (manuell)'
-                            : selectedItem.status === 'needs_human'
-                              ? 'Fachprüfung vor Angebot'
-                              : selectedItem.status === 'missing'
-                                ? isPhotoChecklistItem(selectedItem)
-                                  ? 'Pflichtbeleg fehlt'
-                                  : 'Angabe fehlt'
-                                : selectedItem.humanEdited
-                                  ? 'Vom Planer bestätigt'
-                                  : 'Mit Originalquelle belegt'}
+                      {getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
                     </span>
-                    {selectedItem.status !== 'conflict' && (
-                      <span className="ap-demo-tag">{dataSourceLabel}</span>
+                    {/* Only the short demo marker: technical source labels stay out of the card. */}
+                    {dataSourceLabel === 'Beispielfall' && (
+                      <span className="ap-demo-tag">Demo</span>
                     )}
                   </div>
 
@@ -2412,20 +2401,13 @@ export function AphanFieldStudio({
                       onAskAgain={() => askAgainForPendingAnswer(selectedPendingAnswer)}
                     />
                   )}
-                  {/* An empty open point needs no extra sentence: the eyebrow already says what is missing.
-                      A conflict needs none either: the two source cards below say it. */}
-                  {selectedItem.note &&
-                    selectedItem.status !== 'conflict' &&
-                    !(
-                      selectedItem.status === 'missing' && selectedItem.evidenceIds.length === 0
-                    ) && (
-                      <p
-                        className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}
-                      >
-                        {selectedPendingAnswer ? 'Vorher: ' : ''}
-                        {selectedItem.note}
-                      </p>
-                    )}
+                  {/* Generic filler on agreeing fields, conflicts and empty open points stays hidden. */}
+                  {selectedItem.status !== 'conflict' && shouldShowDetailNote(selectedItem) && (
+                    <p className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}>
+                      {selectedPendingAnswer ? 'Vorher: ' : ''}
+                      {selectedItem.note}
+                    </p>
+                  )}
 
                   {/* Filled value: one clean line (the eyebrow already says who confirmed it) */}
                   {selectedItem.status === 'filled' && (
@@ -2532,23 +2514,26 @@ export function AphanFieldStudio({
                           {formatEurRange(relatedRisk.costMinEur, relatedRisk.costMaxEur)}
                         </span>
                       </div>
-                      <p>{relatedRisk.explanation}</p>
-                      <small>
-                        {relatedRisk.normCode}
-                        {relatedRisk.normUrl ? (
-                          <>
-                            {' · '}
-                            <a
-                              href={relatedRisk.normUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="ap-norm-link"
-                            >
-                              Quelle öffnen
-                            </a>
-                          </>
-                        ) : null}
-                      </small>
+                      <details className="ap-risk-details">
+                        <summary>Details &amp; Quelle</summary>
+                        <p>{relatedRisk.explanation}</p>
+                        <small>
+                          {relatedRisk.normCode}
+                          {relatedRisk.normUrl ? (
+                            <>
+                              {' · '}
+                              <a
+                                href={relatedRisk.normUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="ap-norm-link"
+                              >
+                                Quelle öffnen
+                              </a>
+                            </>
+                          ) : null}
+                        </small>
+                      </details>
                     </div>
                   )}
                 </div>
