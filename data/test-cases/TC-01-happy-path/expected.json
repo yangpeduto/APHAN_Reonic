@@ -1,0 +1,414 @@
+{
+  "caseId": "TC-01-happy-path",
+  "title": "TC-01: Happy Path (Modern Single-Family House, PV + Heat Pump)",
+  "checklistType": "h360Offer",
+  "items": {
+    "6c27d96c-a094-4a04-a792-66b929c22029": {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "title": "Desired system size in kWp",
+      "type": "Radio",
+      "value": "10-15 kWp",
+      "partIds": ["9004bed8-4ef4-4be8-923c-41f18601075c"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 7,
+          "quote": "We were thinking around twelve kilowatt peak, so right in that ten to fifteen range."
+        }
+      ]
+    },
+    "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "title": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["5658cef7-0066-4811-9465-6be36adc046a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 9,
+          "quote": "Yes, definitely. We want the heat pump and battery to run automatically when solar production is high."
+        }
+      ]
+    },
+    "9e6950c6-70b7-4121-acb7-f4a348826585": {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "title": "When should the project be carried out?",
+      "type": "Radio",
+      "value": "In 2-3 months",
+      "partIds": ["eae19f44-81c0-46d8-8bcd-831f99cff499"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 11,
+          "quote": "Ideally in two to three months, right when spring starts."
+        }
+      ]
+    },
+    "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "title": "Competing offer received?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 13,
+          "quote": "No, you are the first company we invited out here."
+        }
+      ]
+    },
+    "3a610b58-00e9-4a9f-8250-dfde30075803": {
+      "id": "3a610b58-00e9-4a9f-8250-dfde30075803",
+      "title": "Other customer wishes",
+      "type": "Freetext",
+      "value": "All-black PV modules preferred for aesthetic reasons; 10 kWh battery storage.",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 15,
+          "quote": "My wife really wants all-black modules on the south roof and a ten kilowatt-hour battery."
+        }
+      ]
+    },
+    "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "title": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["5f14b66f-ab89-4d37-acaa-bddc0666d4fd"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 17,
+          "quote": "No, not listed at all. The house was built in 2014 as a detached single-family house."
+        }
+      ]
+    },
+    "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "title": "Ownership",
+      "type": "Radio",
+      "value": "Owner and primary residence",
+      "partIds": ["bb8e651a-8ac4-492d-8c14-71aaee98c515"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 19,
+          "quote": "Yes, we own it and it is our primary residence."
+        }
+      ]
+    },
+    "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "title": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_scaffolding_facade_south.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 21,
+          "quote": "Scaffolding is no problem at all, the lawn along the south facade is completely flat and four metres wide."
+        }
+      ]
+    },
+    "b3d365c5-3e1b-44f1-a790-d3f8cb089a81": {
+      "id": "b3d365c5-3e1b-44f1-a790-d3f8cb089a81",
+      "title": "Scaffolding area",
+      "type": "Image",
+      "value": ["01_scaffolding_facade_south.jpg"],
+      "partValues": {
+        "806a352f-7026-44bc-9101-d8dc8f9bd449": ["01_scaffolding_facade_south.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_scaffolding_facade_south.jpg"
+        }
+      ]
+    },
+    "1aa2942f-cf3c-4dbc-bd41-354d75390a11": {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "title": "Photos of the roof surfaces",
+      "type": "Image",
+      "value": ["02_roof_south_frankfurt_pan.jpg"],
+      "partValues": {
+        "842e9534-7f80-452a-b4af-4f8159b44e9a": ["02_roof_south_frankfurt_pan.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_south_frankfurt_pan.jpg"
+        }
+      ]
+    },
+    "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+      "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "title": "Roof pitch",
+      "type": "Freetext",
+      "value": "35 degrees",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 23,
+          "quote": "The architect plans say thirty-five degrees roof pitch facing due south."
+        }
+      ]
+    },
+    "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "title": "Tile type",
+      "type": "Radio",
+      "value": "Frankfurt pan tile",
+      "partIds": ["60547455-9b00-432e-81f4-38548958e783"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_roof_tile_closeup_frankfurt_pan.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 24,
+          "quote": "Those are classic Braas Frankfurt pan tiles, standard concrete tiles."
+        }
+      ]
+    },
+    "8386b490-4831-4fd2-b8b1-2b2029872d15": {
+      "id": "8386b490-4831-4fd2-b8b1-2b2029872d15",
+      "title": "Photo of a roof tile",
+      "type": "Image",
+      "value": ["03_roof_tile_closeup_frankfurt_pan.jpg"],
+      "partValues": {
+        "a21f5534-2048-4635-9a47-4786677b58da": ["03_roof_tile_closeup_frankfurt_pan.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_roof_tile_closeup_frankfurt_pan.jpg"
+        }
+      ]
+    },
+    "9b1143a1-f60c-4c6a-8344-c20a9f6817ee": {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "title": "Photos of the meter cabinet",
+      "type": "Image",
+      "value": ["04_meter_cabinet_modern_hager.jpg"],
+      "partValues": {
+        "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": ["04_meter_cabinet_modern_hager.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern_hager.jpg"
+        }
+      ]
+    },
+    "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "title": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bdde3552-a080-4c8b-a9b9-3a5f892b9e06"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern_hager.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 26,
+          "quote": "This Hager cabinet is in great shape, SLS switch, surge protection and free DIN rails are all there, so no replacement needed."
+        }
+      ]
+    },
+    "adf45a2f-3f33-4c4f-a737-c1ea25e40034": {
+      "id": "adf45a2f-3f33-4c4f-a737-c1ea25e40034",
+      "title": "Meter cabinet number",
+      "type": "Freetext",
+      "value": "1ESY1161448201",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 27,
+          "quote": "The meter number is 1ESY1161448201, and current 1.8.0 reading is 14,280 kilowatt hours."
+        },
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern_hager.jpg"
+        }
+      ]
+    },
+    "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a": {
+      "id": "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+      "title": "How is hot water supplied?",
+      "type": "Checkbox",
+      "value": ["Hot water storage tank"],
+      "partIds": ["9bf40ee2-5231-49c2-af35-8b44eccbd5eb"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "06_gas_boiler_with_storage_tank.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 30,
+          "quote": "Hot water comes from this 200-litre hot water storage tank right next to the gas boiler."
+        }
+      ]
+    },
+    "1de0a7b5-efbc-484b-8b99-b7894753754a": {
+      "id": "1de0a7b5-efbc-484b-8b99-b7894753754a",
+      "title": "Is there a solar thermal system?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["7c454444-86a4-4995-8aac-2abdaa94133a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 31,
+          "quote": "No solar thermal on the roof, everything runs through the gas condensing boiler."
+        },
+        {
+          "type": "photo",
+          "file": "02_roof_south_frankfurt_pan.jpg"
+        }
+      ]
+    },
+    "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0": {
+      "id": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
+      "title": "Photos of the current heating system",
+      "type": "Image",
+      "value": ["06_gas_boiler_with_storage_tank.jpg"],
+      "partValues": {
+        "a154952f-5a94-4b6b-b528-904b8e5683f7": ["06_gas_boiler_with_storage_tank.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "06_gas_boiler_with_storage_tank.jpg"
+        }
+      ]
+    },
+    "4de79312-09c1-4786-af04-56ff91d32a12": {
+      "id": "4de79312-09c1-4786-af04-56ff91d32a12",
+      "title": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+      "type": "Freetext",
+      "value": "Door width 90 cm, door height 205 cm, ceiling height 240 cm (ground floor utility room).",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 29,
+          "quote": "The utility room door is ninety centimetres wide and two oh five high, and the ceiling is two forty."
+        }
+      ]
+    },
+    "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9": {
+      "id": "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
+      "title": "Heat pump location outdoors",
+      "type": "Image",
+      "value": ["07_heat_pump_outdoor_location_garden.jpg"],
+      "partValues": {
+        "1d850399-40ad-4972-ac1e-cdada9ff973c": ["07_heat_pump_outdoor_location_garden.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "07_heat_pump_outdoor_location_garden.jpg"
+        }
+      ]
+    },
+    "a2aa5384-bca5-49f5-8528-3055955fa440": {
+      "id": "a2aa5384-bca5-49f5-8528-3055955fa440",
+      "title": "How far is the heat pump's location from neighbouring buildings?",
+      "type": "Radio",
+      "value": "10-20 m",
+      "partIds": ["0fd29168-7a9e-402f-ad51-bdda3d772d14"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "07_heat_pump_outdoor_location_garden.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 33,
+          "quote": "From this gravel pad to the neighbour's house over there is about fourteen metres, so well within the ten to twenty metre range."
+        }
+      ]
+    },
+    "95a7efc3-2acd-4307-a42a-d973f618f6bc": {
+      "id": "95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "title": "Property type",
+      "type": "Radio",
+      "value": "Single-family house",
+      "partIds": ["a26318e2-382e-40e9-a795-680e89ef7f04"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 17,
+          "quote": "No, not listed at all. The house was built in 2014 as a detached single-family house."
+        }
+      ]
+    },
+    "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287": {
+      "id": "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287",
+      "title": "Photo of the service connection box",
+      "type": "Image",
+      "value": ["05_service_connection_box_hak_63a.jpg"],
+      "partValues": {
+        "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": ["05_service_connection_box_hak_63a.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "05_service_connection_box_hak_63a.jpg"
+        }
+      ]
+    },
+    "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd": {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "title": "Consultant's signature",
+      "type": "Signature",
+      "value": null,
+      "status": "needs_human",
+      "evidence": [],
+      "note": "Signature must be provided manually by the consultant."
+    }
+  },
+  "flags": [
+    {
+      "level": "info",
+      "code": "STANDARD_MOUNTING_AND_MODERN_ELECTRICS",
+      "text": "Clean baseline visit: Frankfurt pan tiles (standard roof hooks, 200-300 EUR/kWp), modern VDE-AR-N 4100 compliant Hager meter cabinet with 50A SLS and Type 1+2 SPD, 63A HAK, and 14m neighbor distance for heat pump."
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "meetingName": "TC-02 Site Visit - 1978 House with Corrugated Roof and Conservatory",
+  "segments": [
+    {
+      "timeSeconds": 3.0,
+      "speaker": "Speaker 1",
+      "text": "Hello! Thanks for taking the time today. You have a really large plot here, must be lovely in summer."
+    },
+    {
+      "timeSeconds": 9.4,
+      "speaker": "Speaker 2",
+      "text": "Thank you! Yes, except when it's time to mow the lawn. Come on into the conservatory, we can sit right here."
+    },
+    {
+      "timeSeconds": 16.2,
+      "speaker": "Speaker 1",
+      "text": "Oh, this glass conservatory is bright. When did you add this on?"
+    },
+    {
+      "timeSeconds": 21.0,
+      "speaker": "Speaker 2",
+      "text": "We built the conservatory about six years ago across the whole south side. Best decision we ever made."
+    },
+    {
+      "timeSeconds": 28.5,
+      "speaker": "Speaker 1",
+      "text": "I can see why. Let's go through the PV checklist first. How large do you imagine the PV system in kilowatt peak?"
+    },
+    {
+      "timeSeconds": 36.1,
+      "speaker": "Speaker 2",
+      "text": "Well, the south roof is huge, over a hundred square metres."
+    },
+    {
+      "timeSeconds": 40.8,
+      "speaker": "Speaker 2",
+      "text": "Honestly, put as much as possible up there, we want the whole south roof covered."
+    },
+    {
+      "timeSeconds": 47.2,
+      "speaker": "Speaker 1",
+      "text": "Got it, as much as possible. And would you like smart energy management?"
+    },
+    {
+      "timeSeconds": 52.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, smart energy management makes total sense for us."
+    },
+    {
+      "timeSeconds": 56.9,
+      "speaker": "Speaker 1",
+      "text": "When should the project be carried out?"
+    },
+    {
+      "timeSeconds": 60.3,
+      "speaker": "Speaker 2",
+      "text": "In four to six months, roughly late summer."
+    },
+    {
+      "timeSeconds": 65.1,
+      "speaker": "Speaker 1",
+      "text": "Have you received any competing offer from another solar company?"
+    },
+    {
+      "timeSeconds": 69.5,
+      "speaker": "Speaker 2",
+      "text": "No, we haven't asked anyone else yet."
+    },
+    {
+      "timeSeconds": 74.0,
+      "speaker": "Speaker 1",
+      "text": "Is the building listed under heritage protection?"
+    },
+    {
+      "timeSeconds": 77.8,
+      "speaker": "Speaker 2",
+      "text": "No heritage protection, it is a regular 1978 house, a detached single-family house."
+    },
+    {
+      "timeSeconds": 84.2,
+      "speaker": "Speaker 1",
+      "text": "And regarding ownership, you own the property and live here yourself?"
+    },
+    {
+      "timeSeconds": 88.9,
+      "speaker": "Speaker 2",
+      "text": "I am the owner and this is our primary residence."
+    },
+    {
+      "timeSeconds": 94.0,
+      "speaker": "Speaker 1",
+      "text": "Let's step out onto the lawn and look back at the south facade and roof."
+    },
+    {
+      "timeSeconds": 101.5,
+      "speaker": "Speaker 1",
+      "text": "Hmm, looking at the eaves above the glass roof: can standard scaffolding be put up here?"
+    },
+    {
+      "timeSeconds": 108.3,
+      "speaker": "Speaker 2",
+      "text": "Standard scaffolding cannot be put up on the south side because our glass conservatory spans the entire facade directly under the eaves."
+    },
+    {
+      "timeSeconds": 117.9,
+      "speaker": "Speaker 1",
+      "text": "Right, I'll take a photo of the conservatory below the eaves so our scaffolding planner knows we need special bridging trusses. And tell me about the roof covering up there."
+    },
+    {
+      "timeSeconds": 128.4,
+      "speaker": "Speaker 2",
+      "text": "The roof is still the original grey corrugated sheets from 1978, never touched since my parents built the house. Still bone dry!"
+    },
+    {
+      "timeSeconds": 138.0,
+      "speaker": "Speaker 1",
+      "text": "Let me take an overview photo and a close-up of the corrugated sheets from the ladder at the gable edge. What is the roof pitch?"
+    },
+    {
+      "timeSeconds": 147.2,
+      "speaker": "Speaker 2",
+      "text": "The roof pitch is twenty-two degrees. Can you just bolt the solar rails into the rafters through the sheets?"
+    },
+    {
+      "timeSeconds": 155.6,
+      "speaker": "Speaker 1",
+      "text": "I have to be upfront with you: corrugated fibre-cement sheets from 1978 almost certainly contain asbestos. Under German law, drilling or mounting PV over pre-1993 Eternit is strictly forbidden. We'll flag this for our planner so we can quote a certified roof replacement first."
+    },
+    {
+      "timeSeconds": 172.0,
+      "speaker": "Speaker 2",
+      "text": "Oh wow, nobody ever told me you can't cover them. Good thing you noticed that now and not when the installers arrive! At least our electrics downstairs are modern — we had the entire meter cabinet replaced in 2022 with SLS and surge protection."
+    },
+    {
+      "timeSeconds": 186.4,
+      "speaker": "Speaker 1",
+      "text": "Let's photograph the cabinet in the basement. Indeed, brand new cabinet. Meter number is 1EMH0019283746."
+    },
+    {
+      "timeSeconds": 195.8,
+      "speaker": "Speaker 1",
+      "text": "And I've also taken a photo of the closed grey service connection box next to it. That wraps up our inspection!"
+    }
+  ]
+}
