@@ -53,16 +53,20 @@ try:
         download.value.save_as(out / 'export.json')
         import json
         exported = json.loads((out / 'export.json').read_text(encoding='utf-8'))
-        assert exported['answers'][0]['humanEdited'] is True
-        assert 'blob' not in exported['media'][0]
+        if exported['answers'][0]['humanEdited'] is not True:
+            raise RuntimeError('Expected humanEdited to be True')
+        if 'blob' in exported['media'][0]:
+            raise RuntimeError('Unexpected blob field in exported media')
         for width in [390, 320, 728]:
             page.set_viewport_size({'width':width,'height':900})
             for tab in ['Prüfen', 'Aufnehmen', 'Unser Bauplan']:
                 page.get_by_role('button', name=tab, exact=False).first.click()
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (width, tab)
+                if not page.evaluate('document.documentElement.scrollWidth <= innerWidth'):
+                    raise RuntimeError(f'Horizontal overflow at {width}px on tab {tab}')
             page.get_by_role('button', name='Prüfen', exact=False).first.click()
             if width == 390: page.screenshot(path=str(out / 'mobile.png'), full_page=True)
-        assert not errors, errors
+        if errors:
+            raise RuntimeError(f'Page errors encountered: {errors}')
         browser.close()
     print('PASS: correction, evidence, import, actual offline reload, retained media/note, export, 320/390/728px, no JS errors.')
 finally:

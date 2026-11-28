@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Guard against secrets and raw Reonic challenge data
         run: |
           if git ls-files | grep -E '(^\.env($|\.(?!example))|\.key$|\.pem$|^data/reonic-challenge/|^data/private/)'; then
