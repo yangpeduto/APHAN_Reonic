@@ -254,22 +254,28 @@
 /* Real site-visit photos stay in natural color: roof tiles, labels and warning stickers must stay readable. */
 
 /* ---------- Top Design & Viewport Switcher Toolbar ---------- */
+/* Three columns: brand | device switch with Demo-Tests below | theme.
+   The equal outer columns keep the center stack on the viewport axis. */
 .ap-design-toolbar {
   position: sticky;
   top: 0;
   z-index: 50;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  column-gap: 12px;
+  row-gap: 10px;
   padding: 10px 20px;
   background: var(--ap-bg-dark);
   border-bottom: 1px solid var(--ap-border-dark);
   color: var(--ap-fg-light);
-  flex-wrap: wrap;
 }
 
 .ap-toolbar-brand {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -280,6 +286,7 @@
 }
 
 .ap-toolbar-badge {
+  min-width: 0;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0;
@@ -325,6 +332,9 @@
 }
 
 .ap-toolbar-right {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -333,7 +343,8 @@
   min-width: 0;
 }
 
-/* Demo-Tests menu (outside the device frame, so the app UI stays clean) */
+/* Demo-Tests menu (outside the device frame, so the app UI stays clean).
+   Sits in its own compact row directly under the device switch. */
 .ap-demo-menu {
   position: relative;
 }
@@ -342,7 +353,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: 32px;
   padding: 0 14px;
   border-radius: 999px;
   background: var(--ap-bg-pill);
@@ -366,12 +377,23 @@
   color: var(--ap-fg-light);
 }
 
+/* Centered under its trigger and capped to the viewport, so no entry is
+   ever cut off at the left or right edge; long lists scroll inside. */
 .ap-demo-menu-pop {
   position: absolute;
   top: calc(100% + 8px);
-  right: 0;
+  left: 50%;
+  right: auto;
+  translate: -50% 0;
   z-index: 90;
-  min-width: 220px;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(240px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 140px);
+  max-height: calc(100dvh - 140px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border-radius: 16px;
   background: color-mix(in srgb, var(--ap-bg-dark) 92%, transparent);
@@ -403,8 +425,9 @@
 }
 
 .ap-demo-menu-pop button {
+  flex: 0 0 auto;
   min-height: 38px;
-  padding: 0 10px;
+  padding: 8px 10px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -416,6 +439,15 @@
 
 .ap-demo-menu-pop button:hover {
   background: color-mix(in srgb, var(--ap-fg-light) 8%, transparent);
+}
+
+.ap-demo-menu-pop button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ap-demo-menu-pop button:disabled:hover {
+  background: transparent;
 }
 
 /* ---------- Explicit Clickable Device Modes (Handy / Tablet / PC) ---------- */
@@ -3041,10 +3073,74 @@
 
 /* ---------- Top Demo-Bar Eval Button & Jury Benchmark Modal ---------- */
 .ap-toolbar-center {
-  display: inline-flex;
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas:
+    'device eval'
+    'demo .';
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  justify-items: center;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+
+.ap-toolbar-center > .ap-segmented {
+  grid-area: device;
+}
+
+.ap-toolbar-center > .ap-toolbar-eval-btn {
+  grid-area: eval;
+}
+
+.ap-toolbar-center > .ap-demo-menu {
+  grid-area: demo;
+}
+
+/* Narrow windows (half-width Safari, phones): brand and theme share the first
+   row, the device switch gets its own row and Demo-Tests plus Eval sit below.
+   The menu then anchors to the full-width toolbar, centered on the viewport. */
+@media (max-width: 899px) {
+  .ap-design-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 12px;
+  }
+
+  .ap-toolbar-right {
+    grid-column: 2;
+  }
+
+  .ap-toolbar-center {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    grid-template-areas:
+      'device device'
+      'demo eval';
+  }
+
+  /* Appointments screen has no Demo-Tests: Eval then centers in its row. */
+  .ap-toolbar-center:not(:has(.ap-demo-menu)) > .ap-toolbar-eval-btn {
+    grid-column: 1 / -1;
+  }
+
+  .ap-toolbar-center,
+  .ap-demo-menu {
+    position: static;
+  }
+
+  .ap-demo-menu summary {
+    min-height: 36px;
+  }
+
+  .ap-demo-menu-pop {
+    top: calc(100% + 6px);
+    width: min(360px, calc(100vw - 24px));
+    min-width: 0;
+    max-height: calc(100vh - 176px);
+    max-height: calc(100dvh - 176px);
+  }
 }
 
 .ap-toolbar-eval-btn {

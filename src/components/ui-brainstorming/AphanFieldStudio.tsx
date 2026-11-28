@@ -1637,9 +1637,6 @@ export function AphanFieldStudio({
             <BarChart3 size={14} />
             <span>Eval</span>
           </button>
-        </div>
-
-        <div className="ap-toolbar-right">
           {screenView === 'visit' && (
             <details className="ap-demo-menu">
               <summary>
@@ -1705,12 +1702,15 @@ export function AphanFieldStudio({
               </div>
             </details>
           )}
+        </div>
+
+        <div className="ap-toolbar-right">
           {screenView === 'visit' && (
             <div
               className="ap-segmented"
               role="group"
               aria-label="Verbindung simulieren (Demo)"
-              title="Simuliert nur die Verbindung — das echte Netz bleibt unverändert"
+              title="Simuliert nur die Verbindung, das echte Netz bleibt unverändert"
             >
               <button
                 type="button"
