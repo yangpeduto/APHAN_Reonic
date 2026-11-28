@@ -4,7 +4,7 @@ import {
   TransformComponent,
   type ReactZoomPanPinchRef,
 } from 'react-zoom-pan-pinch';
-import { RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
+import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -400,19 +400,38 @@ export function SceneThumbnail({
     setImgFailed(false);
   }, [customImageUrl]);
 
-  const src = customImageUrl && !imgFailed ? customImageUrl : fallbackSrc;
+  if (customImageUrl && imgFailed) {
+    return (
+      <span
+        className="ap-thumb-offline"
+        role="img"
+        aria-label="Originalfoto im Offline-Snapshot nicht geladen"
+        title="Originalfoto nicht verfügbar (Server offline)"
+      >
+        <ImageOff size={16} strokeWidth={1.8} />
+      </span>
+    );
+  }
+
+  const src = customImageUrl ? customImageUrl : fallbackSrc;
   return (
     <img
       src={src}
       alt=""
       className="ap-thumb-img"
       loading="lazy"
-      onError={() => setImgFailed(true)}
+      onError={() => {
+        if (customImageUrl) setImgFailed(true);
+      }}
     />
   );
 }
 
-function getDetectionTagLabel(kind: SceneKind, boxLabel?: string): string {
+function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = false): string {
+  if (isRealImage && boxLabel) {
+    const cleaned = boxLabel.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
+    return cleaned.length > 42 ? `${cleaned.slice(0, 41)}…` : cleaned;
+  }
   if (kind === 'tank') return '300 l Speicher';
   if (kind === 'nameplate') return 'Vitocal 200-A';
   if (kind === 'cabinet') return 'Diazed · kein ÜSS';
@@ -444,14 +463,44 @@ export function ZoomablePhotoStage({
     setImgFailed(false);
   }, [customImageUrl, evidenceKey]);
 
-  const usingRealImage = Boolean(customImageUrl && !imgFailed);
+  const hasCustomImage = Boolean(customImageUrl);
+  const usingRealImage = hasCustomImage && !imgFailed;
+  const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
-  const detectionTag = getDetectionTagLabel(kind, boxLabel);
+  const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
 
   useEffect(() => {
     if (!zoomRef.current) return;
     zoomRef.current.resetTransform(160);
   }, [evidenceKey]);
+
+  if (realImageUnavailable) {
+    const fileName = customImageUrl?.split('/').pop();
+    return (
+      <div className="ap-stage-shell">
+        <div className="ap-stage-offline" role="status">
+          <span className="ap-stage-offline-icon" aria-hidden="true">
+            <ImageOff size={22} strokeWidth={1.8} />
+          </span>
+          <strong>Originalfoto im Offline-Snapshot nicht geladen</strong>
+          <p>
+            Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen
+            werden.
+          </p>
+          {(boxLabel || fileName) && (
+            <span className="ap-stage-offline-file">
+              {boxLabel ?? decodeURIComponent(fileName ?? '')}
+            </span>
+          )}
+        </div>
+        <div className="ap-stage-bar">
+          <span className="ap-stage-caption">
+            {boxLabel ? `${boxLabel} · Server offline` : 'Originalfoto · Server offline'}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="ap-stage-shell">
@@ -467,7 +516,9 @@ export function ZoomablePhotoStage({
                   src={src}
                   alt={boxLabel ?? 'Belegaufnahme'}
                   className="ap-stage-img"
-                  onError={() => setImgFailed(true)}
+                  onError={() => {
+                    if (hasCustomImage) setImgFailed(true);
+                  }}
                 />
                 {box2d && (
                   <>
@@ -536,7 +587,7 @@ export function ZoomablePhotoStage({
               <span className="ap-stage-caption">
                 {usingRealImage
                   ? (boxLabel ?? 'Originalaufnahme')
-                  : `${boxLabel ?? 'Beispielbeleg'} · Illustration`}
+                  : `${boxLabel ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">
                 {box2d && (

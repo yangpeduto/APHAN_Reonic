@@ -5,10 +5,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  FileText,
   FlaskConical,
-  Mic,
   Monitor,
   Moon,
+  PenLine,
   Send,
   Smartphone,
   Sun,
@@ -61,12 +62,48 @@ import {
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
-import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
 import {
+  formatConciseQuestion,
+  getOrderedOpenQuestions,
+  getQuestionCardState,
+} from './NextQuestionCard';
+import {
+  AnswerProposalPanel,
+  expandTradeAbbreviations,
+  type PendingAnswer,
+} from './AnswerProposal';
+import { DetailItemManualAndExample } from './DetailItemManualAndExample';
+import { removePendingAnswersForItem } from './detailManualAndExampleLogic';
+import { ConflictCard } from './ConflictCard';
+import {
+  RecordingConsentModeLine,
+  RecordingConsentSheet,
+  formatActiveConsentMode,
+  type RecordingConsent,
+  type RecordingConsentMode,
+} from './RecordingConsentSheet';
+import {
+  CONNECTED_CASE_PRESETS,
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
+  loadPipelineCaseForUi,
 } from './studioPipelineBridge';
+import { useVisitPersistence } from './useVisitPersistence';
+import { deleteVisitRecording } from './visitRecordingStore';
+import {
+  formatEvidencePillLabel,
+  getAppointmentOpenCount,
+  getChecklistRowSubtitle,
+  getEmptyStageCopy,
+  isPhotoChecklistItem,
+  isSignatureItem,
+  pickInitialSelectedItem,
+  resolveConflictSources,
+} from './visitCaseHelpers';
+import { SignatureNoticeBox, VisitErrorState, VisitLoadingState } from './VisitCaseStates';
+import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
+import { VisitSummarySheet } from './VisitSummarySheet';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -96,27 +133,18 @@ type PerAppointmentVisitState = {
   localCaptures: LocalCaptureItem[];
   autoDetectedScopes: VisitScopeTag[];
   dataSourceLabel: string;
+  selectedItemId?: string;
+  activeEvidenceId?: string;
 };
 
-const PHOTO_SLOT_ITEM_IDS = new Set([
-  'hak-photo',
-  'outdoor-location',
-  'nameplate',
-  'meter-cabinet',
-  'roof-main',
-  'roof-garage',
-]);
-
 function isCameraCapturableItem(item: BrainstormChecklistItem): boolean {
-  if (PHOTO_SLOT_ITEM_IDS.has(item.id)) return true;
-  const s = `${item.id} ${item.label}`.toLowerCase();
-  if (s.includes('signature') || s.includes('unterschrift') || s.includes('date of birth')) {
-    return false;
-  }
-  return s.startsWith('photo_') || s.startsWith('photos_') || /\bfotos?\b/.test(s);
+  if (isSignatureItem(item)) return false;
+  return isPhotoChecklistItem(item);
 }
 
 function isStrictPhotoOnlySlot(item: BrainstormChecklistItem): boolean {
+  if (isSignatureItem(item)) return false;
+  if (item.itemType === 'Image') return true;
   const s = `${item.id} ${item.label}`.toLowerCase();
   return (
     item.id === 'hak-photo' ||
@@ -153,11 +181,18 @@ export function AphanFieldStudio({
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
   const [activeAppointment, setActiveAppointment] = useState<FieldAppointment>(DEFAULT_APPOINTMENT);
 
-  const [items, setItems] = useState<BrainstormChecklistItem[]>(buildInitialDemoItems);
-  const [evidenceMap, setEvidenceMap] =
-    useState<Record<string, BrainstormEvidence>>(INITIAL_EVIDENCE);
-  const [risks, setRisks] = useState<BrainstormRisk[]>(INITIAL_RISKS);
-  const [dataSourceLabel, setDataSourceLabel] = useState<string>('Beispielfall');
+  const [items, setItems] = useState<BrainstormChecklistItem[]>([]);
+  const [evidenceMap, setEvidenceMap] = useState<Record<string, BrainstormEvidence>>({});
+  const [risks, setRisks] = useState<BrainstormRisk[]>([]);
+  // Answers heard in the conversation wait here until the consultant confirms them.
+  const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
+  const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
+  const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
+  const [consentSheetOpen, setConsentSheetOpen] = useState(false);
+  const [dataSourceLabel, setDataSourceLabel] = useState<string>('');
+  const [caseLoading, setCaseLoading] = useState<boolean>(false);
+  const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
+  const [visitStateVersion, setVisitStateVersion] = useState<number>(0);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
 
@@ -166,8 +201,8 @@ export function AphanFieldStudio({
   const [evalOpen, setEvalOpen] = useState(false);
   const [finishWarningOpen, setFinishWarningOpen] = useState(false);
   const [completedAppointmentIds, setCompletedAppointmentIds] = useState<string[]>([]);
-  const [selectedItemId, setSelectedItemId] = useState<string>('nameplate');
-  const [activeEvidenceId, setActiveEvidenceId] = useState<string>('ev-photo-plate');
+  const [selectedItemId, setSelectedItemId] = useState<string>('');
+  const [activeEvidenceId, setActiveEvidenceId] = useState<string>('');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [online, setOnline] = useState(navigator.onLine);
@@ -185,6 +220,8 @@ export function AphanFieldStudio({
   const mobileDrawerOpenRef = useRef<boolean>(mobileDrawerOpen);
   mobileDrawerOpenRef.current = mobileDrawerOpen;
   const visitStatesRef = useRef<Record<string, PerAppointmentVisitState>>({});
+  const visitLoadedRef = useRef<boolean>(false);
+  const loadRequestSeqRef = useRef<number>(0);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraSlotId, setCameraSlotId] = useState<string | undefined>(undefined);
@@ -200,6 +237,8 @@ export function AphanFieldStudio({
   const pendingOfflineVideosRef = useRef<File[]>([]);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
+  // Suffix for customer-request visit ids (see `requestCustomerViaServer`).
+  const visitSessionRef = useRef<string>(crypto.randomUUID().slice(0, 8));
   const [toast, setToast] = useState('');
 
   const [listRef] = useAutoAnimate<HTMLDivElement>({ duration: 180 });
@@ -235,6 +274,22 @@ export function AphanFieldStudio({
   function applyEvaluatedVoiceTurn(targetVisitId: string, turn: LiveTurnServerResponse): string[] {
     if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
+
+    // A spoken answer never ticks an open point or replaces an existing answer by itself.
+    // It becomes a proposal (question · answer · who said it when) confirmed with OK.
+    const itemsBeforeTurn = new Map(itemsRef.current.map((i) => [i.id, i]));
+    const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const proposalPatches = turn.patches.filter((p) => {
+      const target = itemsBeforeTurn.get(p.itemId);
+      if (!target || target.humanEdited) return false;
+      if (p.nextStatus !== 'filled' || p.protectedHumanEdit || p.photoStillRequired) return false;
+      const repeatsCurrentAnswer =
+        target.status === 'filled' &&
+        (target.value.some((v) => sameText(v, p.proposedValue)) ||
+          sameText(target.shortValue, p.shortValue));
+      return !repeatsCurrentAnswer;
+    });
+    const proposalItemIds = new Set(proposalPatches.map((p) => p.itemId));
 
     if (turn.detectedChecklist?.detectedScopes?.length) {
       setAutoDetectedScopes((prev) =>
@@ -289,7 +344,10 @@ export function AphanFieldStudio({
     if (turn.risks.length > 0 || turn.patches.length > 0) {
       const resolvedCleanItemIds = new Set(
         turn.patches
-          .filter((p) => p.nextStatus === 'filled' && !p.protectedHumanEdit)
+          .filter(
+            (p) =>
+              p.nextStatus === 'filled' && !p.protectedHumanEdit && !proposalItemIds.has(p.itemId),
+          )
           .map((p) => p.itemId),
       );
       setRisks((prev) => {
@@ -311,7 +369,9 @@ export function AphanFieldStudio({
       for (const p of turn.patches) {
         const matched = currentById.get(p.itemId);
         if (!matched) continue;
-        if (p.protectedHumanEdit) {
+        if (proposalItemIds.has(p.itemId)) {
+          appliedBadges.push(`${matched.label} · Antwort prüfen`);
+        } else if (p.protectedHumanEdit) {
           appliedBadges.push(`${matched.label} (geschützt)`);
         } else if (p.nextStatus === 'conflict') {
           appliedBadges.push(`! Widerspruch ${matched.label}`);
@@ -324,7 +384,7 @@ export function AphanFieldStudio({
 
       const nextItems = itemsRef.current.map((it) => {
         const patch = turn.patches.find((p) => p.itemId === it.id);
-        if (!patch) return it;
+        if (!patch || proposalItemIds.has(it.id)) return it;
         const itemEvId = `ev-${seg.id}-${it.id}`;
 
         const hasPhoto = it.evidenceIds.some((id) => evidenceMapRef.current[id]?.type === 'photo');
@@ -372,6 +432,30 @@ export function AphanFieldStudio({
       itemsRef.current = nextItems;
       setItems(nextItems);
 
+      if (proposalPatches.length > 0) {
+        setPendingAnswers((prev) => [
+          // A newer statement about the same point replaces the older proposal.
+          ...prev.filter((x) => !(x.visitId === targetVisitId && proposalItemIds.has(x.itemId))),
+          ...proposalPatches.map((p) => ({
+            visitId: targetVisitId,
+            itemId: p.itemId,
+            question: formatConciseQuestion(itemsBeforeTurn.get(p.itemId)!),
+            answer: expandTradeAbbreviations(p.shortValue || p.proposedValue),
+            previousAnswer:
+              itemsBeforeTurn.get(p.itemId)!.status === 'filled'
+                ? itemsBeforeTurn.get(p.itemId)!.shortValue
+                : undefined,
+            proposedValue: expandTradeAbbreviations(p.proposedValue),
+            transcriptProposal: p.transcriptProposal,
+            quote: p.verbatimQuote,
+            speakerLabel: seg.speakerLabel,
+            timestamp: seg.timestamp,
+            evidenceId: `ev-${seg.id}-${p.itemId}`,
+          })),
+        ]);
+        setAskAgainItemId((id) => (id && proposalItemIds.has(id) ? null : id));
+      }
+
       const firstPatchedId = turn.patches[0]?.itemId;
       if (firstPatchedId && !mobileDrawerOpenRef.current) {
         setSelectedItemId(firstPatchedId);
@@ -416,6 +500,56 @@ export function AphanFieldStudio({
     onNotify: notify,
   });
 
+  const recordingPlayer = useVisitRecordingPlayer(activeAppointment.id, voiceCopilot.recording);
+
+  // Add newly merged persisted fields to StudioVisitSnapshot (visitStateStore.ts), here, and in apply().
+  const visitPersistence = useVisitPersistence({
+    snapshot: {
+      screenView,
+      selectedDayId,
+      activeAppointment,
+      items,
+      evidenceMap,
+      risks,
+      voiceNotes,
+      localCaptures,
+      pendingAnswers,
+      askAgainItemId,
+      autoDetectedScopes,
+      dataSourceLabel,
+      completedAppointmentIds,
+      selectedItemId,
+      activeEvidenceId,
+      visitStates: visitStatesRef.current,
+      recordingConsents,
+    },
+    apply: (restored) => {
+      visitStatesRef.current = restored.visitStates;
+      itemsRef.current = restored.items;
+      evidenceMapRef.current = restored.evidenceMap;
+      activeAppointmentIdRef.current = restored.activeAppointment.id;
+      // A restored checklist counts as loaded, so it is not fetched again and keeps being saved.
+      visitLoadedRef.current = restored.items.length > 0;
+      setScreenView(restored.screenView);
+      setSelectedDayId(restored.selectedDayId);
+      setActiveAppointment(restored.activeAppointment);
+      setItems(restored.items);
+      setEvidenceMap(restored.evidenceMap);
+      setRisks(restored.risks);
+      setVoiceNotes(restored.voiceNotes);
+      setLocalCaptures(restored.localCaptures);
+      setPendingAnswers(restored.pendingAnswers);
+      setAskAgainItemId(restored.askAgainItemId);
+      setAutoDetectedScopes(restored.autoDetectedScopes);
+      setDataSourceLabel(restored.dataSourceLabel);
+      setCompletedAppointmentIds(restored.completedAppointmentIds);
+      setSelectedItemId(restored.selectedItemId);
+      setActiveEvidenceId(restored.activeEvidenceId);
+      setRecordingConsents(restored.recordingConsents ?? {});
+    },
+    onStorageError: notify,
+  });
+
   const activeScopes = useMemo<VisitScopeTag[]>(() => {
     const base: VisitScopeTag[] =
       activeAppointment.scopes.length > 0 ? activeAppointment.scopes : ['solar', 'heatpump'];
@@ -432,16 +566,35 @@ export function AphanFieldStudio({
     return filtered.length > 0 ? filtered : items;
   }, [items, activeScopes]);
 
+  // A field a cost risk points to needs attention even when its value is filled
+  // (e.g. "Meter cabinet replacement: Yes" → 2.500 – 4.500 €), until a human has decided it.
+  const riskItemIds = useMemo(() => new Set(risks.map((r) => r.relatedItemId)), [risks]);
+  const hasOpenRisk = (item: BrainstormChecklistItem) =>
+    riskItemIds.has(item.id) && !item.humanEdited;
+  const needsAttention = (item: BrainstormChecklistItem) =>
+    item.status !== 'filled' || hasOpenRisk(item);
+
   const visibleItems = useMemo(() => {
+    const openRisk = (item: BrainstormChecklistItem) =>
+      riskItemIds.has(item.id) && !item.humanEdited;
     const filtered = scopedItems.filter((item) => {
       if (activeZone !== 'all' && item.zoneId !== activeZone) return false;
-      if (listFilter === 'open') return item.status !== 'filled';
+      if (listFilter === 'open') return item.status !== 'filled' || openRisk(item);
       return true;
     });
-    const statusRank = (s: BrainstormChecklistItem['status']) =>
-      s === 'conflict' ? 0 : s === 'needs_human' ? 1 : s === 'missing' ? 2 : 3;
-    return [...filtered].sort((a, b) => statusRank(a.status) - statusRank(b.status));
-  }, [scopedItems, activeZone, listFilter]);
+    // Conflicts first, then fields with a Euro risk, then the rest of the open ones.
+    const rank = (item: BrainstormChecklistItem) =>
+      item.status === 'conflict'
+        ? 0
+        : openRisk(item)
+          ? 1
+          : item.status === 'needs_human'
+            ? 2
+            : item.status === 'missing'
+              ? 3
+              : 4;
+    return [...filtered].sort((a, b) => rank(a) - rank(b));
+  }, [scopedItems, activeZone, listFilter, riskItemIds]);
 
   const selectedItem =
     scopedItems.find((i) => i.id === selectedItemId) ??
@@ -449,13 +602,20 @@ export function AphanFieldStudio({
     scopedItems[0] ??
     items[0];
   const relatedRisk = risks.find((r) => r.relatedItemId === selectedItem?.id);
-  const activeEvidence: BrainstormEvidence | undefined = selectedItem?.evidenceIds.includes(
-    activeEvidenceId,
-  )
-    ? evidenceMap[activeEvidenceId]
-    : selectedItem?.evidenceIds[0]
-      ? evidenceMap[selectedItem.evidenceIds[0]]
-      : undefined;
+  // The passage behind an answer that still waits for OK is not linked to the point yet,
+  // but must open when the consultant taps its source line.
+  const isPendingAnswerEvidence = pendingAnswers.some(
+    (p) =>
+      p.visitId === activeAppointment.id &&
+      p.itemId === selectedItem?.id &&
+      p.evidenceId === activeEvidenceId,
+  );
+  const activeEvidence: BrainstormEvidence | undefined =
+    selectedItem?.evidenceIds.includes(activeEvidenceId) || isPendingAnswerEvidence
+      ? evidenceMap[activeEvidenceId]
+      : selectedItem?.evidenceIds[0]
+        ? evidenceMap[selectedItem.evidenceIds[0]]
+        : undefined;
 
   const activeCapture = localCaptures.find((c) => c.id === activeCaptureId);
 
@@ -463,27 +623,110 @@ export function AphanFieldStudio({
     () => getOrderedOpenQuestions(scopedItems, activeZone),
     [scopedItems, activeZone],
   );
-  const nextOpenQuestion = orderedOpenQuestions[0];
-  const nextQuestionHeadline = nextOpenQuestion
-    ? formatConciseQuestion(nextOpenQuestion)
-    : 'Alle Punkte mit Originalbeleg verknüpft';
+  // "Nochmal fragen" keeps that question in front until it is answered.
+  const askAgainQuestion = askAgainItemId
+    ? scopedItems.find((item) => item.id === askAgainItemId)
+    : undefined;
+  const nextOpenQuestion = askAgainQuestion ?? orderedOpenQuestions[0];
 
-  const openCount = scopedItems.filter((i) => i.status !== 'filled').length;
+  const visitPendingAnswers = pendingAnswers.filter(
+    (p) => p.visitId === activeAppointment.id && scopedItems.some((item) => item.id === p.itemId),
+  );
+  const currentProposal = visitPendingAnswers[0];
 
-  // Live open count per appointment, so list chips and preview match the checklist.
+  // The card looks "live" while the microphone runs and during the demo conversation.
+  const cardIsLive = voiceCopilot.isListening || simulatingVoice;
+
+  function confirmPendingAnswer(proposal: PendingAnswer) {
+    const nextItems = itemsRef.current.map((it) =>
+      it.id !== proposal.itemId
+        ? it
+        : {
+            ...it,
+            status: 'filled' as const,
+            shortValue: proposal.answer,
+            value: [proposal.proposedValue],
+            evidenceIds: [
+              proposal.evidenceId,
+              ...it.evidenceIds.filter((id) => id !== proposal.evidenceId),
+            ],
+            transcriptProposal: proposal.transcriptProposal ?? proposal.proposedValue,
+            humanEdited: true,
+            note: `Vom Berater bestätigt. ${proposal.speakerLabel} bei ${proposal.timestamp}: „${proposal.quote}“`,
+          },
+    );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    setRisks((prev) => prev.filter((r) => r.relatedItemId !== proposal.itemId));
+    setPendingAnswers((prev) =>
+      prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
+    );
+    setAskAgainItemId((id) => (id === proposal.itemId ? null : id));
+  }
+
+  function askAgainForPendingAnswer(proposal: PendingAnswer) {
+    setPendingAnswers((prev) =>
+      prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
+    );
+    setAskAgainItemId(proposal.itemId);
+  }
+
+  function openPendingAnswerSource(proposal: PendingAnswer) {
+    setSelectedItemId(proposal.itemId);
+    setActiveCaptureId(null);
+    setActiveEvidenceId(proposal.evidenceId);
+    setMobileDrawerOpen(true);
+  }
+  const questionCard = getQuestionCardState(scopedItems, activeZone, askAgainItemId);
+  const nextQuestionHeadline = nextOpenQuestion ? questionCard.headline : questionCard.headline;
+  const activeConsent = recordingConsents[activeAppointment.id];
+
+  function handleQuestionCardRecordingToggle() {
+    if (voiceCopilot.isListening) {
+      voiceCopilot.stopListening();
+      return;
+    }
+    if (!activeConsent) {
+      setConsentSheetOpen(true);
+      return;
+    }
+    void voiceCopilot.startListening();
+  }
+
+  function handleSelectRecordingConsent(mode: RecordingConsentMode) {
+    setRecordingConsents((prev) => ({
+      ...prev,
+      [activeAppointment.id]: {
+        mode,
+        decidedAt: new Date().toISOString(),
+      },
+    }));
+    setConsentSheetOpen(false);
+    if (!voiceCopilot.isListening) {
+      void voiceCopilot.startListening();
+    }
+  }
+
+  const openCount = scopedItems.filter(needsAttention).length;
+
+  // Live open count per appointment (only for visits already loaded into visitStatesRef or active).
   const openCountByAppointmentId = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const day of WEEK_DAYS) {
       for (const appt of day.appointments) {
-        const scopes: VisitScopeTag[] =
-          appt.scopes.length > 0 ? appt.scopes : ['solar', 'heatpump'];
-        counts[appt.id] = items.filter(
-          (item) => item.status !== 'filled' && item.scopes.some((s) => scopes.includes(s)),
-        ).length;
+        if (appt.id === activeAppointment.id && visitLoadedRef.current) {
+          counts[appt.id] = getAppointmentOpenCount(items, activeScopes);
+          continue;
+        }
+        const saved = visitStatesRef.current[appt.id];
+        if (saved) {
+          const scopes = Array.from(new Set([...appt.scopes, ...saved.autoDetectedScopes]));
+          counts[appt.id] = getAppointmentOpenCount(saved.items, scopes);
+        }
       }
     }
     return counts;
-  }, [items]);
+  }, [items, activeAppointment.id, activeScopes, visitStateVersion]);
   const activeDay = WEEK_DAYS.find((day) => day.id === selectedDayId) ?? WEEK_DAYS[5];
 
   // Camera slots built directly from photo-capable checklist items (never hiding hak-photo after spoken notes!)
@@ -604,6 +847,72 @@ export function AphanFieldStudio({
     }
   }
 
+  /**
+   * Loads one of the prepared test visits (TC-01 … TC-05: photos + conversation) through the
+   * live pipeline, with the stored snapshot as fallback when the server is offline. This is the
+   * repeatable path for the jury demo: conflict (TC-04), old meter cabinet (TC-03), asbestos
+   * (TC-02), gaps (TC-05). It is a different visit, so nothing of the previous one is kept.
+   */
+  async function loadTestVisit(caseId: string) {
+    if (pipelineBusy) return;
+    setPipelineBusy(true);
+    notify(`Testbesuch ${caseId} wird ausgewertet …`);
+    try {
+      const mapped = await loadPipelineCaseForUi({ testCaseId: caseId });
+
+      setLocalCaptures([]);
+      setIngestedVideoPhotos([]);
+      setIngestedVideoUrls({});
+      setVoiceNotes([]);
+      setPendingSmsTicket(null);
+      visitSessionRef.current = crypto.randomUUID().slice(0, 8);
+
+      // A test visit replaces the checklist of the open appointment: it counts as loaded
+      // (saved, not re-fetched) and spoken answers of the previous checklist are dropped.
+      loadRequestSeqRef.current += 1;
+      visitLoadedRef.current = true;
+      setCaseLoading(false);
+      setCaseLoadError(null);
+      setPendingAnswers((prev) => prev.filter((p) => p.visitId !== activeAppointment.id));
+      setAskAgainItemId(null);
+
+      itemsRef.current = mapped.items;
+      evidenceMapRef.current = mapped.evidenceMap;
+      setItems(mapped.items);
+      setEvidenceMap(mapped.evidenceMap);
+      setRisks(mapped.risks);
+      setDataSourceLabel(mapped.sourceLabel);
+      setActiveZone('all');
+      setListFilter('all');
+      setActiveCaptureId(null);
+      if (!mapped.sourceLabel.startsWith('Snapshot')) setBackendConnected(true);
+
+      // Open on what costs money first: a conflict, then the field of the most expensive risk.
+      const topRisk = [...mapped.risks].sort((a, b) => b.costMaxEur - a.costMaxEur)[0];
+      const focus =
+        mapped.items.find((i) => i.status === 'conflict' && i.evidenceIds.length > 0) ??
+        mapped.items.find((i) => i.id === topRisk?.relatedItemId) ??
+        mapped.items.find((i) =>
+          i.evidenceIds.some((id) => mapped.evidenceMap[id]?.type === 'photo'),
+        ) ??
+        mapped.items[0];
+      if (focus) {
+        setSelectedItemId(focus.id);
+        if (focus.evidenceIds[0]) setActiveEvidenceId(focus.evidenceIds[0]);
+      }
+
+      const count = (s: BrainstormChecklistItem['status']) =>
+        mapped.items.filter((i) => i.status === s).length;
+      notify(
+        `${caseId}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken (${mapped.sourceLabel})`,
+      );
+    } catch (e) {
+      notify(`Testbesuch nicht geladen: ${(e as Error).message}`);
+    } finally {
+      setPipelineBusy(false);
+    }
+  }
+
   async function runSimulatedLiveDialogue() {
     if (simulatingVoice) return;
     setSimulatingVoice(true);
@@ -641,6 +950,7 @@ export function AphanFieldStudio({
   }
 
   function saveCurrentAppointmentSnapshot() {
+    if (!visitLoadedRef.current || itemsRef.current.length === 0) return;
     visitStatesRef.current[activeAppointment.id] = {
       items: itemsRef.current,
       evidenceMap: evidenceMapRef.current,
@@ -649,55 +959,157 @@ export function AphanFieldStudio({
       localCaptures,
       autoDetectedScopes,
       dataSourceLabel,
+      selectedItemId,
+      activeEvidenceId,
     };
+    setVisitStateVersion((v) => v + 1);
+  }
+
+  function applyLoadedVisitState(
+    appointment: FieldAppointment,
+    next: {
+      items: BrainstormChecklistItem[];
+      evidenceMap: Record<string, BrainstormEvidence>;
+      risks: BrainstormRisk[];
+      sourceLabel: string;
+    },
+  ) {
+    itemsRef.current = next.items;
+    evidenceMapRef.current = next.evidenceMap;
+    setItems(next.items);
+    setEvidenceMap(next.evidenceMap);
+    setRisks(next.risks);
+    setDataSourceLabel(next.sourceLabel);
+    setCaseLoading(false);
+    setCaseLoadError(null);
+    visitLoadedRef.current = true;
+
+    const preferredItem = pickInitialSelectedItem(next.items, next.risks, appointment.scopes);
+    const nextSelectedId = preferredItem?.id ?? '';
+    const nextEvId = preferredItem?.evidenceIds[0] ?? '';
+    setSelectedItemId(nextSelectedId);
+    setActiveEvidenceId(nextEvId);
+
+    visitStatesRef.current[appointment.id] = {
+      items: next.items,
+      evidenceMap: next.evidenceMap,
+      risks: next.risks,
+      voiceNotes: [],
+      localCaptures: [],
+      autoDetectedScopes: [],
+      dataSourceLabel: next.sourceLabel,
+      selectedItemId: nextSelectedId,
+      activeEvidenceId: nextEvId,
+    };
+    setVisitStateVersion((v) => v + 1);
+  }
+
+  async function loadCaseForAppointment(appointment: FieldAppointment) {
+    if (!appointment.caseId) {
+      loadExplicitDemoFallback(appointment);
+      return;
+    }
+    const reqSeq = ++loadRequestSeqRef.current;
+    visitLoadedRef.current = false;
+    itemsRef.current = [];
+    evidenceMapRef.current = {};
+    setItems([]);
+    setEvidenceMap({});
+    setRisks([]);
+    setVoiceNotes([]);
+    setLocalCaptures([]);
+    setAutoDetectedScopes([]);
+    setSelectedItemId('');
+    setActiveEvidenceId('');
+    setCaseLoading(true);
+    setCaseLoadError(null);
+    setDataSourceLabel('Checkliste wird geladen …');
+
+    try {
+      const mapped = await loadPipelineCaseForUi({ testCaseId: appointment.caseId });
+      if (
+        loadRequestSeqRef.current !== reqSeq ||
+        activeAppointmentIdRef.current !== appointment.id
+      ) {
+        return;
+      }
+      setBackendConnected(!mapped.isSnapshot);
+      applyLoadedVisitState(appointment, mapped);
+      if (mapped.isSnapshot) {
+        notify(`Offline-Snapshot geladen (${mapped.sourceLabel})`);
+      }
+    } catch (err) {
+      if (
+        loadRequestSeqRef.current !== reqSeq ||
+        activeAppointmentIdRef.current !== appointment.id
+      ) {
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Checkliste konnte nicht geladen werden.';
+      setCaseLoading(false);
+      setCaseLoadError(message);
+      setDataSourceLabel('Laden fehlgeschlagen');
+      notify(message);
+    }
+  }
+
+  function loadExplicitDemoFallback(targetAppointment: FieldAppointment = activeAppointment) {
+    loadRequestSeqRef.current += 1;
+    applyLoadedVisitState(targetAppointment, {
+      items: buildInitialDemoItems(),
+      evidenceMap: INITIAL_EVIDENCE,
+      risks: INITIAL_RISKS,
+      sourceLabel: 'Beispielfall · Demo (Fallback)',
+    });
+    notify('Lokaler Demo-Beispielfall geladen (keine echte Analyse)');
   }
 
   function openAppointment(appointment: FieldAppointment) {
     voiceCopilot.stopListening();
-    saveCurrentAppointmentSnapshot();
-
-    const restored = visitStatesRef.current[appointment.id];
-    const targetItems = restored ? restored.items : buildInitialDemoItems();
-    const targetEvidence = restored ? restored.evidenceMap : INITIAL_EVIDENCE;
-    const targetRisks = restored ? restored.risks : INITIAL_RISKS;
-    const targetNotes = restored ? restored.voiceNotes : [];
-    const targetCaptures = restored ? restored.localCaptures : [];
-    const targetDetected = restored ? restored.autoDetectedScopes : [];
-    const targetLabel = restored ? restored.dataSourceLabel : 'Beispielfall';
-
-    setItems(targetItems);
-    itemsRef.current = targetItems;
-    setEvidenceMap(targetEvidence);
-    evidenceMapRef.current = targetEvidence;
-    setRisks(targetRisks);
-    setVoiceNotes(targetNotes);
-    setLocalCaptures(targetCaptures);
-    setAutoDetectedScopes(targetDetected);
-    setDataSourceLabel(targetLabel);
-
-    const nextScopes: VisitScopeTag[] =
-      appointment.scopes.length > 0 ? appointment.scopes : ['solar', 'heatpump'];
-    const nextScopedItems = targetItems.filter((item) =>
-      item.scopes.some((scopeTag) => nextScopes.includes(scopeTag)),
-    );
-    const preferredItem =
-      nextScopedItems.find((item) => item.id === 'nameplate') ??
-      nextScopedItems.find((item) => item.evidenceIds.length > 0) ??
-      nextScopedItems[0];
+    if (screenView === 'visit') {
+      saveCurrentAppointmentSnapshot();
+    }
 
     setActiveAppointment(appointment);
     activeAppointmentIdRef.current = appointment.id;
     setActiveZone('all');
     setListFilter('all');
     setActiveCaptureId(null);
-    if (preferredItem) {
-      setSelectedItemId(preferredItem.id);
-      if (preferredItem.evidenceIds[0]) {
-        setActiveEvidenceId(preferredItem.evidenceIds[0]);
-      }
-    }
+    setPendingSmsTicket(null);
     setMobileDrawerOpen(false);
     setScreenView('visit');
+
+    const restored = visitStatesRef.current[appointment.id];
+    if (restored) {
+      loadRequestSeqRef.current += 1;
+      visitLoadedRef.current = true;
+      itemsRef.current = restored.items;
+      evidenceMapRef.current = restored.evidenceMap;
+      setItems(restored.items);
+      setEvidenceMap(restored.evidenceMap);
+      setRisks(restored.risks);
+      setVoiceNotes(restored.voiceNotes);
+      setLocalCaptures(restored.localCaptures);
+      setAutoDetectedScopes(restored.autoDetectedScopes);
+      setDataSourceLabel(restored.dataSourceLabel);
+      setCaseLoading(false);
+      setCaseLoadError(null);
+
+      const fallbackItem = pickInitialSelectedItem(
+        restored.items,
+        restored.risks,
+        appointment.scopes,
+      );
+      const nextSelected =
+        (restored.selectedItemId && restored.items.find((i) => i.id === restored.selectedItemId)) ||
+        fallbackItem;
+      setSelectedItemId(nextSelected?.id ?? '');
+      setActiveEvidenceId(restored.activeEvidenceId || nextSelected?.evidenceIds[0] || '');
+      return;
+    }
+
+    void loadCaseForAppointment(appointment);
   }
 
   function openItem(item: BrainstormChecklistItem, showMobileSheet = false) {
@@ -861,21 +1273,37 @@ export function AphanFieldStudio({
   }
 
   function resolveConflict(choiceLabel: string) {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === selectedItem.id
-          ? {
-              ...item,
-              status: 'filled',
-              shortValue: choiceLabel,
-              value: [choiceLabel],
-              humanEdited: true,
-              note: `Vom Planer geklärt (${choiceLabel}). Beide Originalbelege bleiben erhalten.`,
-            }
-          : item,
-      ),
+    if (!selectedItem) return;
+    const nextItems = itemsRef.current.map((item) =>
+      item.id === selectedItem.id
+        ? {
+            ...item,
+            status: 'filled' as const,
+            shortValue: choiceLabel,
+            value: [choiceLabel],
+            humanEdited: true,
+            note: `Vom Planer geklärt (${choiceLabel}). Beide Originalbelege bleiben erhalten.`,
+          }
+        : item,
     );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
     notify(`Geklärt & geschützt: ${choiceLabel}`);
+  }
+
+  function applyManualItemUpdate(updated: BrainstormChecklistItem) {
+    const nextItems = itemsRef.current.map((item) => (item.id === updated.id ? updated : item));
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    setPendingAnswers((prev) =>
+      removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
+    );
+    setAskAgainItemId((id) => (id === updated.id ? null : id));
+    notify(
+      updated.status === 'needs_human'
+        ? `Vermerk gespeichert: ${updated.label}`
+        : `Antwort gespeichert: ${updated.shortValue}`,
+    );
   }
 
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
@@ -884,12 +1312,19 @@ export function AphanFieldStudio({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          visitId: activeAppointment.id,
+          // The server allows 3 requests per visit. With the bare appointment id the 4th request
+          // of a whole server run failed (also across rehearsals), so add the page session.
+          visitId: `${activeAppointment.id}-${visitSessionRef.current}`.slice(0, 100),
           itemId: item.id,
-          itemLabel: item.label,
+          itemLabel: item.label.slice(0, 120),
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        // Show the real reason (limit reached, too many requests) instead of "not connected".
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(`SMS-Anfrage nicht gesendet: ${err.error ?? `HTTP ${res.status}`}`);
+        return;
+      }
       const data = (await res.json()) as {
         token: string;
         targetMasked?: string;
@@ -904,10 +1339,13 @@ export function AphanFieldStudio({
       });
       setBackendConnected(true);
       notify(
-        `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+        data.deliveryMode === 'demo-outbox'
+          ? // No SMS leaves the server in this mode: do not claim one was sent.
+            `Anfrage für „${item.label}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
+          : `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
-      notify(`SMS-Anfrage für „${item.label}“ vorbereitet (Server nicht verbunden · Demo)`);
+      notify(`SMS-Anfrage für „${item.label}“ nicht gesendet: Server nicht erreichbar`);
     }
   }
 
@@ -919,8 +1357,10 @@ export function AphanFieldStudio({
           code: pendingSmsTicket.demoCodeHint || '000000',
         });
         setPendingSmsTicket(null);
-      } catch {
-        // Fallback to local demo fill if token expired
+      } catch (e) {
+        // A code that was not confirmed must never fill the field.
+        notify(`Code nicht bestätigt: ${(e as Error).message}`);
+        return;
       }
     }
     simulateSmsFill(item);
@@ -941,6 +1381,28 @@ export function AphanFieldStudio({
   }
 
   function simulateSmsFill(item: BrainstormChecklistItem) {
+    // There is no customer upload page yet, so no real photo arrives here. In the local example
+    // visit the drawn sample scene stands in. On a real / test visit the step is shown as what
+    // it is, a simulation: no sample picture as "customer photo", no invented value.
+    const isExampleVisit = dataSourceLabel === 'Beispielfall';
+    if (!isExampleVisit) {
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === item.id
+            ? {
+                ...x,
+                status: 'needs_human',
+                shortValue: 'Demo: Kundenfoto simuliert',
+                value: [],
+                note: 'Demo-Simulation: Der Code wurde bestätigt, aber es wurde kein echtes Kundenfoto übertragen. Im echten Ablauf lädt der Hausbesitzer hier sein Foto hoch.',
+              }
+            : x,
+        ),
+      );
+      notify(`Demo: Rückweg für „${item.label}“ simuliert (kein echtes Kundenfoto)`);
+      return;
+    }
+
     const fallbackEvId = item.id.includes('hak') ? 'ev-photo-hak' : 'ev-photo-plate';
     setEvidenceMap((prev) => ({
       ...INITIAL_EVIDENCE,
@@ -959,18 +1421,28 @@ export function AphanFieldStudio({
                   : `${item.label} per Kunden-Upload dokumentiert`,
               ],
               evidenceIds: [fallbackEvId],
-              note: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht.',
+              note: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Beispielfall).',
             }
           : x,
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen`);
+    notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
   }
 
-  const conflictPhotoChoice = selectedItem?.photoProposal || 'Warmwasserspeicher (300 l)';
-  const conflictTranscriptChoice = selectedItem?.transcriptProposal || 'Durchlauferhitzer';
-  const openScopedItems = scopedItems.filter((i) => i.status !== 'filled');
+  const conflictSources = selectedItem
+    ? resolveConflictSources(selectedItem, evidenceMap)
+    : undefined;
+  const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
+  const scopedRisks = useMemo(
+    () =>
+      risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),
+    [risks, scopedItems],
+  );
+  const localFileNamesByUrl = useMemo(
+    () => Object.fromEntries(localCaptures.map((c) => [c.url, c.name])),
+    [localCaptures],
+  );
 
   function completeCurrentVisit() {
     voiceCopilot.stopListening();
@@ -978,18 +1450,17 @@ export function AphanFieldStudio({
     setCompletedAppointmentIds((prev) =>
       prev.includes(activeAppointment.id) ? prev : [...prev, activeAppointment.id],
     );
-    setFinishWarningOpen(false);
     setMobileDrawerOpen(false);
     setScreenView('appointments');
     notify(`Hausbesuch „${activeAppointment.customerName}“ abgeschlossen`);
   }
 
   function handleFinishVisitClick() {
-    if (openCount > 0) {
-      setFinishWarningOpen(true);
-      return;
-    }
-    completeCurrentVisit();
+    setFinishWarningOpen(true);
+  }
+
+  if (!visitPersistence.ready) {
+    return <div className={`ap-app ap-${variant}`} data-device={deviceView} aria-busy="true" />;
   }
 
   return (
@@ -999,11 +1470,7 @@ export function AphanFieldStudio({
         <div className="ap-toolbar-brand">
           <span>APHAN</span>
           <span className="ap-toolbar-badge">
-            {dataSourceLabel === 'Beispielfall'
-              ? backendConnected
-                ? 'Beispielfall · Pipeline bereit'
-                : 'Beispielfall · Demo'
-              : dataSourceLabel}
+            {screenView === 'visit' && dataSourceLabel ? dataSourceLabel : homeBadgeLabel}
           </span>
         </div>
 
@@ -1091,6 +1558,34 @@ export function AphanFieldStudio({
                 <button type="button" onClick={openLiveCheckTour}>
                   Live-Check Test-Rundgang (Demo)
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    voiceCopilot.stopListening();
+                    // The reset also removes the stored conversation recordings of every visit.
+                    const visitIds = new Set([
+                      activeAppointment.id,
+                      ...Object.keys(visitStatesRef.current),
+                    ]);
+                    void Promise.allSettled(
+                      [...visitIds].map((id) => deleteVisitRecording(id)),
+                    ).then(() => visitPersistence.clearAndReset());
+                  }}
+                >
+                  Lokale Daten löschen
+                </button>
+                <span className="ap-demo-menu-label">Testbesuch laden (Pipeline)</span>
+                {CONNECTED_CASE_PRESETS.filter((preset) => preset.id !== 'demo').map((preset) => (
+                  <button
+                    type="button"
+                    key={preset.id}
+                    disabled={pipelineBusy}
+                    title={preset.title}
+                    onClick={() => void loadTestVisit(preset.id)}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                ))}
               </div>
             </details>
           )}
@@ -1124,6 +1619,7 @@ export function AphanFieldStudio({
           {screenView === 'appointments' ? (
             <AppointmentsHome
               openCountByAppointmentId={openCountByAppointmentId}
+              sourceBadgeLabel={homeBadgeLabel}
               selectedDayId={selectedDayId}
               onSelectDay={setSelectedDayId}
               onOpenAppointment={openAppointment}
@@ -1210,77 +1706,133 @@ export function AphanFieldStudio({
 
                 {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
                 <div
-                  className={`ap-question-card ${voiceCopilot.isListening ? 'is-recording' : ''}`}
+                  className={`ap-question-card ${cardIsLive ? 'is-recording' : ''}`}
                   role="button"
                   tabIndex={0}
                   aria-pressed={voiceCopilot.isListening}
                   aria-label={
                     voiceCopilot.isListening
-                      ? 'Dauerhafte Sprachaufnahme beenden'
-                      : 'Tippen, um dauerhafte Live-Sprachaufnahme und automatische Auswertung zu starten'
+                      ? `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
+                      : 'Tippen, um Sprachaufnahme zu starten'
                   }
-                  onClick={() => {
-                    if (voiceCopilot.isListening) {
-                      voiceCopilot.stopListening();
-                    } else {
-                      void voiceCopilot.startListening();
-                    }
-                  }}
+                  onClick={handleQuestionCardRecordingToggle}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      if (voiceCopilot.isListening) {
-                        voiceCopilot.stopListening();
-                      } else {
-                        void voiceCopilot.startListening();
-                      }
+                      handleQuestionCardRecordingToggle();
                     }
                   }}
                 >
-                  <div className="ap-question-top">
+                  {/* While an answer waits for OK the card shows only that answer, plus the
+                      recording indicator so it is clear the conversation keeps being recorded. */}
+                  <div className="ap-question-top" hidden={Boolean(currentProposal) && !cardIsLive}>
                     <span className="ap-eyebrow">
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
-                          <span>Live-Aufnahme · {voiceCopilot.formattedTimer}</span>
+                          <span>
+                            {formatActiveConsentMode(activeConsent?.mode)} ·{' '}
+                            {voiceCopilot.formattedTimer}
+                          </span>
                         </span>
-                      ) : nextOpenQuestion ? (
-                        'Nächste Frage'
+                      ) : simulatingVoice ? (
+                        <span className="ap-rec-indicator">
+                          <span className="ap-rec-dot" aria-hidden="true" />
+                          <span>Demo-Gespräch läuft</span>
+                        </span>
+                      ) : caseLoading ? (
+                        'Checkliste wird geladen'
+                      ) : caseLoadError ? (
+                        'Laden fehlgeschlagen'
+                      ) : currentProposal ? (
+                        'Antwort erkannt'
                       ) : (
-                        'Begehung vollständig'
+                        questionCard.eyebrow
                       )}
                     </span>
-                    <span className="ap-question-action-hint">
-                      {voiceCopilot.isListening
-                        ? 'Tippen zum Stoppen'
-                        : isOffline && voiceCopilot.queuedOfflineCount > 0
-                          ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
-                          : 'Aufnahme starten'}
-                    </span>
+                    {currentProposal ? null : askAgainQuestion ? (
+                      <button
+                        type="button"
+                        className="ap-answer-skip"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAskAgainItemId(null);
+                        }}
+                      >
+                        Weiter
+                      </button>
+                    ) : (
+                      <span className="ap-question-action-hint">
+                        {voiceCopilot.isListening
+                          ? 'Tippen zum Stoppen'
+                          : isOffline && voiceCopilot.queuedOfflineCount > 0
+                            ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
+                            : 'Aufnahme starten'}
+                      </span>
+                    )}
                   </div>
-                  <h2
-                    className="ap-question-headline"
-                    style={{
-                      fontSize:
-                        nextQuestionHeadline.length <= 34
-                          ? '21px'
-                          : nextQuestionHeadline.length <= 54
-                            ? '18.5px'
-                            : '16.5px',
-                    }}
-                  >
-                    {nextQuestionHeadline}
-                  </h2>
+                  {currentProposal ? (
+                    <AnswerProposalPanel
+                      proposal={currentProposal}
+                      onConfirm={() => confirmPendingAnswer(currentProposal)}
+                      onAskAgain={() => askAgainForPendingAnswer(currentProposal)}
+                      onOpenSource={() => openPendingAnswerSource(currentProposal)}
+                    />
+                  ) : (
+                    <>
+                      <h2
+                        className="ap-question-headline"
+                        style={{
+                          fontSize:
+                            (caseLoading || caseLoadError
+                              ? 'Checkliste wird geladen …'
+                              : nextQuestionHeadline
+                            ).length <= 34
+                              ? '21px'
+                              : nextQuestionHeadline.length <= 54
+                                ? '18.5px'
+                                : '16.5px',
+                        }}
+                      >
+                        {caseLoading
+                          ? 'Checkliste wird geladen …'
+                          : caseLoadError
+                            ? 'Checkliste konnte nicht geladen werden'
+                            : nextQuestionHeadline}
+                      </h2>
 
-                  <div
-                    className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
-                    aria-hidden="true"
-                  >
-                    {voiceCopilot.waveBars.map((h, i) => (
-                      <span key={i} style={{ height: `${h}px` }} />
-                    ))}
-                  </div>
+                      {askAgainQuestion ? (
+                        <p className="ap-ask-again-hint">
+                          {cardIsLive
+                            ? 'Hört weiter mit · neue Antwort erscheint hier'
+                            : 'Karte antippen, damit die Antwort mitgehört wird'}
+                        </p>
+                      ) : questionCard.subline ? (
+                        <p className="ap-ask-again-hint">{questionCard.subline}</p>
+                      ) : null}
+
+                      <div
+                        className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
+                        aria-hidden="true"
+                      >
+                        {voiceCopilot.waveBars.map((h, i) => (
+                          <span key={i} style={{ height: `${h}px` }} />
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
+                <RecordingConsentModeLine
+                  consent={activeConsent}
+                  onChangeClick={() => setConsentSheetOpen(true)}
+                />
+                <RecordingConsentSheet
+                  open={consentSheetOpen}
+                  currentMode={activeConsent?.mode}
+                  onSelect={handleSelectRecordingConsent}
+                  onCancel={() => setConsentSheetOpen(false)}
+                />
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
                 <div className="ap-zones" role="tablist" aria-label="Bereiche im Haus">
@@ -1349,61 +1901,82 @@ export function AphanFieldStudio({
                   </button>
                 </div>
 
+                <VisitRecordingRow
+                  recording={voiceCopilot.recording}
+                  player={recordingPlayer}
+                  visitLabel={activeAppointment.customerName}
+                />
+
                 <div className="ap-list" ref={listRef}>
-                  {visibleItems.map((item) => {
-                    const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
-                    const risk = risks.find((r) => r.relatedItemId === item.id);
-                    const isCurrent = selectedItem?.id === item.id && !activeCaptureId;
+                  {caseLoading ? (
+                    <VisitLoadingState caseLabel={activeAppointment.customerName} />
+                  ) : caseLoadError ? (
+                    <VisitErrorState
+                      message={caseLoadError}
+                      onRetry={() => void loadCaseForAppointment(activeAppointment)}
+                      onLoadDemoFallback={() => loadExplicitDemoFallback(activeAppointment)}
+                    />
+                  ) : (
+                    visibleItems.map((item) => {
+                      const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
+                      const risk = risks.find((r) => r.relatedItemId === item.id);
+                      const isCurrent = selectedItem?.id === item.id && !activeCaptureId;
 
-                    const subtitle =
-                      item.status === 'missing'
-                        ? 'Foto fehlt'
-                        : item.id === 'nameplate' && item.status === 'filled'
-                          ? 'Foto öffnen'
-                          : risk && item.status !== 'filled'
-                            ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
-                            : item.shortValue;
+                      const pendingAnswer = visitPendingAnswers.find((x) => x.itemId === item.id);
+                      const subtitle = getChecklistRowSubtitle(item, risk, pendingAnswer);
+                      const riskOpen = hasOpenRisk(item);
 
-                    return (
-                      <button
-                        type="button"
-                        key={item.id}
-                        className={`ap-row ${isCurrent ? 'active' : ''}`}
-                        onClick={() => openItem(item, true)}
-                      >
-                        <span className={`ap-check ${item.status}`} aria-hidden="true">
-                          {item.status === 'filled' ? (
-                            <Check size={15} strokeWidth={2.5} />
-                          ) : item.status === 'conflict' || item.status === 'needs_human' ? (
-                            <span className="ap-bang">!</span>
-                          ) : null}
-                        </span>
+                      return (
+                        <button
+                          type="button"
+                          key={item.id}
+                          className={`ap-row ${isCurrent ? 'active' : ''}`}
+                          onClick={() => openItem(item, true)}
+                        >
+                          {/* A filled point with an undecided cost risk still needs attention. */}
+                          <span
+                            className={`ap-check ${riskOpen && item.status === 'filled' ? 'needs_human' : item.status}`}
+                            aria-hidden="true"
+                          >
+                            {item.status === 'filled' && !riskOpen ? (
+                              <Check size={15} strokeWidth={2.5} />
+                            ) : riskOpen ||
+                              item.status === 'conflict' ||
+                              item.status === 'needs_human' ? (
+                              <span className="ap-bang">!</span>
+                            ) : null}
+                          </span>
 
-                        <span className="ap-row-copy">
-                          <span className="ap-row-title">{item.label}</span>
-                          <span className={`ap-row-sub ${item.status}`}>{subtitle}</span>
-                        </span>
-
-                        <span className="ap-row-right">
-                          {ev?.type === 'transcript' && (
-                            <span className="ap-row-audio" title={ev.slotLabel}>
-                              <MiniWaveIcon />
-                              <span>{ev.slotLabel.replace(/^Ton\s*·?\s*/, '')}</span>
+                          <span className="ap-row-copy">
+                            <span className="ap-row-title">{item.label}</span>
+                            <span
+                              className={`ap-row-sub ${item.status} ${pendingAnswer ? 'is-pending-answer' : ''}`}
+                            >
+                              {subtitle}
                             </span>
-                          )}
-                          {ev?.type === 'photo' && (ev.customImageUrl || ev.illustrationKind) && (
-                            <span className="ap-thumb-wrap">
-                              <SceneThumbnail
-                                kind={ev.illustrationKind}
-                                customImageUrl={ev.customImageUrl}
-                              />
-                            </span>
-                          )}
-                          <ChevronRight size={16} strokeWidth={2.2} className="ap-chevron" />
-                        </span>
-                      </button>
-                    );
-                  })}
+                          </span>
+
+                          <span className="ap-row-right">
+                            {ev?.type === 'transcript' && (
+                              <span className="ap-row-audio" title={ev.slotLabel}>
+                                <MiniWaveIcon />
+                                <span>{ev.slotLabel.replace(/^Ton\s*·?\s*/, '')}</span>
+                              </span>
+                            )}
+                            {ev?.type === 'photo' && (ev.customImageUrl || ev.illustrationKind) && (
+                              <span className="ap-thumb-wrap">
+                                <SceneThumbnail
+                                  kind={ev.illustrationKind}
+                                  customImageUrl={ev.customImageUrl}
+                                />
+                              </span>
+                            )}
+                            <ChevronRight size={16} strokeWidth={2.2} className="ap-chevron" />
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </>
@@ -1441,7 +2014,7 @@ export function AphanFieldStudio({
                     <span className="ap-eyebrow">
                       {activeDay.appointments.length > 0 ? 'Nächster Termin' : 'Tagesübersicht'}
                     </span>
-                    <span className="ap-demo-tag">{dataSourceLabel}</span>
+                    <span className="ap-demo-tag">{homeBadgeLabel}</span>
                   </div>
 
                   {activeDay.appointments.length > 0 ? (
@@ -1464,7 +2037,9 @@ export function AphanFieldStudio({
                         <div>
                           <span>Offene Punkte</span>
                           <strong>
-                            {openCountByAppointmentId[activeDay.appointments[0].id] ?? openCount}
+                            {openCountByAppointmentId[activeDay.appointments[0].id] !== undefined
+                              ? openCountByAppointmentId[activeDay.appointments[0].id]
+                              : 'Beim Öffnen'}
                           </strong>
                         </div>
                       </div>
@@ -1567,6 +2142,14 @@ export function AphanFieldStudio({
                   )}
                 </div>
               </>
+            ) : caseLoading ? (
+              <VisitLoadingState caseLabel={activeAppointment.customerName} compact />
+            ) : caseLoadError ? (
+              <VisitErrorState
+                message={caseLoadError}
+                onRetry={() => void loadCaseForAppointment(activeAppointment)}
+                onLoadDemoFallback={() => loadExplicitDemoFallback(activeAppointment)}
+              />
             ) : selectedItem ? (
               /* Single Clean Stage + Focused Decision Card */
               <>
@@ -1589,15 +2172,31 @@ export function AphanFieldStudio({
                       <span>Wörtliches Zitat · {activeEvidence.speaker}</span>
                     </div>
                     <blockquote>{activeEvidence.excerpt}</blockquote>
+                    <QuoteAudioControl
+                      evidence={activeEvidence}
+                      recording={voiceCopilot.recording}
+                      player={recordingPlayer}
+                    />
                   </div>
                 ) : (
-                  <div className="ap-empty-stage">
-                    <span className="ap-empty-stage-icon" aria-hidden="true">
-                      <Camera size={24} strokeWidth={1.7} />
-                    </span>
-                    <strong>Noch kein Foto</strong>
-                    <span>Ohne Beleg wird nichts geschätzt.</span>
-                  </div>
+                  (() => {
+                    const emptyCopy = getEmptyStageCopy(selectedItem);
+                    return (
+                      <div className="ap-empty-stage">
+                        <span className="ap-empty-stage-icon" aria-hidden="true">
+                          {emptyCopy.kind === 'signature' ? (
+                            <PenLine size={24} strokeWidth={1.7} />
+                          ) : emptyCopy.kind === 'photo' ? (
+                            <Camera size={24} strokeWidth={1.7} />
+                          ) : (
+                            <FileText size={24} strokeWidth={1.7} />
+                          )}
+                        </span>
+                        <strong>{emptyCopy.title}</strong>
+                        <span>{emptyCopy.description}</span>
+                      </div>
+                    );
+                  })()
                 )}
 
                 {/* Source Switcher Pills (only when field has multiple sources, e.g. Photo + Audio!) */}
@@ -1611,9 +2210,10 @@ export function AphanFieldStudio({
                           key={id}
                           type="button"
                           aria-pressed={activeEvidence?.id === id}
+                          title={ev.title}
                           onClick={() => setActiveEvidenceId(id)}
                         >
-                          {ev.slotLabel}
+                          {formatEvidencePillLabel(ev)}
                         </button>
                       );
                     })}
@@ -1626,13 +2226,17 @@ export function AphanFieldStudio({
                     <span className="ap-eyebrow">
                       {selectedItem.status === 'conflict'
                         ? 'Widerspruch'
-                        : selectedItem.status === 'needs_human'
-                          ? 'Fachprüfung vor Angebot'
-                          : selectedItem.status === 'missing'
-                            ? 'Pflichtbeleg fehlt'
-                            : selectedItem.humanEdited
-                              ? 'Vom Planer bestätigt'
-                              : 'Mit Originalquelle belegt'}
+                        : isSignatureItem(selectedItem) && selectedItem.status !== 'filled'
+                          ? 'Unterschrift (manuell)'
+                          : selectedItem.status === 'needs_human'
+                            ? 'Fachprüfung vor Angebot'
+                            : selectedItem.status === 'missing'
+                              ? isPhotoChecklistItem(selectedItem)
+                                ? 'Pflichtbeleg fehlt'
+                                : 'Angabe fehlt'
+                              : selectedItem.humanEdited
+                                ? 'Vom Planer bestätigt'
+                                : 'Mit Originalquelle belegt'}
                     </span>
                     <span className="ap-demo-tag">{dataSourceLabel}</span>
                   </div>
@@ -1657,48 +2261,42 @@ export function AphanFieldStudio({
                     </div>
                   )}
 
-                  {/* Dynamic Side-by-Side Conflict Resolution */}
-                  {selectedItem.status === 'conflict' && (
-                    <div className="ap-conflict-grid">
-                      <button
-                        type="button"
-                        className="ap-choice-card primary"
-                        onClick={() => resolveConflict(conflictPhotoChoice)}
-                      >
-                        <span className="ap-choice-kicker">
-                          <Camera size={13} strokeWidth={2} />
-                          Foto-Beleg
-                        </span>
-                        <strong>{conflictPhotoChoice}</strong>
-                        <span className="ap-choice-cta">Foto bestätigen</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="ap-choice-card"
-                        onClick={() => resolveConflict(conflictTranscriptChoice)}
-                      >
-                        <span className="ap-choice-kicker">
-                          <Mic size={13} strokeWidth={2} />
-                          Gesprächs-Zitat
-                        </span>
-                        <strong>{conflictTranscriptChoice}</strong>
-                        <span className="ap-choice-cta">Aussage bestätigen</span>
-                      </button>
-                    </div>
+                  {/* Dynamic Side-by-Side Conflict Resolution (ConflictCard with both sources) */}
+                  {selectedItem.status === 'conflict' && conflictSources && (
+                    <ConflictCard
+                      embedded
+                      title={selectedItem.label}
+                      photoSourceLabel={conflictSources.photoSourceLabel}
+                      photoValue={conflictSources.photoValue}
+                      photoDetail={conflictSources.photoDetail}
+                      transcriptSourceLabel={conflictSources.transcriptSourceLabel}
+                      transcriptValue={conflictSources.transcriptValue}
+                      transcriptDetail={conflictSources.transcriptDetail}
+                      sourceTag={dataSourceLabel}
+                      onResolve={resolveConflict}
+                    />
                   )}
 
-                  {/* Missing Item Follow-Up: Direct Guided Camera OR Vonage SMS */}
-                  {selectedItem.status === 'missing' && (
+                  {/* Signature Guardrail: Never auto-signed */}
+                  {isSignatureItem(selectedItem) && selectedItem.status !== 'filled' && (
+                    <SignatureNoticeBox />
+                  )}
+
+                  {/* Missing Item Follow-Up: Photo slot -> Camera/SMS; Text/Radio slot -> Manual entry/SMS */}
+                  {selectedItem.status === 'missing' && !isSignatureItem(selectedItem) && (
                     <div className="ap-action-stack">
-                      <button
-                        type="button"
-                        className="ap-dark-action"
-                        onClick={() => openGuidedCamera(selectedItem.id)}
-                      >
-                        <Camera size={16} />
-                        <span>Foto aufnehmen</span>
-                      </button>
+                      {/* Points without a photo slot are filled by hand further down
+                          (DetailItemManualAndExample). */}
+                      {isPhotoChecklistItem(selectedItem) && (
+                        <button
+                          type="button"
+                          className="ap-dark-action"
+                          onClick={() => openGuidedCamera(selectedItem.id)}
+                        >
+                          <Camera size={16} />
+                          <span>Foto aufnehmen</span>
+                        </button>
+                      )}
                       {pendingSmsTicket?.itemId === selectedItem.id ? (
                         <button
                           type="button"
@@ -1718,17 +2316,26 @@ export function AphanFieldStudio({
                           <span>Kunde per SMS fragen</span>
                         </button>
                       )}
-                      {pendingSmsTicket?.itemId !== selectedItem.id && (
-                        <button
-                          type="button"
-                          className="ap-text-btn ap-demo-link"
-                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
-                        >
-                          Demo: nachgereichtes Foto testen
-                        </button>
-                      )}
+                      {isPhotoChecklistItem(selectedItem) &&
+                        pendingSmsTicket?.itemId !== selectedItem.id && (
+                          <button
+                            type="button"
+                            className="ap-text-btn ap-demo-link"
+                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                          >
+                            Demo: nachgereichtes Foto testen
+                          </button>
+                        )}
                     </div>
                   )}
+
+                  <DetailItemManualAndExample
+                    item={selectedItem}
+                    evidenceMap={evidenceMap}
+                    strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
+                    onSaveItem={applyManualItemUpdate}
+                    onOpenCamera={openGuidedCamera}
+                  />
 
                   {/* Euro Risk Radar (Connected with Yang's Tavily / Curated Norm Citations) */}
                   {relatedRisk && (
@@ -1867,76 +2474,30 @@ export function AphanFieldStudio({
         </div>
       )}
 
-      {finishWarningOpen && (
-        <div
-          className="ap-eval-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Offene Punkte vor Abschluss"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFinishWarningOpen(false);
-          }}
-        >
-          <div className="ap-finish-modal">
-            <div className="ap-finish-modal-head">
-              <span className="ap-finish-warn-icon" aria-hidden="true">
-                !
-              </span>
-              <button
-                type="button"
-                className="ap-eval-close-btn"
-                onClick={() => setFinishWarningOpen(false)}
-                aria-label="Hinweis schließen"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <h3>Es sind noch ein paar Sachen offen.</h3>
-            <p className="ap-finish-desc">
-              {openCount === 1
-                ? '1 Punkt hat noch keinen vollständigen Beleg.'
-                : `${openCount} Punkte haben noch keinen vollständigen Beleg.`}
-            </p>
-            <div className="ap-finish-open-list">
-              {openScopedItems.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="ap-finish-open-row"
-                  onClick={() => {
-                    setFinishWarningOpen(false);
-                    setActiveZone('all');
-                    setListFilter('open');
-                    openItem(item, true);
-                  }}
-                >
-                  <span>{item.label}</span>
-                  <ChevronRight size={14} strokeWidth={2.2} />
-                </button>
-              ))}
-            </div>
-            <div className="ap-action-stack">
-              <button
-                type="button"
-                className="ap-dark-action"
-                onClick={() => {
-                  setFinishWarningOpen(false);
-                  setActiveZone('all');
-                  setListFilter('open');
-                  if (openScopedItems[0]) {
-                    openItem(openScopedItems[0], deviceView === 'handy');
-                  }
-                }}
-              >
-                <span>Offene Punkte prüfen</span>
-              </button>
-              <button type="button" className="ap-light-action" onClick={completeCurrentVisit}>
-                <span>Trotzdem abschließen</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <VisitSummarySheet
+        open={finishWarningOpen}
+        visit={{
+          id: activeAppointment.id,
+          customerName: activeAppointment.customerName,
+          address: activeAppointment.address,
+          visitReason: activeAppointment.visitReason,
+          scopes: activeScopes,
+          recordingConsent: recordingConsents[activeAppointment.id] ?? null,
+        }}
+        sourceLabel={dataSourceLabel}
+        items={scopedItems}
+        evidenceMap={evidenceMap}
+        risks={scopedRisks}
+        localFileNamesByUrl={localFileNamesByUrl}
+        onClose={() => setFinishWarningOpen(false)}
+        onSelectOpenItem={(item) => {
+          setFinishWarningOpen(false);
+          setActiveZone('all');
+          setListFilter('open');
+          openItem(item, true);
+        }}
+        onCompleteVisit={() => completeCurrentVisit()}
+      />
 
       <CameraViewfinderModal
         open={cameraOpen}

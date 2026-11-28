@@ -17,7 +17,12 @@ const hooks = forceDeterministic ? { lookupNorm: liveHooks.lookupNorm } : liveHo
 
 const report = await runBenchmarkSuite({
   cases: cases.length > 0 ? cases : undefined,
-  dataset: cases.length > 0 ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures',
+  dataset:
+    cases.length > 5
+      ? 'reonic-ground-truth-tc01-tc09'
+      : cases.length > 0
+        ? 'reonic-ground-truth-tc01-tc05'
+        : 'synthetic-fixtures',
   extraSchemas,
   hooks,
   logToClickHouse: logEvalReportToClickHouse,

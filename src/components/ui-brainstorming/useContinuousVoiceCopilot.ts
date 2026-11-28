@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Status } from '../../domain.ts';
 import {
   enqueueVoiceChunk,
@@ -6,6 +6,24 @@ import {
   removeVoiceChunk,
   type QueuedVoiceChunk,
 } from './voiceChunkStore.ts';
+import {
+  appendRecordingChunk,
+  createRecordingPart,
+  createRecordingPartId,
+  deleteVisitRecording,
+  finalizeRecordingPart,
+  getRecordingFileExtension,
+  getVisitRecordingSummary,
+  inspectTranscriptEvidenceAudio,
+  loadRecordingPartBlob,
+  pickSupportedRecordingMimeType,
+  QUOTE_PLAYBACK_LEAD_IN_SEC,
+  resolveTimelinePosition,
+  saveRecordedSegmentLink,
+  type EvidenceAudioStatus,
+  type VisitRecordingPartMeta,
+  type VisitRecordingSummary,
+} from './visitRecordingStore.ts';
 
 const IDLE_BARS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
 
@@ -22,6 +40,10 @@ const NATURAL_PAUSE_SILENCE_MS = 680; // cut cleanly after ~0.68 s sentence paus
 const BREATH_PAUSE_AFTER_SEC = 6.5; // after 6.5 s, cut on 360 ms breath pause
 const BREATH_PAUSE_SILENCE_MS = 360;
 const HARD_MAX_UTTERANCE_SEC = 13.0; // cap non-stop monologue at 13 s
+
+const MEDIA_RECORDER_BITRATE_BPS = 32_000;
+const MEDIA_RECORDER_TIMESLICE_MS = 2500;
+const RECORDER_STOP_TIMEOUT_MS = 1500;
 
 export type LiveVoiceChecklistSnapshot = {
   id: string;
@@ -91,12 +113,87 @@ export type LiveTurnServerResponse = {
   }[];
 };
 
+export type ResolvedRecordingPlayback = {
+  part: VisitRecordingPartMeta;
+  partIndex: number;
+  blob: Blob;
+  offsetInPartSec: number;
+  startPlaybackTimelineSec: number;
+};
+
+export type VisitRecordingApi = {
+  isSupported: boolean;
+  hasRecording: boolean;
+  isRecording: boolean;
+  totalDurationSec: number;
+  formattedDuration: string;
+  totalBytes: number;
+  partCount: number;
+  parts: VisitRecordingPartMeta[];
+  unavailableReason: string | null;
+  inspectEvidenceAudio: (evidence: {
+    id: string;
+    title: string;
+    timestamp?: string;
+  }) => EvidenceAudioStatus;
+  resolveEvidencePlayback: (evidence: {
+    id: string;
+    title: string;
+    timestamp?: string;
+  }) => Promise<ResolvedRecordingPlayback | null>;
+  getPlaybackSourceAt: (
+    timelineSeconds: number,
+    options?: { leadInSeconds?: number },
+  ) => Promise<ResolvedRecordingPlayback | null>;
+  getPartPlaybackSource: (partIndex: number) => Promise<ResolvedRecordingPlayback | null>;
+  downloadRecording: (fileLabel?: string) => Promise<boolean>;
+  deleteRecording: () => Promise<void>;
+};
+
 class HttpTurnError extends Error {
   status: number;
   constructor(status: number) {
     super(`HTTP ${status}`);
     this.status = status;
   }
+}
+
+function createEmptyRecordingSummary(visitId: string): VisitRecordingSummary {
+  return {
+    visitId,
+    parts: [],
+    playableParts: [],
+    totalDurationSec: 0,
+    nextStartOffsetSec: 0,
+    totalBytes: 0,
+    partCount: 0,
+    hasRecording: false,
+    segmentLinks: [],
+  };
+}
+
+function sanitizeFileSlug(label?: string): string {
+  const base = (label ?? 'hausbesuch')
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return base || 'hausbesuch';
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /**
@@ -172,6 +269,54 @@ export function downsampleFloat32ToInt16(
   return out;
 }
 
+async function stitchPartsToWavBlob(blobs: Blob[]): Promise<Blob | null> {
+  const AudioCtx =
+    typeof window !== 'undefined'
+      ? window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      : undefined;
+  if (!AudioCtx) return null;
+
+  const ctx = new AudioCtx();
+  try {
+    const pcmChunks: Int16Array[] = [];
+    let totalSamples = 0;
+    for (const blob of blobs) {
+      const arrayBuf = await blob.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      const ch0 = decoded.getChannelData(0);
+      let mono: Float32Array;
+      if (decoded.numberOfChannels > 1) {
+        mono = new Float32Array(ch0.length);
+        for (let c = 0; c < decoded.numberOfChannels; c++) {
+          const data = decoded.getChannelData(c);
+          for (let i = 0; i < data.length; i++) {
+            mono[i] += data[i] / decoded.numberOfChannels;
+          }
+        }
+      } else {
+        mono = ch0;
+      }
+      const pcm16 = downsampleFloat32ToInt16(mono, decoded.sampleRate, TARGET_SAMPLE_RATE);
+      pcmChunks.push(pcm16);
+      totalSamples += pcm16.length;
+    }
+    if (totalSamples === 0) return null;
+    const merged = new Int16Array(totalSamples);
+    let offset = 0;
+    for (const chunk of pcmChunks) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const wavBytes = encodePcm16ToWavBytes(merged, TARGET_SAMPLE_RATE);
+    return new Blob([wavBytes], { type: 'audio/wav' });
+  } catch {
+    return null;
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 function appendTrailingSilence(samples: Int16Array, padSamples = TAIL_PAD_SAMPLES): Int16Array {
   const padded = new Int16Array(samples.length + padSamples);
   padded.set(samples, 0);
@@ -233,6 +378,17 @@ export function useContinuousVoiceCopilot(params: {
   const [allTranscriptHistory, setAllTranscriptHistory] = useState<LiveTranscriptEntry[]>([]);
   const [statusBadgeByVisit, setStatusBadgeByVisit] = useState<Record<string, string>>({});
 
+  const [recordingSummary, setRecordingSummary] = useState<VisitRecordingSummary>(() =>
+    createEmptyRecordingSummary(params.visitId),
+  );
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isRecordingSupported, setIsRecordingSupported] = useState<boolean>(
+    () => pickSupportedRecordingMimeType() !== null,
+  );
+  const [recordingUnavailableReason, setRecordingUnavailableReason] = useState<string | null>(() =>
+    pickSupportedRecordingMimeType() === null ? 'Aufnahme in diesem Browser nicht verfügbar' : null,
+  );
+
   const isListeningRef = useRef(false);
   const elapsedRef = useRef(0);
   const seqRef = useRef(1);
@@ -244,19 +400,88 @@ export function useContinuousVoiceCopilot(params: {
   const historyRef = useRef<LiveTranscriptEntry[]>([]);
   historyRef.current = allTranscriptHistory;
 
+  const recordingSummaryRef = useRef<VisitRecordingSummary>(recordingSummary);
+  recordingSummaryRef.current = recordingSummary;
+
+  const simulatedSegmentIdsRef = useRef<Set<string>>(new Set());
+  const lastRecorderStopRef = useRef<Promise<void>>(Promise.resolve());
+
   const audioResourcesRef = useRef<{
     stream: MediaStream | null;
     audioCtx: AudioContext | null;
+    mediaRecorder: MediaRecorder | null;
+    activeRecordingPartId: string | null;
+    activeRecordingVisitId: string | null;
+    sessionStartOffsetSec: number;
+    sessionStartedAtMs: number;
+    partWriteChain: Promise<void>;
+    pendingDataResolvers: (() => void)[];
     rafId: number;
     fallbackWaveTimer: number;
     flushCurrentUtterance: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
+    mediaRecorder: null,
+    activeRecordingPartId: null,
+    activeRecordingVisitId: null,
+    sessionStartOffsetSec: 0,
+    sessionStartedAtMs: 0,
+    partWriteChain: Promise.resolve(),
+    pendingDataResolvers: [],
     rafId: 0,
     fallbackWaveTimer: 0,
     flushCurrentUtterance: null,
   });
+
+  const getCurrentTimelineSec = useCallback((): number => {
+    const res = audioResourcesRef.current;
+    if (res.sessionStartedAtMs > 0) {
+      return res.sessionStartOffsetSec + Math.max(0, (Date.now() - res.sessionStartedAtMs) / 1000);
+    }
+    return elapsedRef.current;
+  }, []);
+
+  const refreshVisitRecordingSummary = useCallback(async (visitId: string) => {
+    const summary = await getVisitRecordingSummary(visitId);
+    if (paramsRef.current.visitId === visitId) {
+      recordingSummaryRef.current = summary;
+      setRecordingSummary(summary);
+      if (!isListeningRef.current) {
+        elapsedRef.current = summary.nextStartOffsetSec;
+        setElapsedSeconds(Math.floor(summary.nextStartOffsetSec));
+      }
+    }
+    return summary;
+  }, []);
+
+  const flushActiveRecordingSlice = useCallback(async (): Promise<void> => {
+    const res = audioResourcesRef.current;
+    const recorder = res.mediaRecorder;
+    if (!recorder || recorder.state !== 'recording') {
+      await lastRecorderStopRef.current;
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(done, 500);
+      res.pendingDataResolvers.push(done);
+      try {
+        recorder.requestData();
+      } catch {
+        done();
+      }
+    });
+
+    await res.partWriteChain;
+    if (res.activeRecordingVisitId) {
+      await refreshVisitRecordingSummary(res.activeRecordingVisitId);
+    }
+  }, [refreshVisitRecordingSummary]);
 
   const setVisitBadge = useCallback((visitId: string, badge: string) => {
     setStatusBadgeByVisit((prev) => ({ ...prev, [visitId]: badge }));
@@ -267,6 +492,23 @@ export function useContinuousVoiceCopilot(params: {
     setQueuedOfflineCount(pending.length);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const targetVisitId = params.visitId;
+    void getVisitRecordingSummary(targetVisitId).then((summary) => {
+      if (cancelled || paramsRef.current.visitId !== targetVisitId) return;
+      recordingSummaryRef.current = summary;
+      setRecordingSummary(summary);
+      if (!isListeningRef.current) {
+        elapsedRef.current = summary.nextStartOffsetSec;
+        setElapsedSeconds(Math.floor(summary.nextStartOffsetSec));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [params.visitId]);
+
   const submitSingleTurnPayload = useCallback(
     async (payload: {
       targetVisitId: string;
@@ -274,6 +516,9 @@ export function useContinuousVoiceCopilot(params: {
       mimeType?: string;
       segmentText?: string;
       startSeconds: number;
+      recordingPartId?: string;
+      offsetInPartSec?: number;
+      isSimulated?: boolean;
       overrideChecklist?: LiveVoiceChecklistSnapshot[];
       overrideRecent?: { timestamp: string; speaker: string; text: string }[];
     }): Promise<LiveTurnServerResponse | null> => {
@@ -312,6 +557,19 @@ export function useContinuousVoiceCopilot(params: {
         return data;
       }
 
+      if (payload.isSimulated || data.transcriptionMode === 'direct-text') {
+        simulatedSegmentIdsRef.current.add(data.segment.id);
+      } else if (payload.audioBase64) {
+        await saveRecordedSegmentLink({
+          segmentId: data.segment.id,
+          visitId: payload.targetVisitId,
+          partId: payload.recordingPartId ?? '',
+          startSeconds: data.segment.startSeconds,
+          offsetInPartSec: Math.max(0, payload.offsetInPartSec ?? payload.startSeconds),
+        });
+        void refreshVisitRecordingSummary(payload.targetVisitId);
+      }
+
       const appliedLabels = paramsRef.current.onTurnEvaluated(payload.targetVisitId, data);
       const entry: LiveTranscriptEntry = {
         id: data.segment.id,
@@ -334,7 +592,7 @@ export function useContinuousVoiceCopilot(params: {
 
       return data;
     },
-    [setVisitBadge],
+    [setVisitBadge, refreshVisitRecordingSummary],
   );
 
   const drainQueue = useCallback(async () => {
@@ -362,6 +620,8 @@ export function useContinuousVoiceCopilot(params: {
             audioBase64,
             mimeType: nextChunk.mimeType,
             startSeconds: nextChunk.startSeconds,
+            recordingPartId: nextChunk.recordingPartId,
+            offsetInPartSec: nextChunk.offsetInPartSec,
             overrideChecklist: workingChecklist,
             overrideRecent: workingRecent,
           });
@@ -422,15 +682,38 @@ export function useContinuousVoiceCopilot(params: {
 
   useEffect(() => {
     if (!isListening) return;
-    const t = window.setInterval(() => {
-      elapsedRef.current += 1;
-      setElapsedSeconds(elapsedRef.current);
-    }, 1000);
+    const tick = () => {
+      const nowSec = getCurrentTimelineSec();
+      elapsedRef.current = nowSec;
+      setElapsedSeconds(Math.floor(nowSec));
+    };
+    const t = window.setInterval(tick, 500);
     return () => window.clearInterval(t);
+  }, [isListening, getCurrentTimelineSec]);
+
+  useEffect(() => {
+    if (!isListening) return;
+    const handlePageHide = () => {
+      const recorder = audioResourcesRef.current.mediaRecorder;
+      if (recorder && recorder.state === 'recording') {
+        try {
+          recorder.requestData();
+        } catch {
+          // Best-effort flush on tab close/reload
+        }
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
   }, [isListening]);
 
   const handleSealedWavChunk = useCallback(
-    async (samples: Int16Array, startSeconds: number, capturedVisitId: string) => {
+    async (
+      samples: Int16Array,
+      startSeconds: number,
+      capturedVisitId: string,
+      recordingMeta?: { partId: string | null; offsetInPartSec: number },
+    ) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
       const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
       const wavBytes = encodePcm16ToWavBytes(paddedSamples, TARGET_SAMPLE_RATE);
@@ -446,6 +729,8 @@ export function useContinuousVoiceCopilot(params: {
         durationMs,
         mimeType: 'audio/wav',
         wavBlob,
+        recordingPartId: recordingMeta?.partId ?? undefined,
+        offsetInPartSec: recordingMeta?.offsetInPartSec,
       };
 
       await enqueueVoiceChunk(chunk);
@@ -467,31 +752,110 @@ export function useContinuousVoiceCopilot(params: {
     [drainQueue, setVisitBadge],
   );
 
-  const teardownAudio = useCallback((flushTail: boolean) => {
-    const res = audioResourcesRef.current;
-    if (flushTail && res.flushCurrentUtterance) {
-      res.flushCurrentUtterance();
-    }
-    res.flushCurrentUtterance = null;
+  const teardownAudio = useCallback(
+    (flushTail: boolean) => {
+      const res = audioResourcesRef.current;
+      if (flushTail && res.flushCurrentUtterance) {
+        res.flushCurrentUtterance();
+      }
+      res.flushCurrentUtterance = null;
 
-    if (res.rafId) {
-      window.cancelAnimationFrame(res.rafId);
-      res.rafId = 0;
-    }
-    if (res.fallbackWaveTimer) {
-      window.clearInterval(res.fallbackWaveTimer);
-      res.fallbackWaveTimer = 0;
-    }
-    if (res.stream) {
-      res.stream.getTracks().forEach((t) => t.stop());
+      if (res.rafId) {
+        window.cancelAnimationFrame(res.rafId);
+        res.rafId = 0;
+      }
+      if (res.fallbackWaveTimer) {
+        window.clearInterval(res.fallbackWaveTimer);
+        res.fallbackWaveTimer = 0;
+      }
+
+      const streamToStop = res.stream;
+      const audioCtxToClose = res.audioCtx;
+      const recorderToStop = res.mediaRecorder;
+      const partIdToFinalize = res.activeRecordingPartId;
+      const visitIdToRefresh = res.activeRecordingVisitId;
+      const startedAtMs = res.sessionStartedAtMs;
+      const writeChainSnapshot = () => res.partWriteChain;
+
       res.stream = null;
-    }
-    if (res.audioCtx) {
-      void res.audioCtx.close().catch(() => {});
       res.audioCtx = null;
-    }
-    setWaveBars(IDLE_BARS);
-  }, []);
+      res.mediaRecorder = null;
+      res.activeRecordingPartId = null;
+      res.activeRecordingVisitId = null;
+      res.sessionStartedAtMs = 0;
+      for (const resolvePending of res.pendingDataResolvers.splice(0)) {
+        resolvePending();
+      }
+
+      setIsRecordingAudio(false);
+      setWaveBars(IDLE_BARS);
+
+      if (audioCtxToClose) {
+        void audioCtxToClose.close().catch(() => {});
+      }
+
+      const stopStreamTracks = () => {
+        if (streamToStop) {
+          streamToStop.getTracks().forEach((t) => t.stop());
+        }
+      };
+
+      if (recorderToStop && recorderToStop.state !== 'inactive') {
+        const stopPromise = new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = async () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(safetyTimer);
+            try {
+              await writeChainSnapshot();
+              if (partIdToFinalize) {
+                const finalSec =
+                  startedAtMs > 0 ? Math.max(0.1, (Date.now() - startedAtMs) / 1000) : 0.1;
+                await finalizeRecordingPart(partIdToFinalize, finalSec);
+              }
+            } finally {
+              stopStreamTracks();
+              if (visitIdToRefresh) {
+                await refreshVisitRecordingSummary(visitIdToRefresh);
+              }
+              resolve();
+            }
+          };
+
+          const safetyTimer = window.setTimeout(() => {
+            void finish();
+          }, RECORDER_STOP_TIMEOUT_MS);
+
+          const prevOnStop = recorderToStop.onstop;
+          recorderToStop.onstop = (ev) => {
+            prevOnStop?.call(recorderToStop, ev);
+            void finish();
+          };
+
+          try {
+            recorderToStop.stop();
+          } catch {
+            void finish();
+          }
+        });
+        lastRecorderStopRef.current = stopPromise;
+      } else {
+        stopStreamTracks();
+        if (partIdToFinalize) {
+          const finalSec = startedAtMs > 0 ? Math.max(0.1, (Date.now() - startedAtMs) / 1000) : 0;
+          lastRecorderStopRef.current = writeChainSnapshot()
+            .then(() => finalizeRecordingPart(partIdToFinalize, finalSec))
+            .then(() => {
+              if (visitIdToRefresh) return refreshVisitRecordingSummary(visitIdToRefresh);
+              return undefined;
+            })
+            .then(() => {});
+        }
+      }
+    },
+    [refreshVisitRecordingSummary],
+  );
 
   const stopListening = useCallback(() => {
     if (!isListeningRef.current) return;
@@ -526,20 +890,128 @@ export function useContinuousVoiceCopilot(params: {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const [stream, existingSummary] = await Promise.all([
+        navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        }),
+        lastRecorderStopRef.current.then(() => getVisitRecordingSummary(sessionVisitId)),
+      ]);
 
-      if (!isListeningRef.current) {
+      if (!isListeningRef.current || paramsRef.current.visitId !== sessionVisitId) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
 
+      const sessionStartOffsetSec = existingSummary.nextStartOffsetSec;
+      const sessionStartedAtMs = Date.now();
+      elapsedRef.current = sessionStartOffsetSec;
+      setElapsedSeconds(Math.floor(sessionStartOffsetSec));
+
       audioResourcesRef.current.stream = stream;
+      audioResourcesRef.current.sessionStartOffsetSec = sessionStartOffsetSec;
+      audioResourcesRef.current.sessionStartedAtMs = sessionStartedAtMs;
+      audioResourcesRef.current.activeRecordingVisitId = sessionVisitId;
+      audioResourcesRef.current.activeRecordingPartId = null;
+      audioResourcesRef.current.partWriteChain = Promise.resolve();
+
+      // Continuous compressed visit recording on the SAME MediaStream (never a second getUserMedia)
+      const detectedMime = pickSupportedRecordingMimeType();
+      if (detectedMime === null) {
+        setIsRecordingSupported(false);
+        setRecordingUnavailableReason('Aufnahme in diesem Browser nicht verfügbar');
+        setIsRecordingAudio(false);
+      } else {
+        try {
+          const recorderOptions: MediaRecorderOptions = {
+            audioBitsPerSecond: MEDIA_RECORDER_BITRATE_BPS,
+          };
+          if (detectedMime) {
+            recorderOptions.mimeType = detectedMime;
+          }
+
+          let recorder: MediaRecorder;
+          try {
+            recorder = new MediaRecorder(stream, recorderOptions);
+          } catch {
+            recorder = new MediaRecorder(stream);
+          }
+
+          const partId = createRecordingPartId();
+          const initialMime = recorder.mimeType || detectedMime || 'audio/webm';
+          let sliceSeq = 0;
+
+          audioResourcesRef.current.mediaRecorder = recorder;
+          audioResourcesRef.current.activeRecordingPartId = partId;
+          setIsRecordingSupported(true);
+          setRecordingUnavailableReason(null);
+          setIsRecordingAudio(true);
+
+          audioResourcesRef.current.partWriteChain = audioResourcesRef.current.partWriteChain
+            .then(() =>
+              createRecordingPart({
+                id: partId,
+                visitId: sessionVisitId,
+                partIndex: existingSummary.parts.length,
+                mimeType: initialMime,
+                startOffsetSec: sessionStartOffsetSec,
+                durationSec: 0,
+                startedAt: new Date(sessionStartedAtMs).toISOString(),
+                chunkCount: 0,
+                byteSize: 0,
+              }),
+            )
+            .catch(() => {});
+
+          recorder.ondataavailable = (ev) => {
+            const resolvers = audioResourcesRef.current.pendingDataResolvers.splice(0);
+            if (!ev.data || ev.data.size === 0) {
+              resolvers.forEach((r) => r());
+              return;
+            }
+            const currentSeq = sliceSeq++;
+            const sliceDurationSec = Math.max(0.1, (Date.now() - sessionStartedAtMs) / 1000);
+            const sliceMime = ev.data.type || recorder.mimeType || initialMime;
+            const blob = ev.data;
+
+            audioResourcesRef.current.partWriteChain = audioResourcesRef.current.partWriteChain
+              .then(() =>
+                appendRecordingChunk({
+                  partId,
+                  visitId: sessionVisitId,
+                  seq: currentSeq,
+                  blob,
+                  mimeType: sliceMime,
+                  durationSec: sliceDurationSec,
+                }),
+              )
+              .then(() => refreshVisitRecordingSummary(sessionVisitId))
+              .then(() => {})
+              .catch(() => {});
+
+            resolvers.forEach((r) => r());
+          };
+
+          recorder.onerror = () => {
+            setIsRecordingAudio(false);
+            setRecordingUnavailableReason('Aufnahme unterbrochen (Live-Analyse läuft weiter)');
+            if (audioResourcesRef.current.activeRecordingPartId === partId) {
+              audioResourcesRef.current.activeRecordingPartId = null;
+            }
+          };
+
+          recorder.start(MEDIA_RECORDER_TIMESLICE_MS);
+        } catch {
+          setIsRecordingSupported(false);
+          setRecordingUnavailableReason('Aufnahme in diesem Browser nicht verfügbar');
+          setIsRecordingAudio(false);
+          audioResourcesRef.current.mediaRecorder = null;
+          audioResourcesRef.current.activeRecordingPartId = null;
+        }
+      }
 
       const AudioCtx =
         window.AudioContext ||
@@ -607,7 +1079,7 @@ export function useContinuousVoiceCopilot(params: {
       let activeChunks: Int16Array[] = [];
       let activeSampleCount = 0;
       let inSpeech = false;
-      let speechStartSec = 0;
+      let speechStartSec = sessionStartOffsetSec;
       let speechHoldMs = 0;
       let silenceMs = 0;
       let noiseFloor = 0.006;
@@ -666,13 +1138,15 @@ export function useContinuousVoiceCopilot(params: {
           offset += c.length;
         }
         const capturedStart = speechStartSec;
+        const capturedPartId = audioResourcesRef.current.activeRecordingPartId;
+        const capturedOffsetInPart = Math.max(0, capturedStart - sessionStartOffsetSec);
 
         if (keepOverlapTail) {
           const tailLen = Math.min(merged.length, Math.round(TARGET_SAMPLE_RATE * 0.2));
           const tail = merged.slice(merged.length - tailLen);
           activeChunks = [tail];
           activeSampleCount = tail.length;
-          speechStartSec = elapsedRef.current;
+          speechStartSec = getCurrentTimelineSec();
           silenceMs = 0;
           utterancePeakRms = 0;
           utteranceMinRms = 1;
@@ -680,7 +1154,10 @@ export function useContinuousVoiceCopilot(params: {
           resetUtteranceTracking();
         }
 
-        void handleSealedWavChunk(merged, capturedStart, sessionVisitId);
+        void handleSealedWavChunk(merged, capturedStart, sessionVisitId, {
+          partId: capturedPartId,
+          offsetInPartSec: capturedOffsetInPart,
+        });
       };
 
       audioResourcesRef.current.flushCurrentUtterance = () => {
@@ -719,7 +1196,9 @@ export function useContinuousVoiceCopilot(params: {
               silenceMs = 0;
               utterancePeakRms = rms;
               utteranceMinRms = rms;
-              speechStartSec = Math.max(0, elapsedRef.current);
+              const nowTimelineSec = getCurrentTimelineSec();
+              const preRollSec = preRollFilled / TARGET_SAMPLE_RATE;
+              speechStartSec = Math.max(sessionStartOffsetSec, nowTimelineSec - preRollSec);
               // Read pre-roll BEFORE pushing current frame -> 0 ms duplicated audio!
               const preRoll = readOrderedPreRoll();
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
@@ -760,7 +1239,7 @@ export function useContinuousVoiceCopilot(params: {
         'Mikrofon im Browser blockiert — nutze „Demo-Tests → Live-Gespräch testen“',
       );
     }
-  }, [handleSealedWavChunk, setVisitBadge]);
+  }, [getCurrentTimelineSec, handleSealedWavChunk, refreshVisitRecordingSummary, setVisitBadge]);
 
   useEffect(() => {
     return () => {
@@ -780,11 +1259,12 @@ export function useContinuousVoiceCopilot(params: {
         try {
           const sec = customStartSec ?? elapsedRef.current;
           elapsedRef.current = Math.max(elapsedRef.current, sec + 6);
-          setElapsedSeconds(elapsedRef.current);
+          setElapsedSeconds(Math.floor(elapsedRef.current));
           await submitSingleTurnPayload({
             targetVisitId,
             segmentText,
             startSeconds: sec,
+            isSimulated: true,
           });
         } finally {
           setIsProcessingChunk(false);
@@ -794,6 +1274,179 @@ export function useContinuousVoiceCopilot(params: {
       return run;
     },
     [submitSingleTurnPayload],
+  );
+
+  const inspectEvidenceAudio = useCallback(
+    (evidence: { id: string; title: string; timestamp?: string }): EvidenceAudioStatus => {
+      return inspectTranscriptEvidenceAudio({
+        evidence,
+        parts: recordingSummary.playableParts,
+        segmentLinks: recordingSummary.segmentLinks,
+        simulatedSegmentIds: simulatedSegmentIdsRef.current,
+        isRecorderSupported: isRecordingSupported,
+      });
+    },
+    [recordingSummary, isRecordingSupported],
+  );
+
+  const getPartPlaybackSource = useCallback(
+    async (partIndex: number): Promise<ResolvedRecordingPlayback | null> => {
+      await flushActiveRecordingSlice();
+      const summary = await refreshVisitRecordingSummary(paramsRef.current.visitId);
+      const part = summary.playableParts[partIndex];
+      if (!part) return null;
+      const loaded = await loadRecordingPartBlob(part.id);
+      if (!loaded) return null;
+      return {
+        part: loaded.part,
+        partIndex,
+        blob: loaded.blob,
+        offsetInPartSec: 0,
+        startPlaybackTimelineSec: loaded.part.startOffsetSec,
+      };
+    },
+    [flushActiveRecordingSlice, refreshVisitRecordingSummary],
+  );
+
+  const getPlaybackSourceAt = useCallback(
+    async (
+      timelineSeconds: number,
+      options?: { leadInSeconds?: number },
+    ): Promise<ResolvedRecordingPlayback | null> => {
+      await flushActiveRecordingSlice();
+      const summary = await refreshVisitRecordingSummary(paramsRef.current.visitId);
+      const resolved = resolveTimelinePosition(summary.playableParts, timelineSeconds, {
+        leadInSeconds: options?.leadInSeconds ?? 0,
+      });
+      if (!resolved) return null;
+      const loaded = await loadRecordingPartBlob(resolved.part.id);
+      if (!loaded) return null;
+      return {
+        part: loaded.part,
+        partIndex: resolved.partIndex,
+        blob: loaded.blob,
+        offsetInPartSec: resolved.offsetInPartSec,
+        startPlaybackTimelineSec: resolved.startPlaybackTimelineSec,
+      };
+    },
+    [flushActiveRecordingSlice, refreshVisitRecordingSummary],
+  );
+
+  const resolveEvidencePlayback = useCallback(
+    async (evidence: {
+      id: string;
+      title: string;
+      timestamp?: string;
+    }): Promise<ResolvedRecordingPlayback | null> => {
+      await flushActiveRecordingSlice();
+      const summary = await refreshVisitRecordingSummary(paramsRef.current.visitId);
+      const status = inspectTranscriptEvidenceAudio({
+        evidence,
+        parts: summary.playableParts,
+        segmentLinks: summary.segmentLinks,
+        simulatedSegmentIds: simulatedSegmentIdsRef.current,
+        isRecorderSupported: isRecordingSupported,
+      });
+      if (!status.playable) return null;
+
+      const loaded = await loadRecordingPartBlob(status.partId);
+      if (!loaded) return null;
+      return {
+        part: loaded.part,
+        partIndex: status.partIndex,
+        blob: loaded.blob,
+        offsetInPartSec: status.offsetInPartSec,
+        startPlaybackTimelineSec: status.startPlaybackTimelineSec,
+      };
+    },
+    [flushActiveRecordingSlice, refreshVisitRecordingSummary, isRecordingSupported],
+  );
+
+  const downloadRecording = useCallback(
+    async (fileLabel?: string): Promise<boolean> => {
+      await flushActiveRecordingSlice();
+      const summary = await refreshVisitRecordingSummary(paramsRef.current.visitId);
+      if (!summary.hasRecording) return false;
+
+      const loadedParts: { part: VisitRecordingPartMeta; blob: Blob }[] = [];
+      for (const part of summary.playableParts) {
+        const loaded = await loadRecordingPartBlob(part.id);
+        if (loaded) loadedParts.push(loaded);
+      }
+      if (loadedParts.length === 0) return false;
+
+      const slug = sanitizeFileSlug(fileLabel || paramsRef.current.visitId);
+
+      if (loadedParts.length === 1) {
+        const single = loadedParts[0];
+        const ext = getRecordingFileExtension(single.blob.type || single.part.mimeType);
+        triggerBlobDownload(single.blob, `aphan-${slug}-aufnahme.${ext}`);
+        return true;
+      }
+
+      const stitchedWav = await stitchPartsToWavBlob(loadedParts.map((p) => p.blob));
+      if (stitchedWav) {
+        triggerBlobDownload(stitchedWav, `aphan-${slug}-aufnahme.wav`);
+        return true;
+      }
+
+      // Fallback when browser audio decoding fails: download parts individually
+      loadedParts.forEach((entry, idx) => {
+        const ext = getRecordingFileExtension(entry.blob.type || entry.part.mimeType);
+        triggerBlobDownload(entry.blob, `aphan-${slug}-aufnahme-teil-${idx + 1}.${ext}`);
+      });
+      return true;
+    },
+    [flushActiveRecordingSlice, refreshVisitRecordingSummary],
+  );
+
+  const deleteRecording = useCallback(async (): Promise<void> => {
+    const targetVisitId = paramsRef.current.visitId;
+    if (isListeningRef.current) {
+      stopListening();
+    }
+    await lastRecorderStopRef.current;
+    await deleteVisitRecording(targetVisitId);
+    const empty = createEmptyRecordingSummary(targetVisitId);
+    if (paramsRef.current.visitId === targetVisitId) {
+      recordingSummaryRef.current = empty;
+      setRecordingSummary(empty);
+      elapsedRef.current = 0;
+      setElapsedSeconds(0);
+    }
+    paramsRef.current.onNotify?.('Aufnahme gelöscht');
+  }, [stopListening]);
+
+  const recording = useMemo<VisitRecordingApi>(
+    () => ({
+      isSupported: isRecordingSupported,
+      hasRecording: recordingSummary.hasRecording,
+      isRecording: isRecordingAudio,
+      totalDurationSec: recordingSummary.totalDurationSec,
+      formattedDuration: formatDurationMmSs(recordingSummary.totalDurationSec),
+      totalBytes: recordingSummary.totalBytes,
+      partCount: recordingSummary.partCount,
+      parts: recordingSummary.playableParts,
+      unavailableReason: recordingUnavailableReason,
+      inspectEvidenceAudio,
+      resolveEvidencePlayback,
+      getPlaybackSourceAt,
+      getPartPlaybackSource,
+      downloadRecording,
+      deleteRecording,
+    }),
+    [
+      isRecordingSupported,
+      recordingSummary,
+      isRecordingAudio,
+      recordingUnavailableReason,
+      inspectEvidenceAudio,
+      resolveEvidencePlayback,
+      getPlaybackSourceAt,
+      getPartPlaybackSource,
+      downloadRecording,
+      deleteRecording,
+    ],
   );
 
   const visitTranscriptHistory = allTranscriptHistory.filter((h) => h.visitId === params.visitId);
@@ -809,8 +1462,11 @@ export function useContinuousVoiceCopilot(params: {
     waveBars,
     transcriptHistory: visitTranscriptHistory,
     lastStatusBadge,
+    recording,
     startListening,
     stopListening,
     injectSimulatedUtterance,
   };
 }
+
+export { QUOTE_PLAYBACK_LEAD_IN_SEC };

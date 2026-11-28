@@ -1,0 +1,289 @@
+{
+  "caseId": "TC-07-photo-contradictions",
+  "title": "TC-07: Photo-vs-Photo Contradictions (Mixed Roof Coverings, Scaffolding Sides & Two Electrical Panels)",
+  "checklistType": "h360Offer",
+  "items": {
+    "6c27d96c-a094-4a04-a792-66b929c22029": {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "title": "Desired system size in kWp",
+      "type": "Radio",
+      "value": "10-15 kWp",
+      "partIds": ["9004bed8-4ef4-4be8-923c-41f18601075c"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 1,
+          "quote": "We want ten to fifteen kilowatt peak on the house and attached garage together."
+        }
+      ]
+    },
+    "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "title": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["5658cef7-0066-4811-9465-6be36adc046a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 3,
+          "quote": "Yes, smart energy management, in four to six months, and no competing offer."
+        }
+      ]
+    },
+    "9e6950c6-70b7-4121-acb7-f4a348826585": {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "title": "When should the project be carried out?",
+      "type": "Radio",
+      "value": "In 4-6 months",
+      "partIds": ["74500378-6d1d-4d7c-bfe3-ca2e3b15da79"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 3,
+          "quote": "Yes, smart energy management, in four to six months, and no competing offer."
+        }
+      ]
+    },
+    "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "title": "Competing offer received?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 3,
+          "quote": "Yes, smart energy management, in four to six months, and no competing offer."
+        }
+      ]
+    },
+    "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "title": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["5f14b66f-ab89-4d37-acaa-bddc0666d4fd"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "No heritage protection, it's a single-family house, and we are the owners and primary residence."
+        }
+      ]
+    },
+    "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "title": "Ownership",
+      "type": "Radio",
+      "value": "Owner and primary residence",
+      "partIds": ["bb8e651a-8ac4-492d-8c14-71aaee98c515"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "No heritage protection, it's a single-family house, and we are the owners and primary residence."
+        }
+      ]
+    },
+    "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "title": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_scaffolding_east_open_lawn.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "04_scaffolding_south_conservatory_blocked.jpg"
+        }
+      ],
+      "note": "Photo-vs-Photo contradiction: East facade has open lawn (Yes), whereas south facade has a glass conservatory directly under the eaves (No)."
+    },
+    "b3d365c5-3e1b-44f1-a790-d3f8cb089a81": {
+      "id": "b3d365c5-3e1b-44f1-a790-d3f8cb089a81",
+      "title": "Scaffolding area",
+      "type": "Image",
+      "value": [
+        "03_scaffolding_east_open_lawn.jpg",
+        "04_scaffolding_south_conservatory_blocked.jpg"
+      ],
+      "partValues": {
+        "806a352f-7026-44bc-9101-d8dc8f9bd449": [
+          "03_scaffolding_east_open_lawn.jpg",
+          "04_scaffolding_south_conservatory_blocked.jpg"
+        ]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_scaffolding_east_open_lawn.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "04_scaffolding_south_conservatory_blocked.jpg"
+        }
+      ]
+    },
+    "1aa2942f-cf3c-4dbc-bd41-354d75390a11": {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "title": "Photos of the roof surfaces",
+      "type": "Image",
+      "value": [
+        "01_roof_main_house_frankfurt_pan.jpg",
+        "02_roof_garage_annex_corrugated_asbestos.jpg"
+      ],
+      "partValues": {
+        "842e9534-7f80-452a-b4af-4f8159b44e9a": [
+          "01_roof_main_house_frankfurt_pan.jpg",
+          "02_roof_garage_annex_corrugated_asbestos.jpg"
+        ]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_main_house_frankfurt_pan.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "02_roof_garage_annex_corrugated_asbestos.jpg"
+        }
+      ]
+    },
+    "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+      "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "title": "Roof pitch",
+      "type": "Freetext",
+      "value": "30 degrees",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 6,
+          "quote": "The main roof pitch is thirty degrees."
+        }
+      ]
+    },
+    "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "title": "Tile type",
+      "type": "Radio",
+      "value": "Frankfurt pan tile",
+      "partIds": ["60547455-9b00-432e-81f4-38548958e783"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_main_house_frankfurt_pan.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "02_roof_garage_annex_corrugated_asbestos.jpg"
+        }
+      ],
+      "note": "Photo-vs-Photo contradiction: Main roof photo shows Frankfurt pan tiles, while attached garage annex photo shows corrugated fibre-cement sheets (suspected asbestos / Other)."
+    },
+    "9b1143a1-f60c-4c6a-8344-c20a9f6817ee": {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "title": "Photos of the meter cabinet",
+      "type": "Image",
+      "value": ["05_meter_subpanel_modern_upstairs.jpg", "06_meter_main_old_diazed_basement.jpg"],
+      "partValues": {
+        "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": [
+          "05_meter_subpanel_modern_upstairs.jpg",
+          "06_meter_main_old_diazed_basement.jpg"
+        ]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "05_meter_subpanel_modern_upstairs.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "06_meter_main_old_diazed_basement.jpg"
+        }
+      ]
+    },
+    "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "title": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bdde3552-a080-4c8b-a9b9-3a5f892b9e06"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "05_meter_subpanel_modern_upstairs.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "06_meter_main_old_diazed_basement.jpg"
+        }
+      ],
+      "note": "Photo-vs-Photo contradiction: Upstairs panel is modern (No replacement), whereas basement main meter panel is an old wooden board with Diazed screw fuses (Yes replacement)."
+    },
+    "95a7efc3-2acd-4307-a42a-d973f618f6bc": {
+      "id": "95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "title": "Property type",
+      "type": "Radio",
+      "value": "Single-family house",
+      "partIds": ["a26318e2-382e-40e9-a795-680e89ef7f04"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "No heritage protection, it's a single-family house, and we are the owners and primary residence."
+        }
+      ]
+    },
+    "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd": {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "title": "Consultant's signature",
+      "type": "Signature",
+      "value": null,
+      "status": "needs_human",
+      "evidence": [],
+      "note": "Signature must remain empty for manual human signing."
+    }
+  },
+  "flags": [
+    {
+      "level": "high",
+      "code": "INCONSISTENCY_PHOTO_CONTRADICTION",
+      "text": "Three Photo-vs-Photo contradictions detected across roof surfaces, scaffolding facades, and electrical panels."
+    },
+    {
+      "level": "high",
+      "code": "ASBESTOS_SUSPECT",
+      "text": "Garage annex roof photo shows weathered grey corrugated fibre-cement sheets (TRGS 519 asbestos suspect)."
+    },
+    {
+      "level": "high",
+      "code": "SCAFFOLDING_COMPLEX",
+      "text": "South facade photo shows a glass conservatory directly under the eaves blocking standard scaffolding."
+    },
+    {
+      "level": "high",
+      "code": "MC_FULL_REPLACEMENT_MANDATORY",
+      "text": "Basement main meter panel photo shows an old wooden board with Diazed screw fuses requiring full VDE-AR-N 4100 replacement."
+    }
+  ]
+}

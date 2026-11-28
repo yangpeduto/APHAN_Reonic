@@ -13,32 +13,68 @@ import type {
 type ScoredFieldType = Exclude<ReonicItemType, 'Title' | 'Signature'>;
 const SCORED_TYPES: readonly ScoredFieldType[] = ['Radio', 'Checkbox', 'Freetext', 'Image'];
 
-const SPOKEN_NUMBERS: readonly [RegExp, string][] = [
-  [/\bninety[- ]five\b/g, '95'],
-  [/\bninety\b/g, '90'],
-  [/\beighty[- ]eight\b/g, '88'],
-  [/\beighty[- ]two\b/g, '82'],
-  [/\beighty\b/g, '80'],
-  [/\bthirty[- ]eight\b/g, '38'],
-  [/\bthirty[- ]five\b/g, '35'],
-  [/\btwenty[- ]two\b/g, '22'],
-  [/\bforty\b/g, '40'],
-  [/\btwelve\b/g, '12'],
-  [/\beleven\b/g, '11'],
-  [/\bten\b/g, '10'],
-  [/\btwo oh five\b/g, '205'],
-  [/\bone ninety[- ]eight\b/g, '198'],
-  [/\btwo forty\b/g, '240'],
-  [/\btwo metres\b/g, '200 cm'],
-  [/\b2 metres\b/g, '200 cm'],
-  [/\b2 m\b/g, '200 cm'],
-];
+const TENS_WORDS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+
+const ONES_WORDS: Record<string, number> = {
+  zero: 0,
+  oh: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+};
+
+function normalizeSpokenNumbers(raw: string): string {
+  // Handle spoken 3-digit dimensions like "one seventy-eight" (178), "one ninety-eight" (198), "two oh five" (205), "two forty" (240)
+  let s = raw
+    .replace(
+      /\b(one|two|three)\s+(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/g,
+      (_m, h, t, o) => String(ONES_WORDS[h] * 100 + TENS_WORDS[t] + (o ? ONES_WORDS[o] : 0)),
+    )
+    .replace(
+      /\b(one|two|three)\s+oh\s+(one|two|three|four|five|six|seven|eight|nine)\b/g,
+      (_m, h, o) => String(ONES_WORDS[h] * 100 + ONES_WORDS[o]),
+    )
+    .replace(
+      /\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/g,
+      (_m, t, o) => String(TENS_WORDS[t] + (o ? ONES_WORDS[o] : 0)),
+    )
+    .replace(
+      /\b(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\b/g,
+      (_m, w) => String(ONES_WORDS[w]),
+    )
+    .replace(/\b(two|2)\s*(?:metres?|meters?|m)\b/g, '200 cm');
+  return s;
+}
 
 function normalizeTokenString(raw: string): string {
-  let s = raw.toLowerCase().replace(/[–—]/g, '-').replace(/°/g, ' degrees ');
-  for (const [pat, rep] of SPOKEN_NUMBERS) {
-    s = s.replace(pat, rep);
-  }
+  const s = normalizeSpokenNumbers(
+    raw.toLowerCase().replace(/[–—]/g, '-').replace(/°/g, ' degrees '),
+  );
   return s
     .replace(/[^a-z0-9.\s-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -136,7 +172,8 @@ function makeRunId(): string {
 
 export async function runBenchmarkSuite(options?: {
   cases?: SyntheticBenchmarkCase[];
-  dataset?: 'reonic-ground-truth-tc01-tc05' | 'synthetic-fixtures';
+  dataset?:
+    'reonic-ground-truth-tc01-tc05' | 'reonic-ground-truth-tc01-tc09' | 'synthetic-fixtures';
   extraSchemas?: ChecklistSchema[];
   hooks?: LlmProviderHooks;
   logToClickHouse?: (report: EvalBenchmarkReport) => Promise<boolean>;
@@ -144,7 +181,12 @@ export async function runBenchmarkSuite(options?: {
   const suiteStart = Date.now();
   const activeCases = options?.cases ?? DEFAULT_BENCHMARK_FIXTURES;
   const dataset =
-    options?.dataset ?? (options?.cases ? 'reonic-ground-truth-tc01-tc05' : 'synthetic-fixtures');
+    options?.dataset ??
+    (options?.cases
+      ? options.cases.length > 5
+        ? 'reonic-ground-truth-tc01-tc09'
+        : 'reonic-ground-truth-tc01-tc05'
+      : 'synthetic-fixtures');
 
   const caseScores: EvalCaseScore[] = [];
   const globalTypeCounters: Record<ScoredFieldType, { total: number; correct: number }> = {
@@ -305,6 +347,7 @@ export async function runBenchmarkSuite(options?: {
           ? Number((matchedFlags.length / expectedFlags.length).toFixed(3))
           : 1,
       risksDetected: res.risks.length,
+      inconsistenciesDetected: res.inconsistencies?.length ?? 0,
       ...(mismatches.length > 0 ? { mismatches } : {}),
     });
   }

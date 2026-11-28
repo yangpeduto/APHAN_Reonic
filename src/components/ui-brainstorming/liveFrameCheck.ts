@@ -3,7 +3,20 @@
  * that plays test-case photos through the viewfinder instead of a real camera.
  */
 
+import type { PhotoQualityReport } from '../photoQuality';
+
 export type LiveFrameTarget = { id: string; label: string; requirement?: string };
+
+export type LiveFrameMode = 'video-scan' | 'photo-verify';
+
+export type LiveFrameRejectReason =
+  | 'blurry'
+  | 'too_dark'
+  | 'glare'
+  | 'obstructed'
+  | 'cropped'
+  | 'wrong_subject'
+  | 'unreadable_details';
 
 export type LiveFrameResponse = {
   mode: 'live-gemini' | 'unavailable';
@@ -11,12 +24,103 @@ export type LiveFrameResponse = {
   matchedItemId: string | null;
   component: string;
   hint: string;
+  sharpEnough?: boolean;
+  infoSufficient?: boolean;
+  rejectReasons?: LiveFrameRejectReason[];
   modelUsed?: string;
   latencyMs: number;
 };
 
+export type PhotoCheckDecision = {
+  status: 'pass' | 'reject';
+  headline: string;
+  detail: string;
+  source: 'live-ai' | 'offline-local';
+  reasons: string[];
+  matchedItemId?: string | null;
+};
+
+const REJECT_REASON_LABELS: Record<LiveFrameRejectReason, string> = {
+  blurry: 'Unscharf',
+  too_dark: 'Zu dunkel',
+  glare: 'Spiegelung',
+  obstructed: 'Verdeckt',
+  cropped: 'Abgeschnitten',
+  wrong_subject: 'Falsches Motiv',
+  unreadable_details: 'Details unlesbar',
+};
+
+/**
+ * Pure e-scooter parking-check decision combining the fast local pixel report (sharpness,
+ * brightness, glare, resolution) with the online Gemini completeness check (`/api/live-frame`).
+ */
+export function evaluateCapturedPhotoDecision(params: {
+  slotLabel: string;
+  localReport: PhotoQualityReport;
+  liveResult: LiveFrameResponse | null;
+  isOffline: boolean;
+}): PhotoCheckDecision {
+  const { slotLabel, localReport, liveResult, isOffline } = params;
+
+  if (localReport.status === 'warn') {
+    return {
+      status: 'reject',
+      headline: 'Foto passt noch nicht',
+      detail: `${localReport.summary} — ${localReport.guidance}`,
+      source: 'offline-local',
+      reasons: localReport.issues,
+    };
+  }
+
+  if (isOffline || !liveResult || liveResult.mode === 'unavailable') {
+    return {
+      status: 'pass',
+      headline: `Passt · ${slotLabel}`,
+      detail: 'Schärfe & Licht lokal ok · KI-Inhaltscheck folgt bei Verbindung',
+      source: 'offline-local',
+      reasons: [],
+    };
+  }
+
+  if (liveResult.verdict === 'check') {
+    return {
+      status: 'pass',
+      headline: `Passt · ${slotLabel}`,
+      detail: liveResult.component
+        ? `${liveResult.component} · scharf & alle Infos vollständig`
+        : 'Scharf & alle Infos für den Planer sichtbar',
+      source: 'live-ai',
+      reasons: [],
+      matchedItemId: liveResult.matchedItemId,
+    };
+  }
+
+  const reasonTags = (liveResult.rejectReasons ?? []).map((r) => REJECT_REASON_LABELS[r]);
+  const detail =
+    liveResult.hint ||
+    (reasonTags.length > 0
+      ? `${reasonTags.join(' · ')} — bitte neu aufnehmen`
+      : 'Infos reichen noch nicht aus — bitte neu aufnehmen');
+
+  return {
+    status: 'reject',
+    headline:
+      reasonTags.length > 0 ? `Passt nicht · ${reasonTags[0]}` : 'Foto reicht noch nicht aus',
+    detail,
+    source: 'live-ai',
+    reasons: liveResult.rejectReasons ?? [],
+    matchedItemId: liveResult.matchedItemId,
+  };
+}
+
 export async function requestLiveFrameCheck(
-  payload: { imageBase64: string; mimeType: string; targets: LiveFrameTarget[] },
+  payload: {
+    imageBase64: string;
+    mimeType: string;
+    targets: LiveFrameTarget[];
+    mode?: LiveFrameMode;
+    focusItemId?: string;
+  },
   timeoutMs = 10_000,
 ): Promise<LiveFrameResponse> {
   const res = await fetch('/api/live-frame', {

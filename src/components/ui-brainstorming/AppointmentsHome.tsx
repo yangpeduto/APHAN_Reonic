@@ -1,118 +1,34 @@
 import type { CSSProperties } from 'react';
 import { CalendarDays, ChevronRight } from 'lucide-react';
-import type { VisitScopeTag } from './brainstormingData';
+import {
+  DEFAULT_APPOINTMENT,
+  DEFAULT_DAY_ID,
+  WEEK_DAYS,
+  splitVisitReason,
+  type FieldAppointment,
+  type WeekDayOption,
+} from './visitCaseHelpers';
 
-export type FieldAppointment = {
-  id: string;
-  customerName: string;
-  address: string;
-  visitReason: string;
-  scopes: VisitScopeTag[];
-  time: string;
-  featured?: boolean;
+export {
+  DEFAULT_APPOINTMENT,
+  DEFAULT_DAY_ID,
+  WEEK_DAYS,
+  splitVisitReason,
+  type FieldAppointment,
+  type WeekDayOption,
 };
-
-export type WeekDayOption = {
-  id: string;
-  weekdayShort: string;
-  dayNumber: string;
-  fullDateLabel: string;
-  appointments: FieldAppointment[];
-};
-
-export const DEFAULT_APPOINTMENT: FieldAppointment = {
-  id: 'appt-berger',
-  time: '10:30',
-  customerName: 'Frau Berger',
-  address: 'Lindenstraße 12',
-  visitReason: 'Bestandsaufnahme · 3 offen',
-  scopes: ['solar', 'heatpump'],
-  featured: true,
-};
-
-export const WEEK_DAYS: WeekDayOption[] = [
-  {
-    id: 'mo-23',
-    weekdayShort: 'Mo',
-    dayNumber: '23',
-    fullDateLabel: 'Montag, 23. November',
-    appointments: [],
-  },
-  {
-    id: 'di-24',
-    weekdayShort: 'Di',
-    dayNumber: '24',
-    fullDateLabel: 'Dienstag, 24. November',
-    appointments: [],
-  },
-  {
-    id: 'mi-25',
-    weekdayShort: 'Mi',
-    dayNumber: '25',
-    fullDateLabel: 'Mittwoch, 25. November',
-    appointments: [],
-  },
-  {
-    id: 'do-26',
-    weekdayShort: 'Do',
-    dayNumber: '26',
-    fullDateLabel: 'Donnerstag, 26. November',
-    appointments: [],
-  },
-  {
-    id: 'fr-27',
-    weekdayShort: 'Fr',
-    dayNumber: '27',
-    fullDateLabel: 'Freitag, 27. November',
-    appointments: [],
-  },
-  {
-    id: 'sa-28',
-    weekdayShort: 'Sa',
-    dayNumber: '28',
-    fullDateLabel: 'Samstag, 28. November',
-    appointments: [
-      DEFAULT_APPOINTMENT,
-      {
-        id: 'appt-weber',
-        time: '13:00',
-        customerName: 'Herr Weber',
-        address: 'Gartenweg 8',
-        visitReason: 'Erstbegehung · Geplant',
-        scopes: ['solar'],
-      },
-    ],
-  },
-  {
-    id: 'so-29',
-    weekdayShort: 'So',
-    dayNumber: '29',
-    fullDateLabel: 'Sonntag, 29. November',
-    appointments: [],
-  },
-];
-
-export const DEFAULT_DAY_ID = 'sa-28';
-
-/** Splits "Bestandsaufnahme · 3 offen" into the visit type and its status chip. */
-export function splitVisitReason(visitReason: string): { kind: string; status?: string } {
-  const separatorIndex = visitReason.lastIndexOf(' · ');
-  if (separatorIndex === -1) return { kind: visitReason };
-  return {
-    kind: visitReason.slice(0, separatorIndex),
-    status: visitReason.slice(separatorIndex + 3),
-  };
-}
 
 export function AppointmentsHome({
   openCountByAppointmentId,
+  sourceBadgeLabel,
   selectedDayId,
   onSelectDay,
   onOpenAppointment,
   onOpenExampleVisit,
 }: {
-  /** Live open checklist items per appointment; replaces a static "N offen" status. */
+  /** Live open checklist items for appointments already loaded; replaces planned status chip. */
   openCountByAppointmentId?: Record<string, number>;
+  sourceBadgeLabel?: string;
   selectedDayId: string;
   onSelectDay: (dayId: string) => void;
   onOpenAppointment: (appointment: FieldAppointment) => void;
@@ -126,7 +42,7 @@ export function AppointmentsHome({
       <div className="ap-dark-header ap-appointments-header">
         <header className="ap-topbar">
           <span className="ap-logo">APHAN</span>
-          <span className="ap-toolbar-badge">Beispielfall</span>
+          <span className="ap-toolbar-badge">{sourceBadgeLabel ?? 'Reonic-Fälle'}</span>
         </header>
 
         <div className="ap-title-text ap-appointments-title">
@@ -180,7 +96,7 @@ export function AppointmentsHome({
                 const { kind, status: plannedStatus } = splitVisitReason(appt.visitReason);
                 const liveOpen = openCountByAppointmentId?.[appt.id];
                 const status =
-                  plannedStatus?.endsWith('offen') && liveOpen !== undefined
+                  liveOpen !== undefined
                     ? liveOpen > 0
                       ? `${liveOpen} offen`
                       : 'Erledigt'
