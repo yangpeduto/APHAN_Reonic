@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { runSiteVisitPipeline } from '../src/pipeline/analyze.ts';
 import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { getServerConfig } from './env.ts';
 import { createLiveServerHooks } from './gemini-hooks.ts';
+import { processLiveVoiceTurn } from './live-voice-sync.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
   fetchRecentEvalRunsFromClickHouse,
@@ -43,6 +45,7 @@ import {
   validateVideoIngestBody,
   validateVideoMeta,
   validateVideoMime,
+  validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
   validateVoiceWarningBody,
 } from './security.ts';
@@ -330,6 +333,14 @@ export function createApiServer(): http.Server {
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/voice-live-turn') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
+        const body = validateVoiceLiveTurnBody(rawBody);
+        const out = await processLiveVoiceTurn(body);
+        sendJson(res, 200, out);
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/video-ingest') {
         const contentType = baseMimeType(String(req.headers['content-type'] ?? ''));
         if (contentType.startsWith('video/')) {
@@ -493,7 +504,10 @@ export function createApiServer(): http.Server {
   return server;
 }
 
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, '/')}`) {
+const isDirectRun =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectRun) {
   const server = createApiServer();
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`APHAN Reonic API server listening on http://127.0.0.1:${PORT}`);

@@ -2324,12 +2324,51 @@
   z-index: 25;
   padding: 0 0 10px;
   background: var(--ap-stone);
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .ap-sticky-camera-bar .ap-camera-cta {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   border: 0;
   cursor: pointer;
+}
+
+.ap-video-upload-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(9, 9, 11, 0.16);
+  background: #ffffff;
+  color: #09090b;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    opacity 160ms ease;
+}
+
+.ap-video-upload-cta:hover:not(:disabled) {
+  background: #f4f4f6;
+  border-color: rgba(9, 9, 11, 0.28);
+}
+
+.ap-video-upload-cta:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* ---------- Apple-Style Live Kamera Viewfinder Overlay ---------- */
@@ -3635,4 +3674,139 @@
 .ap-question-card.is-recording .ap-waveform span,
 .ap-question-card.is-recording .ap-waveform.live span {
   background: #ffffff;
+}
+
+/* ---------- Continuous Live Transcript & Auto-Sort Strip ---------- */
+.ap-live-transcript-strip {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ap-stone-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-question-card.is-recording .ap-live-transcript-strip {
+  border-top-color: rgba(255, 255, 255, 0.16);
+}
+
+.ap-live-transcript-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ap-live-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ap-stone-pill);
+  color: var(--ap-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  box-sizing: border-box;
+}
+
+.ap-live-status-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-question-card.is-recording .ap-live-status-chip {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.ap-live-utterance {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--ap-ink-soft);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-live-utterance strong {
+  color: var(--ap-ink);
+  font-weight: 600;
+}
+
+.ap-live-utterance.is-interim {
+  font-style: italic;
+  opacity: 0.82;
+}
+
+.ap-question-card.is-recording .ap-live-utterance {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ap-question-card.is-recording .ap-live-utterance strong {
+  color: #ffffff;
+}
+
+.ap-live-log-toggle {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ap-ink-faint);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ap-question-card.is-recording .ap-live-log-toggle {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ap-live-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  box-sizing: border-box;
+}
+
+.ap-question-card.is-recording .ap-live-log-list {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.ap-live-log-item {
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--ap-ink-soft);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-question-card.is-recording .ap-live-log-item {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.ap-live-log-item strong {
+  color: var(--ap-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-question-card.is-recording .ap-live-log-item strong {
+  color: #ffffff;
 }

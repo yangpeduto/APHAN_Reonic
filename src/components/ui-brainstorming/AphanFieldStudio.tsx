@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Film,
   FlaskConical,
   Mic,
   Monitor,
@@ -13,6 +14,7 @@ import {
   Smartphone,
   Sun,
   Tablet,
+  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -42,7 +44,10 @@ import {
   inferCameraGuideForItem,
   type CameraTargetSlot,
 } from './CameraViewfinderModal';
-import { useLiveMicWaveform } from './useLiveMicWaveform';
+import {
+  useContinuousVoiceCopilot,
+  type LiveTurnServerResponse,
+} from './useContinuousVoiceCopilot';
 import {
   AppointmentsHome,
   DEFAULT_APPOINTMENT,
@@ -52,12 +57,18 @@ import {
   type FieldAppointment,
 } from './AppointmentsHome';
 import {
+  filesToInputPhotos,
+  ingestVideoViaServer,
   runEvalViaServer,
-  transcribeVoiceNoteViaServer,
+  speakBasementWarningViaServer,
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
-import type { EvalBenchmarkReport, InputTranscriptSegment } from '../../pipeline/types';
-import { analyzeLocalCapturesForUi, checkBackendHealth } from './studioPipelineBridge';
+import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
+import {
+  analyzeLocalCapturesForUi,
+  analyzeUploadedPayloadsForUi,
+  checkBackendHealth,
+} from './studioPipelineBridge';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -123,19 +134,26 @@ export function AphanFieldStudio({
 
   const [online, setOnline] = useState(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
-  const [recordingMemo, setRecordingMemo] = useState(false);
-  const [memoSeconds, setMemoSeconds] = useState(0);
-  const liveWaveBars = useLiveMicWaveform(recordingMemo);
   const [voiceNotes, setVoiceNotes] = useState<InputTranscriptSegment[]>([]);
-  const memoRecorderRef = useRef<MediaRecorder | null>(null);
-  const memoStreamRef = useRef<MediaStream | null>(null);
-  const memoChunksRef = useRef<Blob[]>([]);
+  const [showTranscriptLog, setShowTranscriptLog] = useState(false);
+  const [simulatingVoice, setSimulatingVoice] = useState(false);
+  const [autoDetectedScopes, setAutoDetectedScopes] = useState<VisitScopeTag[]>([]);
+
+  const itemsRef = useRef<BrainstormChecklistItem[]>(items);
+  itemsRef.current = items;
+  const evidenceMapRef = useRef<Record<string, BrainstormEvidence>>(evidenceMap);
+  evidenceMapRef.current = evidenceMap;
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraSlotId, setCameraSlotId] = useState<string | undefined>(undefined);
   const [liveEval, setLiveEval] = useState<EvalBenchmarkReport | null>(null);
   const [evalRunning, setEvalRunning] = useState(false);
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
+  const [ingestedVideoPhotos, setIngestedVideoPhotos] = useState<InputPhoto[]>([]);
+  const [ingestedVideoUrls, setIngestedVideoUrls] = useState<Record<string, string>>({});
+  const [speakingTts, setSpeakingTts] = useState(false);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
   const [toast, setToast] = useState('');
@@ -159,20 +177,6 @@ export function AphanFieldStudio({
   }, []);
 
   useEffect(() => {
-    if (!recordingMemo) return;
-    const t = window.setInterval(() => {
-      setMemoSeconds((s) => {
-        if (s >= 9) {
-          stopVoiceMemoRecording();
-          return 0;
-        }
-        return s + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, [recordingMemo]);
-
-  useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(''), 4200);
     return () => window.clearTimeout(t);
@@ -184,10 +188,172 @@ export function AphanFieldStudio({
 
   const isOffline = !online || simulatedOffline;
 
-  const activeScopes = useMemo<VisitScopeTag[]>(
-    () => (activeAppointment.scopes.length > 0 ? activeAppointment.scopes : ['solar', 'heatpump']),
-    [activeAppointment.scopes],
-  );
+  function applyEvaluatedVoiceTurn(turn: LiveTurnServerResponse): string[] {
+    if (!turn.segment) return [];
+    const seg = turn.segment;
+    const evId = `ev-${seg.id}`;
+    const firstQuote = turn.patches[0]?.verbatimQuote ?? seg.text.slice(0, 56);
+
+    if (turn.detectedChecklist?.detectedScopes?.length) {
+      setAutoDetectedScopes((prev) =>
+        Array.from(new Set([...prev, ...turn.detectedChecklist!.detectedScopes])),
+      );
+    }
+
+    setVoiceNotes((prev) => [
+      ...prev,
+      {
+        id: seg.id,
+        speaker: seg.speaker,
+        startSeconds: seg.startSeconds,
+        timestamp: seg.timestamp,
+        text: seg.text,
+      },
+    ]);
+
+    setEvidenceMap((prev) => ({
+      ...prev,
+      [evId]: {
+        id: evId,
+        type: 'transcript',
+        title: `${seg.speakerLabel} · Live-Gespräch (${turn.transcriptionMode})`,
+        slotLabel: `Ton ${seg.timestamp}`,
+        timestamp: seg.timestamp,
+        speaker: seg.speakerLabel,
+        excerpt: `„${seg.text}“`,
+        highlightPhrase: firstQuote,
+      },
+    }));
+
+    if (turn.risks.length > 0) {
+      setRisks((prev) => {
+        const next = [...prev];
+        for (const r of turn.risks) {
+          const idx = next.findIndex(
+            (existing) => existing.id === r.id || existing.relatedItemId === r.relatedItemId,
+          );
+          if (idx >= 0) next[idx] = r;
+          else next.unshift(r);
+        }
+        return next;
+      });
+    }
+
+    const appliedBadges: string[] = [];
+    if (turn.patches.length > 0) {
+      const currentById = new Map(itemsRef.current.map((i) => [i.id, i]));
+      for (const p of turn.patches) {
+        const matched = currentById.get(p.itemId);
+        if (!matched) continue;
+        if (p.protectedHumanEdit) {
+          appliedBadges.push(`${matched.label} (geschützt)`);
+        } else if (p.nextStatus === 'conflict') {
+          appliedBadges.push(`! Widerspruch ${matched.label}`);
+        } else if (p.photoStillRequired) {
+          appliedBadges.push(`${matched.label} notiert`);
+        } else {
+          appliedBadges.push(`✓ ${matched.label}`);
+        }
+      }
+
+      setItems((prev) =>
+        prev.map((it) => {
+          const patch = turn.patches.find((p) => p.itemId === it.id);
+          if (!patch) return it;
+
+          const hasPhoto = it.evidenceIds.some(
+            (id) => evidenceMapRef.current[id]?.type === 'photo',
+          );
+          const nextEvidenceIds =
+            patch.nextStatus === 'conflict' && hasPhoto
+              ? [...it.evidenceIds.filter((id) => id !== evId), evId]
+              : [evId, ...it.evidenceIds.filter((id) => id !== evId)];
+
+          if (patch.protectedHumanEdit || it.humanEdited) {
+            return {
+              ...it,
+              evidenceIds: nextEvidenceIds,
+              note: patch.note,
+            };
+          }
+
+          if (patch.photoStillRequired) {
+            return {
+              ...it,
+              status: patch.nextStatus,
+              shortValue: patch.shortValue,
+              evidenceIds: nextEvidenceIds,
+              note: patch.note,
+            };
+          }
+
+          const preservedPhotoProposal =
+            it.photoProposal || (hasPhoto ? it.value.join(', ') : undefined);
+
+          return {
+            ...it,
+            status: patch.nextStatus,
+            shortValue: patch.shortValue,
+            value:
+              patch.nextStatus === 'conflict' && preservedPhotoProposal
+                ? [preservedPhotoProposal, patch.proposedValue]
+                : [patch.proposedValue],
+            evidenceIds: nextEvidenceIds,
+            photoProposal: preservedPhotoProposal,
+            transcriptProposal: patch.transcriptProposal ?? patch.proposedValue,
+            note: patch.note,
+          };
+        }),
+      );
+
+      const firstPatchedId = turn.patches[0]?.itemId;
+      if (firstPatchedId) {
+        setSelectedItemId(firstPatchedId);
+        setActiveEvidenceId(evId);
+      }
+      setDataSourceLabel(
+        turn.detectedChecklist?.label
+          ? `Live · ${turn.detectedChecklist.label}`
+          : turn.extractionMode === 'live-gemini'
+            ? 'Live-Sprachanalyse (Gemini)'
+            : 'Live-Sprachanalyse',
+      );
+    } else if (turn.detectedChecklist?.label) {
+      setDataSourceLabel(`Live · ${turn.detectedChecklist.label}`);
+    }
+
+    setBackendConnected(true);
+    return appliedBadges;
+  }
+
+  const voiceCopilot = useContinuousVoiceCopilot({
+    visitId: activeAppointment.id,
+    isOffline,
+    getChecklistSnapshot: () =>
+      itemsRef.current.map((it) => {
+        const photoEv = it.evidenceIds
+          .map((id) => evidenceMapRef.current[id])
+          .find((e) => e?.type === 'photo');
+        return {
+          id: it.id,
+          label: it.label,
+          zoneId: it.zoneId,
+          status: it.status,
+          value: it.value,
+          hasPhotoEvidence: Boolean(photoEv),
+          photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
+          humanEdited: it.humanEdited,
+        };
+      }),
+    onTurnEvaluated: applyEvaluatedVoiceTurn,
+    onNotify: notify,
+  });
+
+  const activeScopes = useMemo<VisitScopeTag[]>(() => {
+    const base: VisitScopeTag[] =
+      activeAppointment.scopes.length > 0 ? activeAppointment.scopes : ['solar', 'heatpump'];
+    return Array.from(new Set([...base, ...autoDetectedScopes]));
+  }, [activeAppointment.scopes, autoDetectedScopes]);
 
   const scopedZones = useMemo(
     () => BRAINSTORM_ZONES.filter((zone) => zone.scopes.some((s) => activeScopes.includes(s))),
@@ -200,11 +366,14 @@ export function AphanFieldStudio({
   }, [items, activeScopes]);
 
   const visibleItems = useMemo(() => {
-    return scopedItems.filter((item) => {
+    const filtered = scopedItems.filter((item) => {
       if (activeZone !== 'all' && item.zoneId !== activeZone) return false;
       if (listFilter === 'open') return item.status !== 'filled';
       return true;
     });
+    const statusRank = (s: BrainstormChecklistItem['status']) =>
+      s === 'conflict' ? 0 : s === 'needs_human' ? 1 : s === 'missing' ? 2 : 3;
+    return [...filtered].sort((a, b) => statusRank(a.status) - statusRank(b.status));
   }, [scopedItems, activeZone, listFilter]);
 
   const selectedItem =
@@ -293,13 +462,12 @@ export function AphanFieldStudio({
     currentChecklist: BrainstormChecklistItem[],
   ) {
     if (isOffline || pipelineBusy) return;
-    if (!nextCaptures.length && !nextNotes.length) return;
+    const goodCaptures = nextCaptures.filter((c) => c.report.status === 'good');
+    const files = goodCaptures.map((c) => c.file);
+    if (!files.length) return;
 
     setPipelineBusy(true);
     try {
-      const goodCaptures = nextCaptures.filter((c) => c.report.status === 'good');
-      const files = goodCaptures.map((c) => c.file);
-      if (!files.length && !nextNotes.length) return;
       const localUrlsByFileName = Object.fromEntries(nextCaptures.map((c) => [c.name, c.url]));
 
       const mapped = await analyzeLocalCapturesForUi({
@@ -322,105 +490,39 @@ export function AphanFieldStudio({
     }
   }
 
-  function startVoiceMemoRecording() {
-    setMemoSeconds(0);
-    setRecordingMemo(true);
-    memoChunksRef.current = [];
-
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      return;
-    }
-
-    navigator.mediaDevices
-      .getUserMedia({ audio: true })
-      .then((stream) => {
-        memoStreamRef.current = stream;
-        const rec = new MediaRecorder(stream);
-        rec.ondataavailable = (e) => {
-          if (e.data.size > 0) memoChunksRef.current.push(e.data);
-        };
-        rec.onstop = () => {
-          const blob = new Blob(memoChunksRef.current, { type: rec.mimeType || 'audio/webm' });
-          stream.getTracks().forEach((t) => t.stop());
-          memoStreamRef.current = null;
-          void processRecordedVoiceMemo(blob);
-        };
-        memoRecorderRef.current = rec;
-        rec.start();
-      })
-      .catch(() => {
-        // Fallback timer still handles simulated local memo cleanly
-      });
-  }
-
-  function stopVoiceMemoRecording() {
-    setRecordingMemo(false);
-    if (memoRecorderRef.current && memoRecorderRef.current.state !== 'inactive') {
-      memoRecorderRef.current.stop();
-      memoRecorderRef.current = null;
-      return;
-    }
-    memoStreamRef.current?.getTracks().forEach((t) => t.stop());
-    memoStreamRef.current = null;
-    void processRecordedVoiceMemo();
-  }
-
-  async function processRecordedVoiceMemo(audioBlob?: Blob) {
-    const fallbackHint = `Berater-Notiz zu ${selectedItem?.label ?? 'Hausbesuch'} vor Ort aufgenommen.`;
-    if (isOffline) {
-      const seg: InputTranscriptSegment = {
-        id: `memo-${Date.now()}`,
-        speaker: 'voice_note',
-        startSeconds: voiceNotes.length * 12,
-        timestamp: 'Lokal',
-        text: fallbackHint,
-      };
-      setVoiceNotes((prev) => [...prev, seg]);
-      notify('Sprachnotiz offline gespeichert · Transkription folgt bei Verbindung');
-      return;
-    }
+  async function runSimulatedLiveDialogue() {
+    if (simulatingVoice) return;
+    setSimulatingVoice(true);
+    const sampleTurns: { sec: number; text: string }[] = [
+      {
+        sec: 12,
+        text: 'Im ganzen Erdgeschoss haben wir Fußbodenheizung verlegt, oben im Bad hängt ein Handtuchheizkörper.',
+      },
+      {
+        sec: 28,
+        text: 'Die Außeneinheit stellen wir rechts neben die Einfahrt mit 4 Meter Abstand zur Nachbargrenze.',
+      },
+      {
+        sec: 46,
+        text: 'Auf dem Hauptdach liegen rote Biberschwanzziegel und der Hausanschlusskasten sitzt links im Heizungskeller.',
+      },
+    ];
 
     try {
-      const transcribed = await transcribeVoiceNoteViaServer({
-        audioBlob,
-        fallbackText: fallbackHint,
-      });
-      const text = transcribed.text?.trim() || fallbackHint;
-      const segId = `memo-${Date.now()}`;
-      const evId = `ev-${segId}`;
-      const seg: InputTranscriptSegment = {
-        id: segId,
-        speaker: 'voice_note',
-        startSeconds: voiceNotes.length * 12,
-        timestamp: 'Notiz',
-        text,
-      };
-      const updatedNotes = [...voiceNotes, seg];
-      setVoiceNotes(updatedNotes);
-      setEvidenceMap((prev) => ({
-        ...prev,
-        [evId]: {
-          id: evId,
-          type: 'transcript',
-          title: `Berater-Sprachnotiz (${transcribed.mode})`,
-          slotLabel: 'Ton · Notiz',
-          speaker: 'Berater (Solo-Notiz)',
-          excerpt: `„${text}“`,
-        },
-      }));
-      setBackendConnected(true);
-      notify(`Sprachnotiz übernommen: „${text.slice(0, 44)}…“`);
-      void runAutoPipelineSync(localCaptures, updatedNotes, items);
-    } catch {
-      const seg: InputTranscriptSegment = {
-        id: `memo-${Date.now()}`,
-        speaker: 'voice_note',
-        startSeconds: voiceNotes.length * 12,
-        timestamp: 'Lokal',
-        text: fallbackHint,
-      };
-      setVoiceNotes((prev) => [...prev, seg]);
-      notify('Kurznotiz lokal gespeichert · wird bei Verbindung ausgewertet');
+      for (let i = 0; i < sampleTurns.length; i++) {
+        const step = sampleTurns[i];
+        try {
+          await voiceCopilot.injectSimulatedUtterance(step.text, step.sec);
+        } catch {
+          notify('API-Server nicht erreichbar (`npm run server` starten für Live-Auswertung)');
+          break;
+        }
+        if (i < sampleTurns.length - 1) {
+          await new Promise((r) => window.setTimeout(r, 1500));
+        }
+      }
+    } finally {
+      setSimulatingVoice(false);
     }
   }
 
@@ -436,6 +538,7 @@ export function AphanFieldStudio({
       nextScopedItems[0];
 
     setActiveAppointment(appointment);
+    setAutoDetectedScopes([]);
     setActiveZone('all');
     setListFilter('all');
     setActiveCaptureId(null);
@@ -460,11 +563,107 @@ export function AphanFieldStudio({
     }
   }
 
+  async function playBasementWarning() {
+    if (speakingTts) return;
+    setSpeakingTts(true);
+    try {
+      const missingLabels = scopedItems
+        .filter((i) => i.status === 'missing')
+        .slice(0, 2)
+        .map((i) => i.label);
+      const conflictOrWarn = scopedItems
+        .filter((i) => i.status === 'conflict' || i.status === 'needs_human')
+        .slice(0, 2)
+        .map((i) => i.label);
+
+      const parts: string[] = [];
+      if (missingLabels.length > 0) {
+        parts.push(`Pflichtaufnahme fehlt für ${missingLabels.join(' und ')}`);
+      }
+      if (conflictOrWarn.length > 0) {
+        parts.push(`bitte ${conflictOrWarn.join(' sowie ')} vor Abfahrt prüfen`);
+      }
+      const warningText =
+        parts.length > 0
+          ? `Achtung im Keller: ${parts.join(', ')}.`
+          : 'Alle Pflichtaufnahmen am Zählerschrank, Hausanschlusskasten und an der Wärmepumpe sind vollständig belegt.';
+
+      const dataUrl = await speakBasementWarningViaServer(warningText);
+      ttsAudioRef.current?.pause();
+      const audio = new Audio(dataUrl);
+      ttsAudioRef.current = audio;
+      await audio.play();
+      setBackendConnected(true);
+      notify('Warnansage (Stimme Anton) wird abgespielt');
+    } catch {
+      notify('Warnansage benötigt laufenden Backend-Server (`npm run server`)');
+    } finally {
+      setSpeakingTts(false);
+    }
+  }
+
   async function handleFiles(files: FileList | File[] | null, targetSlotId?: string) {
     if (!files || !files.length) return;
+    const all = Array.from(files);
+    const videos = all.filter((f) => f.type.startsWith('video/'));
+    const images = all.filter((f) => f.type.startsWith('image/'));
+
+    if (videos.length > 0) {
+      if (isOffline) {
+        notify('Offline: Video-Zerlegung wartet auf Verbindung (`POST /api/video-ingest`)');
+        return;
+      }
+      setPipelineBusy(true);
+      notify(`Video „${videos[0].name}“ wird zerlegt (scharfe Frames + Gradium STT) …`);
+      try {
+        const ingested = await ingestVideoViaServer(videos[0], { language: 'de' });
+        const frameUrls: Record<string, string> = { ...ingestedVideoUrls };
+        for (const p of ingested.photos) {
+          if (p.base64Data) {
+            frameUrls[p.fileName] = `data:${p.mimeType};base64,${p.base64Data}`;
+          }
+        }
+        const mergedVideoPhotos = [...ingestedVideoPhotos, ...ingested.photos].slice(-16);
+        const mergedNotes = [...voiceNotes, ...ingested.transcript];
+        setIngestedVideoPhotos(mergedVideoPhotos);
+        setIngestedVideoUrls(frameUrls);
+        setVoiceNotes(mergedNotes);
+
+        const goodCaptures = localCaptures.filter((c) => c.report.status === 'good');
+        const localUrlsByFileName: Record<string, string> = {
+          ...frameUrls,
+          ...Object.fromEntries(localCaptures.map((c) => [c.name, c.url])),
+        };
+        const extraLocalPhotos =
+          goodCaptures.length > 0 ? await filesToInputPhotos(goodCaptures.map((c) => c.file)) : [];
+
+        const mapped = await analyzeUploadedPayloadsForUi({
+          photos: [...extraLocalPhotos, ...mergedVideoPhotos].slice(-18),
+          localUrlsByFileName,
+          transcriptNotes: mergedNotes,
+          visitId: activeAppointment.id,
+          currentItems: items,
+          sourceLabel: `Video (${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
+        });
+
+        setItems(mapped.items);
+        setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
+        setRisks(mapped.risks);
+        setDataSourceLabel(mapped.sourceLabel);
+        setBackendConnected(true);
+        notify(
+          `Video ausgewertet: ${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}`,
+        );
+      } catch (e) {
+        notify(`Video-Import fehlgeschlagen: ${(e as Error).message}`);
+      } finally {
+        setPipelineBusy(false);
+      }
+      return;
+    }
+
     const next: LocalCaptureItem[] = [];
-    for (const f of Array.from(files)) {
-      if (!f.type.startsWith('image/')) continue;
+    for (const f of images) {
       const report = await analyzeImageBlob(f);
       next.push({
         id: crypto.randomUUID(),
@@ -744,6 +943,13 @@ export function AphanFieldStudio({
                 <button type="button" onClick={() => setSimulatedOffline((v) => !v)}>
                   {isOffline ? 'Wieder online' : 'Offline im Keller'}
                 </button>
+                <button
+                  type="button"
+                  disabled={simulatingVoice}
+                  onClick={() => void runSimulatedLiveDialogue()}
+                >
+                  {simulatingVoice ? 'Gespräch läuft …' : 'Live-Gespräch testen (Demo)'}
+                </button>
               </div>
             </details>
           )}
@@ -808,7 +1014,32 @@ export function AphanFieldStudio({
                         onClick={() => setSimulatedOffline(false)}
                       >
                         <WifiOff size={13} />
-                        <span>Offline</span>
+                        <span>
+                          {voiceCopilot.queuedOfflineCount > 0
+                            ? `Offline (${voiceCopilot.queuedOfflineCount})`
+                            : 'Offline'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ap-status-pill is-icon-only"
+                      disabled={speakingTts}
+                      onClick={() => void playBasementWarning()}
+                      title="Offene Pflichtbelege vor Abfahrt ansagen (Gradium TTS · Stimme Anton)"
+                      aria-label="Warnansage mit Stimme Anton abspielen"
+                    >
+                      <Volume2 size={14} />
+                    </button>
+                    {voiceCopilot.isListening && (
+                      <button
+                        type="button"
+                        className="ap-status-pill is-recording"
+                        onClick={() => voiceCopilot.stopListening()}
+                        title="Dauerhafte Sprachaufnahme beenden"
+                      >
+                        <span className="ap-rec-dot" aria-hidden="true" />
+                        <span>Live {voiceCopilot.formattedTimer}</span>
                       </button>
                     )}
                   </div>
@@ -823,41 +1054,44 @@ export function AphanFieldStudio({
                   </p>
                 </div>
 
-                {/* Hero Card: Tap directly to start/stop voice note + live symmetrical waveform */}
+                {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
                 <div
-                  className={`ap-question-card ${recordingMemo ? 'is-recording' : ''}`}
+                  className={`ap-question-card ${voiceCopilot.isListening ? 'is-recording' : ''}`}
                   role="button"
                   tabIndex={0}
-                  aria-pressed={recordingMemo}
+                  aria-pressed={voiceCopilot.isListening}
                   aria-label={
-                    recordingMemo
-                      ? 'Sprachnotiz beenden'
-                      : 'Tippen, um Sprachnotiz zur Frage aufzunehmen'
+                    voiceCopilot.isListening
+                      ? 'Dauerhafte Sprachaufnahme beenden'
+                      : 'Tippen, um dauerhafte Live-Sprachaufnahme und automatische Auswertung zu starten'
                   }
                   onClick={() => {
-                    if (recordingMemo) {
-                      stopVoiceMemoRecording();
+                    if (voiceCopilot.isListening) {
+                      voiceCopilot.stopListening();
                     } else {
-                      startVoiceMemoRecording();
+                      void voiceCopilot.startListening();
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      if (recordingMemo) {
-                        stopVoiceMemoRecording();
+                      if (voiceCopilot.isListening) {
+                        voiceCopilot.stopListening();
                       } else {
-                        startVoiceMemoRecording();
+                        void voiceCopilot.startListening();
                       }
                     }
                   }}
                 >
                   <div className="ap-question-top">
                     <span className="ap-eyebrow">
-                      {recordingMemo ? (
+                      {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
-                          <span>Aufnahme · 00:0{memoSeconds}</span>
+                          <span>
+                            Live-Aufnahme · {voiceCopilot.formattedTimer}
+                            {voiceCopilot.isProcessingChunk ? ' · wertet aus …' : ''}
+                          </span>
                         </span>
                       ) : nextOpenQuestion ? (
                         'Nächste Frage'
@@ -866,11 +1100,11 @@ export function AphanFieldStudio({
                       )}
                     </span>
                     <span className="ap-question-action-hint">
-                      {recordingMemo
+                      {voiceCopilot.isListening
                         ? 'Tippen zum Stoppen'
-                        : voiceNotes.length > 0
-                          ? `${voiceNotes.length} Notiz${voiceNotes.length > 1 ? 'en' : ''}`
-                          : 'Sprachnotiz'}
+                        : voiceCopilot.transcriptHistory.length > 0
+                          ? `${voiceCopilot.transcriptHistory.length} Segment${voiceCopilot.transcriptHistory.length > 1 ? 'e' : ''} ausgewertet`
+                          : 'Daueraufnahme starten'}
                     </span>
                   </div>
                   <h2 className="ap-question-headline">
@@ -885,11 +1119,106 @@ export function AphanFieldStudio({
                       : 'Alle Punkte mit Originalbeleg verknüpft'}
                   </h2>
 
-                  <div className={`ap-waveform ${recordingMemo ? 'live' : ''}`} aria-hidden="true">
-                    {liveWaveBars.map((h, i) => (
+                  <div
+                    className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {voiceCopilot.waveBars.map((h, i) => (
                       <span key={i} style={{ height: `${h}px` }} />
                     ))}
                   </div>
+
+                  {(voiceCopilot.isListening ||
+                    voiceCopilot.isProcessingChunk ||
+                    voiceCopilot.queuedOfflineCount > 0 ||
+                    voiceCopilot.transcriptHistory.length > 0) && (
+                    <div
+                      className="ap-live-transcript-strip"
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('button')) {
+                          e.stopPropagation();
+                        }
+                      }}
+                    >
+                      <div className="ap-live-transcript-row">
+                        {isOffline && voiceCopilot.queuedOfflineCount > 0 ? (
+                          <span className="ap-offline-hint">
+                            <WifiOff size={12} />
+                            <span>
+                              {voiceCopilot.queuedOfflineCount}{' '}
+                              {voiceCopilot.queuedOfflineCount === 1 ? 'Segment' : 'Segmente'}{' '}
+                              offline gesichert · wertet bei Netz sofort aus
+                            </span>
+                          </span>
+                        ) : voiceCopilot.lastStatusBadge ? (
+                          <span className="ap-live-status-chip">
+                            <span>{voiceCopilot.lastStatusBadge}</span>
+                          </span>
+                        ) : null}
+
+                        {voiceCopilot.transcriptHistory.length > 1 && (
+                          <button
+                            type="button"
+                            className="ap-live-log-toggle"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowTranscriptLog((v) => !v);
+                            }}
+                          >
+                            {showTranscriptLog
+                              ? 'Verlauf ausblenden'
+                              : `Verlauf (${voiceCopilot.transcriptHistory.length})`}
+                          </button>
+                        )}
+                      </div>
+
+                      {voiceCopilot.interimPreview ? (
+                        <p className="ap-live-utterance is-interim">
+                          Live: „{voiceCopilot.interimPreview} …“
+                        </p>
+                      ) : voiceCopilot.transcriptHistory.length > 0 ? (
+                        <p className="ap-live-utterance">
+                          <strong>
+                            {
+                              voiceCopilot.transcriptHistory[
+                                voiceCopilot.transcriptHistory.length - 1
+                              ].timestamp
+                            }{' '}
+                            ·{' '}
+                            {
+                              voiceCopilot.transcriptHistory[
+                                voiceCopilot.transcriptHistory.length - 1
+                              ].speakerLabel
+                            }
+                            :
+                          </strong>{' '}
+                          „
+                          {
+                            voiceCopilot.transcriptHistory[
+                              voiceCopilot.transcriptHistory.length - 1
+                            ].text
+                          }
+                          “
+                        </p>
+                      ) : null}
+
+                      {showTranscriptLog && voiceCopilot.transcriptHistory.length > 1 && (
+                        <div className="ap-live-log-list">
+                          {voiceCopilot.transcriptHistory.map((entry) => (
+                            <div key={entry.id} className="ap-live-log-item">
+                              <strong>
+                                {entry.timestamp} · {entry.speakerLabel}:
+                              </strong>{' '}
+                              „{entry.text}“
+                              {entry.appliedLabels.length > 0
+                                ? ` (${entry.appliedLabels.join(', ')})`
+                                : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
@@ -947,7 +1276,7 @@ export function AphanFieldStudio({
                   </div>
                 </div>
 
-                {/* Sticky Top Kamera Action Bar */}
+                {/* Sticky Top Kamera + Video Action Bar */}
                 <div className="ap-sticky-camera-bar">
                   <button
                     type="button"
@@ -957,6 +1286,29 @@ export function AphanFieldStudio({
                     <Camera size={20} strokeWidth={1.9} />
                     <span>Kamera</span>
                   </button>
+                  <button
+                    type="button"
+                    className="ap-video-upload-cta"
+                    disabled={pipelineBusy}
+                    onClick={() => videoInputRef.current?.click()}
+                    title="Rundgang-Video (.mp4 / .mov / .webm) hochladen — scharfe Frames + Gradium STT"
+                    aria-label="Rundgang-Video importieren"
+                  >
+                    <Film size={18} strokeWidth={1.9} />
+                    <span>Video</span>
+                  </button>
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,video/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (e.target.files?.length) {
+                        void handleFiles(e.target.files);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
                 </div>
 
                 <div className="ap-list" ref={listRef}>

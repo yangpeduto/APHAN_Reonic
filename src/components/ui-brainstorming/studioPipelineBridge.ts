@@ -8,7 +8,11 @@ import {
   type ServerTestCaseSummary,
   type StudioZoneId,
 } from '../../pipeline/client.ts';
-import type { InputTranscriptSegment, SiteVisitPipelineResult } from '../../pipeline/types.ts';
+import type {
+  InputPhoto,
+  InputTranscriptSegment,
+  SiteVisitPipelineResult,
+} from '../../pipeline/types.ts';
 import type {
   BrainstormChecklistItem,
   BrainstormEvidence,
@@ -258,15 +262,15 @@ export async function loadPipelineCaseForUi(params: {
   }
 }
 
-export async function analyzeLocalCapturesForUi(params: {
-  files: File[];
+export async function analyzeUploadedPayloadsForUi(params: {
+  photos: InputPhoto[];
   localUrlsByFileName: Record<string, string>;
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
   testCaseId?: string;
+  sourceLabel?: string;
   currentItems?: BrainstormChecklistItem[];
 }): Promise<MappedUiPipelineState> {
-  const photos = await filesToInputPhotos(params.files);
   const res = await fetch('/api/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -275,7 +279,7 @@ export async function analyzeLocalCapturesForUi(params: {
         params.visitId ||
         (params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined),
       testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
-      photos,
+      photos: params.photos,
       transcript: params.transcriptNotes,
       useCache: false,
     }),
@@ -289,6 +293,25 @@ export async function analyzeLocalCapturesForUi(params: {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     currentItems: params.currentItems,
-    sourceLabel: `Live-Analyse (${result.mode})`,
+    sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
+  });
+}
+
+export async function analyzeLocalCapturesForUi(params: {
+  files: File[];
+  localUrlsByFileName: Record<string, string>;
+  transcriptNotes: InputTranscriptSegment[];
+  visitId?: string;
+  testCaseId?: string;
+  currentItems?: BrainstormChecklistItem[];
+}): Promise<MappedUiPipelineState> {
+  const photos = await filesToInputPhotos(params.files);
+  return analyzeUploadedPayloadsForUi({
+    photos,
+    localUrlsByFileName: params.localUrlsByFileName,
+    transcriptNotes: params.transcriptNotes,
+    visitId: params.visitId,
+    testCaseId: params.testCaseId,
+    currentItems: params.currentItems,
   });
 }
