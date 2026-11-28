@@ -27,9 +27,9 @@ Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat, Public-Swi
 
 | Branch                           | Wer / Tool | Paket                                                                | Berührte Pfade                                     | Status          |
 | -------------------------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------------- | --------------- |
-| `team`                           | Beide      | Geschützter Hauptstand (PR #1–#15 gemergt, Tests + Build + CI grün)  | Gesamtes Repo                                      | 🟢 Stabil       |
-| `pipeline/judge-readiness-fixes` | Yang       | Audit-Härtung (Fresh-Clone-Eval, ClickHouse-Analytics, Doku/Hygiene) | `src/pipeline/`, `server/`, `tests/`, `docs/`      | 🔄 In Arbeit    |
-| `ui/offline-quality-and-review`  | Sascha     | U1 + U2 (Studio-UI, Offline-Qualitätscheck, Live-Pipeline-Anbindung) | `src/App.tsx`, `src/components/`, `src/styles.css` | 🔄 Integration  |
+| `team`                           | Beide      | Geschützter Hauptstand (PR #1–#16 gemergt, Studio-UI live + CI grün) | Gesamtes Repo                                      | 🟢 Stabil       |
+| `pipeline/judge-readiness-fixes` | Yang       | Audit-Härtung (Fresh-Clone-Eval, ClickHouse-Analytics, Doku/Hygiene) | `src/pipeline/`, `server/`, `tests/`, `docs/`      | 🔄 PR #17       |
+| `ui/*`                           | Sascha     | UI-Feinschliff (`ui-brainstorming`-Cleanup, Topbar, Screenshots)     | `src/App.tsx`, `src/components/`, `src/styles.css` | 🔄 Feinschliff  |
 | `pitch/*`                        | Sascha     | S1 + S2 (2-Min.-Abgabevideo & Pitch-Deck)                            | `docs/DEMO.md`, `docs/pitch/`                      | ⏳ Bis So 13:00 |
 
 ---

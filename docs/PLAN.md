@@ -24,7 +24,7 @@ Eigene Branches, Pull Requests nach `team`. Keine parallelen Änderungen im selb
 
 1. **[Erledigt] Daten & Adapter:** Reonic-Schema-Adapter (`server/reonic-loader.ts`) + 5 eigene Ground-Truth-Testfälle (`TC-01`–`TC-05`) gebaut; Originaldaten strikt gitignored.
 2. **[Erledigt] Echte 5-Stufen-Auswertung & 5 Live-Partner:** Parallele Gemini-Vision- (`box_2d` + Vollbild-Wächter) und Transkript-Extraktion, deterministischer Verifier (wörtliche Zitatprüfung, 0 % Halluzination auf fehlenden Feldern), Euro-Risiko-Radar mit Tavily, Gradium STT/TTS + Video-Ingest, Vonage 2FA-Rückfrage, ClickHouse-Analytics.
-3. **[In Arbeit] Frontend-Integration:** Studio-UI (`ui/offline-quality-and-review`) an `/api/analyze`, `/api/test-cases`, `/api/voice-note`, `/api/video-ingest` und `/api/voice-warning` anbinden und auf `team` mergen.
+3. **[Erledigt] Frontend-Integration (PR #16):** Studio-UI mit Live-Pipeline (`/api/analyze`, Video/Audio, Anton-TTS, `box_2d`, 100-%-Skalierungs-Fixes) auf `team` gemergt; finaler UI-Feinschliff (`ui-brainstorming`-Cleanup, ClickHouse-Analytics-Badge) vor Code-Freeze.
 4. **[Erledigt] Offline & Qualität:** IndexedDB-Speicherung, Service-Worker-Shell (`scripts/offline.mjs`) und lokale Schärfe-/Helligkeitsprüfung.
 5. **[Offen für So. bis 13:00] Abgabe:** 2-Min.-Loom-Video, Pitch-Deck, Public-Switch, finaler Aikido-Scan (`0/0/0/0`).
 

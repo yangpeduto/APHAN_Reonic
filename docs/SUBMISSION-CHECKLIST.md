@@ -27,7 +27,8 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
 
 ## 2. Vor der Abgabe (Sonntag 11:00–13:00 CET)
 
-- [ ] **UI-Integration auf `team` gemergt:** Saschas Studio-UI mit Live-Pipeline verdrahtet (als Merge mit erhaltenen Contributor-Commits, ohne `ui-brainstorming`-Reste).
+- [x] **UI-Integration auf `team` gemergt (PR #16):** Studio-UI mit Live-Pipeline, Video/Audio und Anton-TTS verbunden.
+- [ ] **UI- & Repo-Cleanup durch Sascha (eigener PR mit Saschas GitHub-Commits für Contributors-Ansicht):** `src/components/ui-brainstorming/` umbenennen, internen String `Yangs /api/eval/run` entfernen, `docs/DEMO.md` auf Studio-UI aktualisieren.
 - [ ] **Alte gemergte Feature-Branches aufräumen** (auf GitHub löschen, sodass nur `team` bleibt).
 - [ ] **Secrets-Prüfung über die gesamte Git-Historie:** Kein `.env`, kein `VITE_*_KEY`, kein API-Key im Repo.
 - [ ] **Repo auf öffentlich stellen:**
