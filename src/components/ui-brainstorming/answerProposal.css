@@ -1,0 +1,195 @@
+/* Antwort-Vorschlag in der Fragen-Karte: Frage · Antwort · Quelle, dann OK.
+   Funktioniert auf der hellen Karte und auf der dunklen Karte während der Aufnahme. */
+
+.ap-answer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  cursor: default;
+  animation: ap-answer-in 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes ap-answer-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ap-answer-question {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.ap-answer-value {
+  margin: 6px 0 0;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+  color: var(--ap-ink);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ap-answer-source {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 6px 0 0 -2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  cursor: pointer;
+}
+
+.ap-answer-source span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-answer-source svg {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.ap-answer-actions {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ap-answer-again {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-answer-ok {
+  min-height: 44px;
+  min-width: 112px;
+  padding: 0 22px;
+  border-radius: 999px;
+  border: 0;
+  background: #111113;
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-answer-ok:active,
+.ap-answer-again:active {
+  transform: scale(0.97);
+}
+
+.ap-answer-again:focus-visible,
+.ap-answer-ok:focus-visible,
+.ap-answer-source:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.ap-answer-skip {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(9, 9, 11, 0.16);
+  background: transparent;
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Dunkle Karte während der Live-Aufnahme */
+.ap-question-card.is-recording .ap-answer-question,
+.ap-question-card.is-recording .ap-answer-source,
+.ap-question-card.is-recording .ap-answer-again {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ap-question-card.is-recording .ap-answer-value {
+  color: #ffffff;
+}
+
+.ap-question-card.is-recording .ap-answer-ok {
+  background: #ffffff;
+  color: #09090b;
+}
+
+.ap-question-card.is-recording .ap-answer-skip {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+/* Checklisten-Zeile: Antwort wartet noch auf OK */
+.ap-row-sub.is-pending-answer {
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-answer {
+    animation: none;
+  }
+}
+
+.ap-ask-again-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ap-ink-soft);
+}
+
+.ap-question-card.is-recording .ap-ask-again-hint {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* Während der Aufnahme: nur der rote Punkt mit Zeit über dem Vorschlag */
+.ap-question-card.is-recording .ap-question-top + .ap-answer {
+  margin-top: 2px;
+}
+
+/* Kopfzeile der Karte ausblenden, solange eine Antwort auf OK wartet */
+.ap-question-top[hidden] {
+  display: none;
+}

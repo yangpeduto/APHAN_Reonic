@@ -62,6 +62,7 @@ import {
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
 import { formatConciseQuestion, getOrderedOpenQuestions } from './NextQuestionCard';
+import { AnswerProposalPanel, type PendingAnswer } from './AnswerProposal';
 import {
   analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
@@ -157,6 +158,9 @@ export function AphanFieldStudio({
   const [evidenceMap, setEvidenceMap] =
     useState<Record<string, BrainstormEvidence>>(INITIAL_EVIDENCE);
   const [risks, setRisks] = useState<BrainstormRisk[]>(INITIAL_RISKS);
+  // Answers heard in the conversation wait here until the consultant confirms them.
+  const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
+  const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>('Beispielfall');
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
@@ -236,6 +240,22 @@ export function AphanFieldStudio({
     if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
 
+    // A spoken answer never ticks an open point or replaces an existing answer by itself.
+    // It becomes a proposal (question · answer · who said it when) confirmed with OK.
+    const itemsBeforeTurn = new Map(itemsRef.current.map((i) => [i.id, i]));
+    const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const proposalPatches = turn.patches.filter((p) => {
+      const target = itemsBeforeTurn.get(p.itemId);
+      if (!target || target.humanEdited) return false;
+      if (p.nextStatus !== 'filled' || p.protectedHumanEdit || p.photoStillRequired) return false;
+      const repeatsCurrentAnswer =
+        target.status === 'filled' &&
+        (target.value.some((v) => sameText(v, p.proposedValue)) ||
+          sameText(target.shortValue, p.shortValue));
+      return !repeatsCurrentAnswer;
+    });
+    const proposalItemIds = new Set(proposalPatches.map((p) => p.itemId));
+
     if (turn.detectedChecklist?.detectedScopes?.length) {
       setAutoDetectedScopes((prev) =>
         Array.from(new Set([...prev, ...turn.detectedChecklist!.detectedScopes])),
@@ -289,7 +309,10 @@ export function AphanFieldStudio({
     if (turn.risks.length > 0 || turn.patches.length > 0) {
       const resolvedCleanItemIds = new Set(
         turn.patches
-          .filter((p) => p.nextStatus === 'filled' && !p.protectedHumanEdit)
+          .filter(
+            (p) =>
+              p.nextStatus === 'filled' && !p.protectedHumanEdit && !proposalItemIds.has(p.itemId),
+          )
           .map((p) => p.itemId),
       );
       setRisks((prev) => {
@@ -311,7 +334,9 @@ export function AphanFieldStudio({
       for (const p of turn.patches) {
         const matched = currentById.get(p.itemId);
         if (!matched) continue;
-        if (p.protectedHumanEdit) {
+        if (proposalItemIds.has(p.itemId)) {
+          appliedBadges.push(`${matched.label} · Antwort prüfen`);
+        } else if (p.protectedHumanEdit) {
           appliedBadges.push(`${matched.label} (geschützt)`);
         } else if (p.nextStatus === 'conflict') {
           appliedBadges.push(`! Widerspruch ${matched.label}`);
@@ -324,7 +349,7 @@ export function AphanFieldStudio({
 
       const nextItems = itemsRef.current.map((it) => {
         const patch = turn.patches.find((p) => p.itemId === it.id);
-        if (!patch) return it;
+        if (!patch || proposalItemIds.has(it.id)) return it;
         const itemEvId = `ev-${seg.id}-${it.id}`;
 
         const hasPhoto = it.evidenceIds.some((id) => evidenceMapRef.current[id]?.type === 'photo');
@@ -371,6 +396,30 @@ export function AphanFieldStudio({
 
       itemsRef.current = nextItems;
       setItems(nextItems);
+
+      if (proposalPatches.length > 0) {
+        setPendingAnswers((prev) => [
+          // A newer statement about the same point replaces the older proposal.
+          ...prev.filter((x) => !(x.visitId === targetVisitId && proposalItemIds.has(x.itemId))),
+          ...proposalPatches.map((p) => ({
+            visitId: targetVisitId,
+            itemId: p.itemId,
+            question: formatConciseQuestion(itemsBeforeTurn.get(p.itemId)!),
+            answer: p.shortValue || p.proposedValue,
+            previousAnswer:
+              itemsBeforeTurn.get(p.itemId)!.status === 'filled'
+                ? itemsBeforeTurn.get(p.itemId)!.shortValue
+                : undefined,
+            proposedValue: p.proposedValue,
+            transcriptProposal: p.transcriptProposal,
+            quote: p.verbatimQuote,
+            speakerLabel: seg.speakerLabel,
+            timestamp: seg.timestamp,
+            evidenceId: `ev-${seg.id}-${p.itemId}`,
+          })),
+        ]);
+        setAskAgainItemId((id) => (id && proposalItemIds.has(id) ? null : id));
+      }
 
       const firstPatchedId = turn.patches[0]?.itemId;
       if (firstPatchedId && !mobileDrawerOpenRef.current) {
@@ -463,7 +512,60 @@ export function AphanFieldStudio({
     () => getOrderedOpenQuestions(scopedItems, activeZone),
     [scopedItems, activeZone],
   );
-  const nextOpenQuestion = orderedOpenQuestions[0];
+  // "Nochmal fragen" keeps that question in front until it is answered.
+  const askAgainQuestion = askAgainItemId
+    ? scopedItems.find((item) => item.id === askAgainItemId)
+    : undefined;
+  const nextOpenQuestion = askAgainQuestion ?? orderedOpenQuestions[0];
+
+  const visitPendingAnswers = pendingAnswers.filter(
+    (p) => p.visitId === activeAppointment.id && scopedItems.some((item) => item.id === p.itemId),
+  );
+  const currentProposal = visitPendingAnswers[0];
+
+  // The card looks "live" while the microphone runs and during the demo conversation.
+  const cardIsLive = voiceCopilot.isListening || simulatingVoice;
+
+  function confirmPendingAnswer(proposal: PendingAnswer) {
+    const nextItems = itemsRef.current.map((it) =>
+      it.id !== proposal.itemId
+        ? it
+        : {
+            ...it,
+            status: 'filled' as const,
+            shortValue: proposal.answer,
+            value: [proposal.proposedValue],
+            evidenceIds: [
+              proposal.evidenceId,
+              ...it.evidenceIds.filter((id) => id !== proposal.evidenceId),
+            ],
+            transcriptProposal: proposal.transcriptProposal ?? proposal.proposedValue,
+            humanEdited: true,
+            note: `Vom Berater bestätigt. ${proposal.speakerLabel} bei ${proposal.timestamp}: „${proposal.quote}“`,
+          },
+    );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    setRisks((prev) => prev.filter((r) => r.relatedItemId !== proposal.itemId));
+    setPendingAnswers((prev) =>
+      prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
+    );
+    setAskAgainItemId((id) => (id === proposal.itemId ? null : id));
+  }
+
+  function askAgainForPendingAnswer(proposal: PendingAnswer) {
+    setPendingAnswers((prev) =>
+      prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
+    );
+    setAskAgainItemId(proposal.itemId);
+  }
+
+  function openPendingAnswerSource(proposal: PendingAnswer) {
+    setSelectedItemId(proposal.itemId);
+    setActiveCaptureId(null);
+    setActiveEvidenceId(proposal.evidenceId);
+    setMobileDrawerOpen(true);
+  }
   const nextQuestionHeadline = nextOpenQuestion
     ? formatConciseQuestion(nextOpenQuestion)
     : 'Alle Punkte mit Originalbeleg verknüpft';
@@ -1210,7 +1312,7 @@ export function AphanFieldStudio({
 
                 {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
                 <div
-                  className={`ap-question-card ${voiceCopilot.isListening ? 'is-recording' : ''}`}
+                  className={`ap-question-card ${cardIsLive ? 'is-recording' : ''}`}
                   role="button"
                   tabIndex={0}
                   aria-pressed={voiceCopilot.isListening}
@@ -1237,49 +1339,92 @@ export function AphanFieldStudio({
                     }
                   }}
                 >
-                  <div className="ap-question-top">
+                  {/* While an answer waits for OK the card shows only that answer, plus the
+                      recording indicator so it is clear the conversation keeps being recorded. */}
+                  <div className="ap-question-top" hidden={Boolean(currentProposal) && !cardIsLive}>
                     <span className="ap-eyebrow">
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
-                          <span>Live-Aufnahme · {voiceCopilot.formattedTimer}</span>
+                          <span>Aufnahme läuft · {voiceCopilot.formattedTimer}</span>
                         </span>
+                      ) : simulatingVoice ? (
+                        <span className="ap-rec-indicator">
+                          <span className="ap-rec-dot" aria-hidden="true" />
+                          <span>Demo-Gespräch läuft</span>
+                        </span>
+                      ) : currentProposal ? (
+                        'Antwort erkannt'
+                      ) : askAgainQuestion ? (
+                        'Nochmal fragen'
                       ) : nextOpenQuestion ? (
                         'Nächste Frage'
                       ) : (
                         'Begehung vollständig'
                       )}
                     </span>
-                    <span className="ap-question-action-hint">
-                      {voiceCopilot.isListening
-                        ? 'Tippen zum Stoppen'
-                        : isOffline && voiceCopilot.queuedOfflineCount > 0
-                          ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
-                          : 'Aufnahme starten'}
-                    </span>
+                    {currentProposal ? null : askAgainQuestion ? (
+                      <button
+                        type="button"
+                        className="ap-answer-skip"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAskAgainItemId(null);
+                        }}
+                      >
+                        Weiter
+                      </button>
+                    ) : (
+                      <span className="ap-question-action-hint">
+                        {voiceCopilot.isListening
+                          ? 'Tippen zum Stoppen'
+                          : isOffline && voiceCopilot.queuedOfflineCount > 0
+                            ? `${voiceCopilot.queuedOfflineCount} lokal gespeichert`
+                            : 'Aufnahme starten'}
+                      </span>
+                    )}
                   </div>
-                  <h2
-                    className="ap-question-headline"
-                    style={{
-                      fontSize:
-                        nextQuestionHeadline.length <= 34
-                          ? '21px'
-                          : nextQuestionHeadline.length <= 54
-                            ? '18.5px'
-                            : '16.5px',
-                    }}
-                  >
-                    {nextQuestionHeadline}
-                  </h2>
+                  {currentProposal ? (
+                    <AnswerProposalPanel
+                      proposal={currentProposal}
+                      onConfirm={() => confirmPendingAnswer(currentProposal)}
+                      onAskAgain={() => askAgainForPendingAnswer(currentProposal)}
+                      onOpenSource={() => openPendingAnswerSource(currentProposal)}
+                    />
+                  ) : (
+                    <>
+                      <h2
+                        className="ap-question-headline"
+                        style={{
+                          fontSize:
+                            nextQuestionHeadline.length <= 34
+                              ? '21px'
+                              : nextQuestionHeadline.length <= 54
+                                ? '18.5px'
+                                : '16.5px',
+                        }}
+                      >
+                        {nextQuestionHeadline}
+                      </h2>
 
-                  <div
-                    className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
-                    aria-hidden="true"
-                  >
-                    {voiceCopilot.waveBars.map((h, i) => (
-                      <span key={i} style={{ height: `${h}px` }} />
-                    ))}
-                  </div>
+                      {askAgainQuestion && (
+                        <p className="ap-ask-again-hint">
+                          {cardIsLive
+                            ? 'Hört weiter mit · neue Antwort erscheint hier'
+                            : 'Karte antippen, damit die Antwort mitgehört wird'}
+                        </p>
+                      )}
+
+                      <div
+                        className={`ap-waveform ${voiceCopilot.isListening ? 'live' : ''}`}
+                        aria-hidden="true"
+                      >
+                        {voiceCopilot.waveBars.map((h, i) => (
+                          <span key={i} style={{ height: `${h}px` }} />
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
@@ -1355,8 +1500,10 @@ export function AphanFieldStudio({
                     const risk = risks.find((r) => r.relatedItemId === item.id);
                     const isCurrent = selectedItem?.id === item.id && !activeCaptureId;
 
-                    const subtitle =
-                      item.status === 'missing'
+                    const pendingAnswer = visitPendingAnswers.find((x) => x.itemId === item.id);
+                    const subtitle = pendingAnswer
+                      ? `${pendingAnswer.answer} · OK offen`
+                      : item.status === 'missing'
                         ? 'Foto fehlt'
                         : item.id === 'nameplate' && item.status === 'filled'
                           ? 'Foto öffnen'
@@ -1381,7 +1528,11 @@ export function AphanFieldStudio({
 
                         <span className="ap-row-copy">
                           <span className="ap-row-title">{item.label}</span>
-                          <span className={`ap-row-sub ${item.status}`}>{subtitle}</span>
+                          <span
+                            className={`ap-row-sub ${item.status} ${pendingAnswer ? 'is-pending-answer' : ''}`}
+                          >
+                            {subtitle}
+                          </span>
                         </span>
 
                         <span className="ap-row-right">

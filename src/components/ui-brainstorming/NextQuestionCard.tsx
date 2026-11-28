@@ -26,6 +26,7 @@ const KNOWN_QUESTION_BY_ID: Record<string, string> = {
   'roof-garage': 'Welche Dacheindeckung liegt vor?',
   roof_tile_type: 'Welche Dacheindeckung liegt vor?',
   hp_distance_neighbours: 'Abstand zum Nachbargebäude?',
+  'heat-distribution': 'Wie wird die Wärme im Haus verteilt?',
 };
 
 const STATUS_PRIORITY: Record<BrainstormChecklistItem['status'], number> = {
