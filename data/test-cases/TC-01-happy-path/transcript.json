@@ -1,0 +1,185 @@
+{
+  "meetingName": "TC-01 Site Visit - Modern Single-Family House (PV + Heat Pump)",
+  "segments": [
+    {
+      "timeSeconds": 2.4,
+      "speaker": "Speaker 1",
+      "text": "Good morning! Thanks for having me over. Terrible rain on the Autobahn today, glad it finally cleared up."
+    },
+    {
+      "timeSeconds": 8.1,
+      "speaker": "Speaker 2",
+      "text": "Good morning! Come on in. Yes, the weather was awful earlier. Can I get you an espresso or some water?"
+    },
+    {
+      "timeSeconds": 14.5,
+      "speaker": "Speaker 1",
+      "text": "Just a glass of water is great, thank you. Beautiful dog by the way, is that a Golden Retriever?"
+    },
+    {
+      "timeSeconds": 20.2,
+      "speaker": "Speaker 2",
+      "text": "Yes, that's Bruno. He's completely harmless, just very curious about visitors."
+    },
+    {
+      "timeSeconds": 26.8,
+      "speaker": "Speaker 1",
+      "text": "Haha, hi Bruno. Alright, let's go through what you have planned here so we can get your PV and heat pump offer right the first time."
+    },
+    {
+      "timeSeconds": 34.0,
+      "speaker": "Speaker 2",
+      "text": "Sounds great. We want to get off natural gas and use our own roof power as much as possible."
+    },
+    {
+      "timeSeconds": 40.5,
+      "speaker": "Speaker 1",
+      "text": "What system size did you have in mind for the photovoltaics in kilowatt peak?"
+    },
+    {
+      "timeSeconds": 45.9,
+      "speaker": "Speaker 2",
+      "text": "We were thinking around twelve kilowatt peak, so right in that ten to fifteen range."
+    },
+    {
+      "timeSeconds": 52.3,
+      "speaker": "Speaker 1",
+      "text": "Twelve kWp fits nicely on this roof. And do you want smart energy management included?"
+    },
+    {
+      "timeSeconds": 58.1,
+      "speaker": "Speaker 2",
+      "text": "Yes, definitely. We want the heat pump and battery to run automatically when solar production is high."
+    },
+    {
+      "timeSeconds": 65.4,
+      "speaker": "Speaker 1",
+      "text": "Makes complete sense. When would you like the project to be carried out?"
+    },
+    {
+      "timeSeconds": 70.2,
+      "speaker": "Speaker 2",
+      "text": "Ideally in two to three months, right when spring starts."
+    },
+    {
+      "timeSeconds": 75.8,
+      "speaker": "Speaker 1",
+      "text": "Have you already received a competing offer from another installer?"
+    },
+    {
+      "timeSeconds": 80.1,
+      "speaker": "Speaker 2",
+      "text": "No, you are the first company we invited out here."
+    },
+    {
+      "timeSeconds": 84.7,
+      "speaker": "Speaker 1",
+      "text": "Great, we'll make sure it's a thorough one. Any other specific customer wishes for the PV setup?"
+    },
+    {
+      "timeSeconds": 91.0,
+      "speaker": "Speaker 2",
+      "text": "My wife really wants all-black modules on the south roof and a ten kilowatt-hour battery."
+    },
+    {
+      "timeSeconds": 98.2,
+      "speaker": "Speaker 1",
+      "text": "Noted. Just for our building checklist: is the house under any heritage protection?"
+    },
+    {
+      "timeSeconds": 104.5,
+      "speaker": "Speaker 2",
+      "text": "No, not listed at all. The house was built in 2014 as a detached single-family house."
+    },
+    {
+      "timeSeconds": 111.0,
+      "speaker": "Speaker 1",
+      "text": "And you are the owners living here full-time?"
+    },
+    {
+      "timeSeconds": 114.6,
+      "speaker": "Speaker 2",
+      "text": "Yes, we own it and it is our primary residence."
+    },
+    {
+      "timeSeconds": 119.3,
+      "speaker": "Speaker 1",
+      "text": "Let's step outside for a second to check scaffolding and the roof. Looking at the garden, can scaffolding be put up here?"
+    },
+    {
+      "timeSeconds": 127.8,
+      "speaker": "Speaker 2",
+      "text": "Scaffolding is no problem at all, the lawn along the south facade is completely flat and four metres wide."
+    },
+    {
+      "timeSeconds": 135.2,
+      "speaker": "Speaker 1",
+      "text": "Perfect, I'll snap a photo of the south facade and scaffolding area. Do you happen to know the roof pitch?"
+    },
+    {
+      "timeSeconds": 143.0,
+      "speaker": "Speaker 2",
+      "text": "The architect plans say thirty-five degrees roof pitch facing due south."
+    },
+    {
+      "timeSeconds": 149.4,
+      "speaker": "Speaker 1",
+      "text": "Let me zoom in on the roof tiles from the terrace window. Those are classic Braas Frankfurt pan tiles, standard concrete tiles."
+    },
+    {
+      "timeSeconds": 158.0,
+      "speaker": "Speaker 2",
+      "text": "Yes, standard Frankfurt pan tiles from 2014. Never had a single cracked tile."
+    },
+    {
+      "timeSeconds": 165.5,
+      "speaker": "Speaker 1",
+      "text": "Now let's look at the utility room. Ah, great. This Hager cabinet is in great shape, SLS switch, surge protection and free DIN rails are all there, so no replacement needed."
+    },
+    {
+      "timeSeconds": 177.2,
+      "speaker": "Speaker 1",
+      "text": "The meter number is 1ESY1161448201, and current 1.8.0 reading is 14,280 kilowatt hours."
+    },
+    {
+      "timeSeconds": 186.0,
+      "speaker": "Speaker 1",
+      "text": "And right next to it on the wall is the grey service connection box with a 3x 63A label. I'll photograph that closed with the seal visible."
+    },
+    {
+      "timeSeconds": 195.4,
+      "speaker": "Speaker 1",
+      "text": "Let me quickly measure the passage for the heat pump indoor unit. The utility room door is ninety centimetres wide and two oh five high, and the ceiling is two forty."
+    },
+    {
+      "timeSeconds": 206.8,
+      "speaker": "Speaker 2",
+      "text": "And here is our existing gas condensing boiler. Hot water comes from this 200-litre hot water storage tank right next to the gas boiler."
+    },
+    {
+      "timeSeconds": 216.1,
+      "speaker": "Speaker 2",
+      "text": "No solar thermal on the roof, everything runs through the gas condensing boiler."
+    },
+    {
+      "timeSeconds": 223.0,
+      "speaker": "Speaker 1",
+      "text": "Got a clear photo of the boiler and the storage cylinder. Now let's check the outdoor heat pump spot around the corner."
+    },
+    {
+      "timeSeconds": 232.5,
+      "speaker": "Speaker 1",
+      "text": "This gravel bed along the west gable wall is ideal, no basement windows nearby. From this gravel pad to the neighbour's house over there is about fourteen metres, so well within the ten to twenty metre range."
+    },
+    {
+      "timeSeconds": 245.0,
+      "speaker": "Speaker 2",
+      "text": "That's exactly where we hoped it could go. How soon can we expect the full quote?"
+    },
+    {
+      "timeSeconds": 251.2,
+      "speaker": "Speaker 1",
+      "text": "We have every photo and measurement we need, so you'll have the offer in your inbox tomorrow afternoon!"
+    }
+  ]
+}

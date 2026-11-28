@@ -1,0 +1,360 @@
+{
+  "caseId": "TC-04-hot-water-conflict",
+  "title": "TC-04: Hot Water Contradiction (Transcript: Instantaneous Heater vs. Photo: Gas Boiler with Storage Tank)",
+  "checklistType": "h360Offer",
+  "items": {
+    "6c27d96c-a094-4a04-a792-66b929c22029": {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "title": "Desired system size in kWp",
+      "type": "Radio",
+      "value": "5-7 kWp",
+      "partIds": ["868861be-1ddf-42f9-94f6-cdf56288e0ba"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "Since it's a semi-detached house roof, five to seven kilowatt peak should fit well."
+        }
+      ]
+    },
+    "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "title": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["5658cef7-0066-4811-9465-6be36adc046a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 7,
+          "quote": "Yes, please include smart energy management."
+        }
+      ]
+    },
+    "9e6950c6-70b7-4121-acb7-f4a348826585": {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "title": "When should the project be carried out?",
+      "type": "Radio",
+      "value": "In 2-3 months",
+      "partIds": ["eae19f44-81c0-46d8-8bcd-831f99cff499"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 9,
+          "quote": "In two to three months would be ideal for us."
+        }
+      ]
+    },
+    "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "title": "Competing offer received?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 11,
+          "quote": "No, we do not have any competing offer."
+        }
+      ]
+    },
+    "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "title": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["5f14b66f-ab89-4d37-acaa-bddc0666d4fd"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 13,
+          "quote": "No, the semi-detached house was built in 2003, no heritage protection."
+        }
+      ]
+    },
+    "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "title": "Ownership",
+      "type": "Radio",
+      "value": "Owner and primary residence",
+      "partIds": ["bb8e651a-8ac4-492d-8c14-71aaee98c515"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 15,
+          "quote": "Yes, owner and primary residence."
+        }
+      ]
+    },
+    "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "title": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 17,
+          "quote": "Yes, scaffolding can be set up along the front and side path."
+        }
+      ]
+    },
+    "1aa2942f-cf3c-4dbc-bd41-354d75390a11": {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "title": "Photos of the roof surfaces",
+      "type": "Image",
+      "value": ["01_roof_semi_detached_flat_tile.jpg"],
+      "partValues": {
+        "842e9534-7f80-452a-b4af-4f8159b44e9a": ["01_roof_semi_detached_flat_tile.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_semi_detached_flat_tile.jpg"
+        }
+      ]
+    },
+    "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "title": "Tile type",
+      "type": "Radio",
+      "value": "Flat tile",
+      "partIds": ["ea5661bf-9d8d-4c3f-b413-17b628a47bdf"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_flat_tile.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 18,
+          "quote": "Those are dark grey flat tiles on a forty-degree roof."
+        }
+      ]
+    },
+    "8386b490-4831-4fd2-b8b1-2b2029872d15": {
+      "id": "8386b490-4831-4fd2-b8b1-2b2029872d15",
+      "title": "Photo of a roof tile",
+      "type": "Image",
+      "value": ["02_roof_tile_closeup_flat_tile.jpg"],
+      "partValues": {
+        "a21f5534-2048-4635-9a47-4786677b58da": ["02_roof_tile_closeup_flat_tile.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_flat_tile.jpg"
+        }
+      ]
+    },
+    "9b1143a1-f60c-4c6a-8344-c20a9f6817ee": {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "title": "Photos of the meter cabinet",
+      "type": "Image",
+      "value": ["03_meter_cabinet_modern_ehz.jpg"],
+      "partValues": {
+        "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": ["03_meter_cabinet_modern_ehz.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_meter_cabinet_modern_ehz.jpg"
+        }
+      ]
+    },
+    "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "title": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bdde3552-a080-4c8b-a9b9-3a5f892b9e06"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_meter_cabinet_modern_ehz.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 20,
+          "quote": "The meter cabinet was upgraded two years ago, digital eHZ meter 1ISK0044918273, SLS and surge protection are installed, so no replacement needed."
+        }
+      ]
+    },
+    "adf45a2f-3f33-4c4f-a737-c1ea25e40034": {
+      "id": "adf45a2f-3f33-4c4f-a737-c1ea25e40034",
+      "title": "Meter cabinet number",
+      "type": "Freetext",
+      "value": "1ISK0044918273",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 20,
+          "quote": "The meter cabinet was upgraded two years ago, digital eHZ meter 1ISK0044918273, SLS and surge protection are installed, so no replacement needed."
+        },
+        {
+          "type": "photo",
+          "file": "03_meter_cabinet_modern_ehz.jpg"
+        }
+      ]
+    },
+    "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a": {
+      "id": "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+      "title": "How is hot water supplied?",
+      "type": "Checkbox",
+      "value": ["Hot water storage tank"],
+      "partIds": ["9bf40ee2-5231-49c2-af35-8b44eccbd5eb"],
+      "status": "conflict",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 22,
+          "quote": "We don't have a hot water tank, we just have a small instantaneous water heater under the kitchen sink."
+        },
+        {
+          "type": "photo",
+          "file": "04_gas_boiler_with_hot_water_tank.jpg"
+        }
+      ],
+      "note": "Conflict between conversation and photo: Homeowner states hot water is supplied only by a small instantaneous water heater under the sink, whereas photo 04_gas_boiler_with_hot_water_tank.jpg clearly shows a wall-hung gas boiler connected to a cylindrical 160 L hot water storage tank below it. Planner must clarify whether central DHW tank is active."
+    },
+    "1de0a7b5-efbc-484b-8b99-b7894753754a": {
+      "id": "1de0a7b5-efbc-484b-8b99-b7894753754a",
+      "title": "Is there a solar thermal system?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["7c454444-86a4-4995-8aac-2abdaa94133a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 23,
+          "quote": "No, there is no solar thermal system on the roof."
+        }
+      ]
+    },
+    "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0": {
+      "id": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
+      "title": "Photos of the current heating system",
+      "type": "Image",
+      "value": [
+        "04_gas_boiler_with_hot_water_tank.jpg",
+        "05_boiler_nameplate_closeup.jpg"
+      ],
+      "partValues": {
+        "a154952f-5a94-4b6b-b528-904b8e5683f7": ["04_gas_boiler_with_hot_water_tank.jpg"],
+        "02baa8c8-cfca-40e3-a872-f7e2c1b1221e": ["05_boiler_nameplate_closeup.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_gas_boiler_with_hot_water_tank.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "05_boiler_nameplate_closeup.jpg"
+        }
+      ]
+    },
+    "4de79312-09c1-4786-af04-56ff91d32a12": {
+      "id": "4de79312-09c1-4786-af04-56ff91d32a12",
+      "title": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+      "type": "Freetext",
+      "value": "Door width 80 cm, door height 200 cm, stairs width 88 cm.",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 25,
+          "quote": "The cellar door is eighty centimetres wide and two metres high, and the stairs are eighty-eight wide."
+        }
+      ]
+    },
+    "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9": {
+      "id": "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
+      "title": "Heat pump location outdoors",
+      "type": "Image",
+      "value": ["06_hp_outdoor_location_semi_detached.jpg"],
+      "partValues": {
+        "1d850399-40ad-4972-ac1e-cdada9ff973c": ["06_hp_outdoor_location_semi_detached.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "06_hp_outdoor_location_semi_detached.jpg"
+        }
+      ]
+    },
+    "a2aa5384-bca5-49f5-8528-3055955fa440": {
+      "id": "a2aa5384-bca5-49f5-8528-3055955fa440",
+      "title": "How far is the heat pump's location from neighbouring buildings?",
+      "type": "Radio",
+      "value": "< 5 m",
+      "partIds": ["4039a434-bbc9-4785-9ec3-6a8913f91df2"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "06_hp_outdoor_location_semi_detached.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 27,
+          "quote": "Since we're a semi-detached house, the distance to the neighbour's window is only about three point five metres, so under five metres."
+        }
+      ]
+    },
+    "95a7efc3-2acd-4307-a42a-d973f618f6bc": {
+      "id": "95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "title": "Property type",
+      "type": "Radio",
+      "value": "Semi-detached house",
+      "partIds": ["5472fc6a-2c0f-441e-8319-a7ab6582d7f6"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 5,
+          "quote": "Since it's a semi-detached house roof, five to seven kilowatt peak should fit well."
+        }
+      ]
+    },
+    "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd": {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "title": "Consultant's signature",
+      "type": "Signature",
+      "value": null,
+      "status": "needs_human",
+      "evidence": [],
+      "note": "Signature must be provided manually by the consultant."
+    }
+  },
+  "flags": [
+    {
+      "level": "high",
+      "code": "CONFLICT_HOT_WATER_SUPPLY",
+      "text": "Direct contradiction on hot water supply (b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a): Homeowner stated in segment 22 that they only have a small instantaneous water heater under the kitchen sink, but photo 04_gas_boiler_with_hot_water_tank.jpg shows a wall-hung gas boiler plumbed into a 160 L hot water storage tank."
+    },
+    {
+      "level": "high",
+      "code": "WP_NOISE_NEIGHBOR_CLOSE",
+      "text": "Heat pump outdoor unit location is < 5 m (3.5 m) from neighbouring semi-detached building: verify TA Lärm night noise limits (35-40 dB(A)) and state building code boundary setback."
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "meetingName": "TC-03 Site Visit - 1968 House with Old Diazed Meter Panel, Heat Pump and Wallbox",
+  "segments": [
+    {
+      "timeSeconds": 2.1,
+      "speaker": "Speaker 1",
+      "text": "Hello! Good to meet you. Parking right in front of the garage was super convenient."
+    },
+    {
+      "timeSeconds": 7.8,
+      "speaker": "Speaker 2",
+      "text": "Welcome! Yes, that garage is where the new electric car will sleep starting next month. Come on in."
+    },
+    {
+      "timeSeconds": 14.5,
+      "speaker": "Speaker 1",
+      "text": "Congrats on the new EV! Which model did you order?"
+    },
+    {
+      "timeSeconds": 18.9,
+      "speaker": "Speaker 2",
+      "text": "An ID.7 Tourer. That's actually one of the main reasons we want solar and a heat pump now."
+    },
+    {
+      "timeSeconds": 25.4,
+      "speaker": "Speaker 1",
+      "text": "Makes total sense. What desired system size in kWp are you aiming for on the roof?"
+    },
+    {
+      "timeSeconds": 31.2,
+      "speaker": "Speaker 2",
+      "text": "Seven to ten kilowatt peak is what we want on the south roof."
+    },
+    {
+      "timeSeconds": 36.8,
+      "speaker": "Speaker 1",
+      "text": "And do you want smart energy management to coordinate everything?"
+    },
+    {
+      "timeSeconds": 41.5,
+      "speaker": "Speaker 2",
+      "text": "Yes, we definitely want smart energy management because we also want an 11 kilowatt wallbox for our new electric car."
+    },
+    {
+      "timeSeconds": 49.0,
+      "speaker": "Speaker 1",
+      "text": "I'll note the 11 kW wallbox under customer wishes. When should the project be carried out?"
+    },
+    {
+      "timeSeconds": 55.3,
+      "speaker": "Speaker 2",
+      "text": "As soon as possible! Our old 1994 oil boiler smells like diesel and we want it out before winter."
+    },
+    {
+      "timeSeconds": 62.7,
+      "speaker": "Speaker 1",
+      "text": "Have you received a competing offer already?"
+    },
+    {
+      "timeSeconds": 66.4,
+      "speaker": "Speaker 2",
+      "text": "Yes, a local electrician gave us a rough quote last week, though he didn't even open the meter cabinet."
+    },
+    {
+      "timeSeconds": 73.9,
+      "speaker": "Speaker 1",
+      "text": "Not opening the meter cabinet is risky! Before we look at it: is the house under heritage protection?"
+    },
+    {
+      "timeSeconds": 80.1,
+      "speaker": "Speaker 2",
+      "text": "No, not under heritage protection. Built in 1968 as a single-family house."
+    },
+    {
+      "timeSeconds": 85.6,
+      "speaker": "Speaker 2",
+      "text": "We are the owners and it's our primary residence."
+    },
+    {
+      "timeSeconds": 90.2,
+      "speaker": "Speaker 1",
+      "text": "Great, self-occupied oil replacement qualifies for the KfW 458 speed bonus. Can scaffolding be put up on the south side?"
+    },
+    {
+      "timeSeconds": 98.4,
+      "speaker": "Speaker 2",
+      "text": "Yes, scaffolding can easily stand on the paved driveway along the south wall."
+    },
+    {
+      "timeSeconds": 104.5,
+      "speaker": "Speaker 2",
+      "text": "The roof pitch is thirty-eight degrees."
+    },
+    {
+      "timeSeconds": 109.1,
+      "speaker": "Speaker 2",
+      "text": "Those are red clay pantiles from when we re-tiled the roof in 2005."
+    },
+    {
+      "timeSeconds": 115.8,
+      "speaker": "Speaker 1",
+      "text": "Got a clear photo of the south roof and a close-up of the clay pantile. Now let's check your meter cabinet in the hallway."
+    },
+    {
+      "timeSeconds": 124.0,
+      "speaker": "Speaker 2",
+      "text": "Here it is behind this wooden door. Honestly, the electrics work fine and my brother-in-law put a new socket in the garage last year, so the cabinet surely doesn't need replacing."
+    },
+    {
+      "timeSeconds": 135.2,
+      "speaker": "Speaker 1",
+      "text": "Let me open the wooden flap and take a look..."
+    },
+    {
+      "timeSeconds": 141.6,
+      "speaker": "Speaker 1",
+      "text": "Ah, this is an old black bakelite panel on a wooden backing board with Diazed porcelain screw fuses and a Ferraris disc meter. It definitely needs a complete replacement."
+    },
+    {
+      "timeSeconds": 153.4,
+      "speaker": "Speaker 1",
+      "text": "The old Ferraris meter number is 74829103, and the grid operator will definitely need to swap that for a digital two-way meter."
+    },
+    {
+      "timeSeconds": 162.8,
+      "speaker": "Speaker 1",
+      "text": "And look down here in the cellar entrance: this old black cast-iron house connection box is labeled 3x 35A. With a heat pump plus an 11 kW wallbox, 35 amps is very tight for continuous load."
+    },
+    {
+      "timeSeconds": 175.5,
+      "speaker": "Speaker 1",
+      "text": "We will register under section 14a EnWG Module 1 with digital EEBUS control, and also check a 63A HAK upgrade with the grid operator."
+    },
+    {
+      "timeSeconds": 185.0,
+      "speaker": "Speaker 2",
+      "text": "I'm glad you opened the cabinet! In the boiler room here, the oil boiler heats that 160-litre hot water storage tank next to it."
+    },
+    {
+      "timeSeconds": 194.2,
+      "speaker": "Speaker 2",
+      "text": "No solar thermal system."
+    },
+    {
+      "timeSeconds": 198.7,
+      "speaker": "Speaker 1",
+      "text": "I've photographed the oil boiler and checked the doorway. The narrowest doorway into the boiler room is eighty-two centimetres wide and one ninety-eight high, and the basement stairs are ninety-five wide."
+    },
+    {
+      "timeSeconds": 210.3,
+      "speaker": "Speaker 1",
+      "text": "Let's check the outdoor heat pump spot by the driveway."
+    },
+    {
+      "timeSeconds": 216.9,
+      "speaker": "Speaker 1",
+      "text": "From the garage corner here to the neighbour's wall is eight metres, so five to ten metres. I'll include the new VDE-AR-N 4100 meter cabinet transparently in the quote so there are zero surprises on installation day."
+    }
+  ]
+}

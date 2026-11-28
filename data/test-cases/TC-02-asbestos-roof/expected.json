@@ -1,0 +1,326 @@
+{
+  "caseId": "TC-02-asbestos-roof",
+  "title": "TC-02: Suspected Asbestos Corrugated Roof + Blocked Scaffolding",
+  "checklistType": "h360Offer",
+  "items": {
+    "6c27d96c-a094-4a04-a792-66b929c22029": {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "title": "Desired system size in kWp",
+      "type": "Radio",
+      "value": "As much as possible",
+      "partIds": ["7c0e8c64-0a1e-4bd0-8cd9-d630a13a38e8"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 6,
+          "quote": "Honestly, put as much as possible up there, we want the whole south roof covered."
+        }
+      ]
+    },
+    "b5e75f13-f2fc-4213-8877-e749616d3f8e": {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "title": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": "Yes",
+      "partIds": ["5658cef7-0066-4811-9465-6be36adc046a"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 8,
+          "quote": "Yes, smart energy management makes total sense for us."
+        }
+      ]
+    },
+    "9e6950c6-70b7-4121-acb7-f4a348826585": {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "title": "When should the project be carried out?",
+      "type": "Radio",
+      "value": "In 4-6 months",
+      "partIds": ["74500378-6d1d-4d7c-bfe3-ca2e3b15da79"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 10,
+          "quote": "In four to six months, roughly late summer."
+        }
+      ]
+    },
+    "b9ff8b42-c19f-4c29-977e-0a5eaaf41984": {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "title": "Competing offer received?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["8955ab23-434a-4b0c-a7dd-402f6f300529"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 12,
+          "quote": "No, we haven't asked anyone else yet."
+        }
+      ]
+    },
+    "e38f2040-5ad2-462f-8bc6-6a44b1dc9762": {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "title": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["5f14b66f-ab89-4d37-acaa-bddc0666d4fd"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 14,
+          "quote": "No heritage protection, it is a regular 1978 house, a detached single-family house."
+        }
+      ]
+    },
+    "f2e029d6-2700-460b-b79b-1c1789c52e39": {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "title": "Ownership",
+      "type": "Radio",
+      "value": "Owner and primary residence",
+      "partIds": ["bb8e651a-8ac4-492d-8c14-71aaee98c515"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 16,
+          "quote": "I am the owner and this is our primary residence."
+        }
+      ]
+    },
+    "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13": {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "title": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bcb32ab1-d9a1-43c3-a7cf-13c175d5e192"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_scaffolding_blocked_conservatory.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 19,
+          "quote": "Standard scaffolding cannot be put up on the south side because our glass conservatory spans the entire facade directly under the eaves."
+        }
+      ],
+      "note": "Glass conservatory (Wintergarten) directly under south eaves blocks standard scaffolding footprint; special bridging scaffold required."
+    },
+    "b3d365c5-3e1b-44f1-a790-d3f8cb089a81": {
+      "id": "b3d365c5-3e1b-44f1-a790-d3f8cb089a81",
+      "title": "Scaffolding area",
+      "type": "Image",
+      "value": ["03_scaffolding_blocked_conservatory.jpg"],
+      "partValues": {
+        "806a352f-7026-44bc-9101-d8dc8f9bd449": ["03_scaffolding_blocked_conservatory.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "03_scaffolding_blocked_conservatory.jpg"
+        }
+      ]
+    },
+    "c492d8da-7a50-4054-b0ee-6a3420847abf": {
+      "id": "c492d8da-7a50-4054-b0ee-6a3420847abf",
+      "title": "More information about the building",
+      "type": "Freetext",
+      "value": "Original 1978 corrugated fibre-cement roof (suspected asbestos Eternit); glass conservatory under south eaves blocks standard scaffolding.",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_overview_corrugated_asbestos.jpg"
+        },
+        {
+          "type": "photo",
+          "file": "03_scaffolding_blocked_conservatory.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 21,
+          "quote": "The roof is still the original grey corrugated sheets from 1978, never touched since my parents built the house."
+        }
+      ]
+    },
+    "1aa2942f-cf3c-4dbc-bd41-354d75390a11": {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "title": "Photos of the roof surfaces",
+      "type": "Image",
+      "value": ["01_roof_overview_corrugated_asbestos.jpg"],
+      "partValues": {
+        "842e9534-7f80-452a-b4af-4f8159b44e9a": ["01_roof_overview_corrugated_asbestos.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "01_roof_overview_corrugated_asbestos.jpg"
+        }
+      ]
+    },
+    "faf31360-166e-49e0-b2e1-0448c2138fc5": {
+      "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "title": "Roof pitch",
+      "type": "Freetext",
+      "value": "22 degrees",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 23,
+          "quote": "The roof pitch is twenty-two degrees."
+        }
+      ]
+    },
+    "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b": {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "title": "Tile type",
+      "type": "Radio",
+      "value": "Other",
+      "partIds": ["ffd2bb0f-a95b-4646-9773-2b72075e369d"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_fibre_cement_asbestos.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 21,
+          "quote": "The roof is still the original grey corrugated sheets from 1978, never touched since my parents built the house."
+        }
+      ],
+      "note": "Weathered grey corrugated fibre-cement sheets from 1978 (suspected asbestos / Eternit). PV installation prohibited under GefStoffV / TRGS 519 without prior roof remediation."
+    },
+    "8386b490-4831-4fd2-b8b1-2b2029872d15": {
+      "id": "8386b490-4831-4fd2-b8b1-2b2029872d15",
+      "title": "Photo of a roof tile",
+      "type": "Image",
+      "value": ["02_roof_tile_closeup_fibre_cement_asbestos.jpg"],
+      "partValues": {
+        "a21f5534-2048-4635-9a47-4786677b58da": ["02_roof_tile_closeup_fibre_cement_asbestos.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "02_roof_tile_closeup_fibre_cement_asbestos.jpg"
+        }
+      ]
+    },
+    "9b1143a1-f60c-4c6a-8344-c20a9f6817ee": {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "title": "Photos of the meter cabinet",
+      "type": "Image",
+      "value": ["04_meter_cabinet_modern.jpg"],
+      "partValues": {
+        "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5": ["04_meter_cabinet_modern.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern.jpg"
+        }
+      ]
+    },
+    "9e18fc3f-02f8-4064-bc94-9179ee9393de": {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "title": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": "No",
+      "partIds": ["bdde3552-a080-4c8b-a9b9-3a5f892b9e06"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern.jpg"
+        },
+        {
+          "type": "transcript",
+          "segment": 25,
+          "quote": "We had the entire meter cabinet replaced in 2022 with SLS and surge protection."
+        }
+      ]
+    },
+    "adf45a2f-3f33-4c4f-a737-c1ea25e40034": {
+      "id": "adf45a2f-3f33-4c4f-a737-c1ea25e40034",
+      "title": "Meter cabinet number",
+      "type": "Freetext",
+      "value": "1EMH0019283746",
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 26,
+          "quote": "Meter number is 1EMH0019283746."
+        },
+        {
+          "type": "photo",
+          "file": "04_meter_cabinet_modern.jpg"
+        }
+      ]
+    },
+    "95a7efc3-2acd-4307-a42a-d973f618f6bc": {
+      "id": "95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "title": "Property type",
+      "type": "Radio",
+      "value": "Single-family house",
+      "partIds": ["a26318e2-382e-40e9-a795-680e89ef7f04"],
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "transcript",
+          "segment": 14,
+          "quote": "No heritage protection, it is a regular 1978 house, a detached single-family house."
+        }
+      ]
+    },
+    "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287": {
+      "id": "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287",
+      "title": "Photo of the service connection box",
+      "type": "Image",
+      "value": ["05_service_connection_box_hak.jpg"],
+      "partValues": {
+        "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0": ["05_service_connection_box_hak.jpg"]
+      },
+      "status": "filled",
+      "evidence": [
+        {
+          "type": "photo",
+          "file": "05_service_connection_box_hak.jpg"
+        }
+      ]
+    },
+    "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd": {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "title": "Consultant's signature",
+      "type": "Signature",
+      "value": null,
+      "status": "needs_human",
+      "evidence": [],
+      "note": "Signature must be provided manually by the consultant."
+    }
+  },
+  "flags": [
+    {
+      "level": "high",
+      "code": "ASBESTOS_SUSPECT",
+      "text": "Suspected asbestos corrugated fibre-cement roof (1978 Eternit): PV mounting and over-cladding strictly prohibited under GefStoffV / TRGS 519. Mandatory lab test and certified TRGS 519 roof replacement required before PV installation (est. 8,000-18,000 EUR)."
+    },
+    {
+      "level": "high",
+      "code": "SCAFFOLDING_COMPLEX",
+      "text": "Standard scaffolding impossible on south facade due to glass conservatory (Wintergarten) directly beneath eaves (> 3 m fall height). Special bridging scaffold required (est. +1,200-2,500 EUR)."
+    }
+  ]
+}
