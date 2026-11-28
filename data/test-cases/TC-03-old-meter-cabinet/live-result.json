@@ -1,0 +1,2033 @@
+{
+  "visitId": "TC-03-old-meter-cabinet",
+  "schemaId": "reonic-official-h360-offer",
+  "schemaName": "Reonic Official Example (h360Offer)",
+  "mode": "live-gemini",
+  "analyzedAt": "2026-11-28T15:34:07.259Z",
+  "photoTriage": [
+    {
+      "photoId": "01_roof_south_pantile",
+      "fileName": "01_roof_south_pantile.jpg",
+      "assignedSlotItemIds": [
+        "b3d365c5-3e1b-44f1-a790-d3f8cb089a81::806a352f-7026-44bc-9101-d8dc8f9bd449",
+        "1aa2942f-cf3c-4dbc-bd41-354d75390a11::842e9534-7f80-452a-b4af-4f8159b44e9a"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "External view of the house showing the red tiled pitched roof and ground area suitable for scaffolding."
+    },
+    {
+      "photoId": "02_roof_tile_closeup_pantile",
+      "fileName": "02_roof_tile_closeup_pantile.jpg",
+      "assignedSlotItemIds": [
+        "8386b490-4831-4fd2-b8b1-2b2029872d15::a21f5534-2048-4635-9a47-4786677b58da"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "Close-up perspective of the interlocking clay roof tiles along the roof surface."
+    },
+    {
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "fileName": "03_meter_cabinet_old_diazed_wood.jpg",
+      "assignedSlotItemIds": [
+        "9b1143a1-f60c-4c6a-8344-c20a9f6817ee::fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5",
+        "2541a74d-d6fb-4c29-b866-1a159bdac688::99f5a523-c637-4204-a0f9-2b7cf5a1cb3f",
+        "8725cdfd-dd2a-4a6f-8de6-a927291132ab::c2cc9f8f-e808-45d9-aae5-762d7e284408"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display."
+    },
+    {
+      "photoId": "04_hak_old_cast_iron_35a",
+      "fileName": "04_hak_old_cast_iron_35a.jpg",
+      "assignedSlotItemIds": [
+        "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287::d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "Closed cast-iron service connection box labeled 3x 35A mounted on a white-painted brick wall."
+    },
+    {
+      "photoId": "05_heating_oil_boiler_basement",
+      "fileName": "05_heating_oil_boiler_basement.jpg",
+      "assignedSlotItemIds": [
+        "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::a154952f-5a94-4b6b-b528-904b8e5683f7",
+        "7715652d-e2de-475b-9653-781ce74620f3::30ec4aa4-f3d4-4958-adc6-c342358069c9"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "Basement utility room showing an existing Buderus oil heating boiler and hot water storage tank."
+    },
+    {
+      "photoId": "06_heat_pump_outdoor_spot_driveway",
+      "fileName": "06_heat_pump_outdoor_spot_driveway.jpg",
+      "assignedSlotItemIds": [
+        "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9::1d850399-40ad-4972-ac1e-cdada9ff973c",
+        "5dd345d5-89fc-4db5-a60c-31599a7fdf5c::401c890e-5d90-461d-98ee-d9b7073abbb9"
+      ],
+      "qualityPassed": true,
+      "qualityIssues": [],
+      "summary": "Outdoor driveway and gravel yard area next to the garage with ground markings indicating planned heat pump location."
+    }
+  ],
+  "items": [
+    {
+      "id": "9ad18d00-d779-4868-b1d8-475aca011906",
+      "label": "Customer's PV product wishes",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "6c27d96c-a094-4a04-a792-66b929c22029",
+      "label": "Desired system size in kWp",
+      "type": "Radio",
+      "value": ["7-10 kWp"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-6-6c27d96c-a094-4a04-a792-66b929c22029",
+          "segmentId": "seg-6",
+          "segmentIndex": 5,
+          "speaker": "Berater",
+          "timestamp": "31.2",
+          "quote": "Seven to ten kilowatt peak",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-6-6c27d96c-a094-4a04-a792-66b929c22029"],
+      "note": "Belegt durch wörtliches Zitat („Seven to ten kilowatt peak“).",
+      "humanEdited": false,
+      "selectedPartIds": ["20008972-5d23-4df1-8f6b-8f0933b4e24c"]
+    },
+    {
+      "id": "b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "label": "Does the customer want smart energy management?",
+      "type": "Radio",
+      "value": ["Yes"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-8-b5e75f13-f2fc-4213-8877-e749616d3f8e",
+          "segmentId": "seg-8",
+          "segmentIndex": 7,
+          "speaker": "Berater",
+          "timestamp": "41.5",
+          "quote": "Yes, we definitely want smart energy management",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-8-b5e75f13-f2fc-4213-8877-e749616d3f8e"],
+      "note": "Belegt durch wörtliches Zitat („Yes, we definitely want smart energy management“).",
+      "humanEdited": false,
+      "selectedPartIds": ["5658cef7-0066-4811-9465-6be36adc046a"]
+    },
+    {
+      "id": "9e6950c6-70b7-4121-acb7-f4a348826585",
+      "label": "When should the project be carried out?",
+      "type": "Radio",
+      "value": ["As soon as possible"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-10-9e6950c6-70b7-4121-acb7-f4a348826585",
+          "segmentId": "seg-10",
+          "segmentIndex": 9,
+          "speaker": "Berater",
+          "timestamp": "55.3",
+          "quote": "As soon as possible",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-10-9e6950c6-70b7-4121-acb7-f4a348826585"],
+      "note": "Belegt durch wörtliches Zitat („As soon as possible“).",
+      "humanEdited": false,
+      "selectedPartIds": ["01f71abe-0b92-4e40-ba72-73718b31accf"]
+    },
+    {
+      "id": "b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "label": "Competing offer received?",
+      "type": "Radio",
+      "value": ["Yes"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-12-b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+          "segmentId": "seg-12",
+          "segmentIndex": 11,
+          "speaker": "Berater",
+          "timestamp": "66.4",
+          "quote": "Yes, a local electrician gave us a rough quote last week",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-12-b9ff8b42-c19f-4c29-977e-0a5eaaf41984"],
+      "note": "Belegt durch wörtliches Zitat („Yes, a local electrician gave us a rough quote last week“).",
+      "humanEdited": false,
+      "selectedPartIds": ["c780a948-ab37-458a-91f4-1f64c5536bdb"]
+    },
+    {
+      "id": "3a610b58-00e9-4a9f-8250-dfde30075803",
+      "label": "Other customer wishes",
+      "type": "Freetext",
+      "value": ["11 kilowatt wallbox for our new electric car"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-8-3a610b58-00e9-4a9f-8250-dfde30075803",
+          "segmentId": "seg-8",
+          "segmentIndex": 7,
+          "speaker": "Berater",
+          "timestamp": "41.5",
+          "quote": "11 kilowatt wallbox for our new electric car",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-8-3a610b58-00e9-4a9f-8250-dfde30075803"],
+      "note": "Belegt durch wörtliches Zitat („11 kilowatt wallbox for our new electric car“).",
+      "humanEdited": false
+    },
+    {
+      "id": "6d9e0476-771e-44d3-85ce-acdcaf314f5e",
+      "label": "Building",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "label": "Is the building listed (heritage protection)?",
+      "type": "Radio",
+      "value": ["No"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-14-e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+          "segmentId": "seg-14",
+          "segmentIndex": 13,
+          "speaker": "Berater",
+          "timestamp": "80.1",
+          "quote": "No, not under heritage protection",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-14-e38f2040-5ad2-462f-8bc6-6a44b1dc9762"],
+      "note": "Belegt durch wörtliches Zitat („No, not under heritage protection“).",
+      "humanEdited": false,
+      "selectedPartIds": ["5f14b66f-ab89-4d37-acaa-bddc0666d4fd"]
+    },
+    {
+      "id": "f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "label": "Ownership",
+      "type": "Radio",
+      "value": ["Owner and primary residence"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-15-f2e029d6-2700-460b-b79b-1c1789c52e39",
+          "segmentId": "seg-15",
+          "segmentIndex": 14,
+          "speaker": "Berater",
+          "timestamp": "85.6",
+          "quote": "We are the owners and it's our primary residence",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-15-f2e029d6-2700-460b-b79b-1c1789c52e39"],
+      "note": "Belegt durch wörtliches Zitat („We are the owners and it's our primary residence“).",
+      "humanEdited": false,
+      "selectedPartIds": ["bb8e651a-8ac4-492d-8c14-71aaee98c515"]
+    },
+    {
+      "id": "aab954c2-fdb2-41b5-8880-6efe16b6f01b",
+      "label": "Scaffolding",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "label": "Can scaffolding be put up?",
+      "type": "Radio",
+      "value": ["Yes"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+          "segmentId": "seg-17",
+          "segmentIndex": 16,
+          "speaker": "Berater",
+          "timestamp": "98.4",
+          "quote": "Yes, scaffolding can easily stand on the paved driveway along the south wall",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13"],
+      "note": "Belegt durch wörtliches Zitat („Yes, scaffolding can easily stand on the paved driveway along the south wall“).",
+      "humanEdited": false,
+      "selectedPartIds": ["72cf61ad-64b0-4b5b-bdcb-c8d599cfcc67"]
+    },
+    {
+      "id": "b3d365c5-3e1b-44f1-a790-d3f8cb089a81::806a352f-7026-44bc-9101-d8dc8f9bd449",
+      "parentItemId": "b3d365c5-3e1b-44f1-a790-d3f8cb089a81",
+      "partId": "806a352f-7026-44bc-9101-d8dc8f9bd449",
+      "label": "Scaffolding area: Scaffolding area on every side of the house that needs it",
+      "type": "Image",
+      "value": ["01_roof_south_pantile.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-01_roof_south_pantile-b3d365c5-3e1b-44f1-a790-d3f8cb089a81::806a352f-7026-44bc-9101-d8dc8f9bd449",
+          "photoId": "01_roof_south_pantile",
+          "file": "01_roof_south_pantile.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "01_roof_south_pantile.jpg — External view of the house showing the red tiled pitched roof and ground area suitable for scaffolding."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-01_roof_south_pantile-b3d365c5-3e1b-44f1-a790-d3f8cb089a81::806a352f-7026-44bc-9101-d8dc8f9bd449"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "c492d8da-7a50-4054-b0ee-6a3420847abf",
+      "label": "More information about the building",
+      "type": "Freetext",
+      "value": ["Built in 1968 as a single-family house"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-14-c492d8da-7a50-4054-b0ee-6a3420847abf",
+          "segmentId": "seg-14",
+          "segmentIndex": 13,
+          "speaker": "Berater",
+          "timestamp": "80.1",
+          "quote": "Built in 1968 as a single-family house",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-14-c492d8da-7a50-4054-b0ee-6a3420847abf"],
+      "note": "Belegt durch wörtliches Zitat („Built in 1968 as a single-family house“).",
+      "humanEdited": false
+    },
+    {
+      "id": "e0d8bd3b-0d3e-4a17-b804-9d4e11145ecd",
+      "label": "Consultant's signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "54c4e982-9268-4c1c-b3c8-3cf930817023",
+      "label": "Roof planning",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11::842e9534-7f80-452a-b4af-4f8159b44e9a",
+      "parentItemId": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "partId": "842e9534-7f80-452a-b4af-4f8159b44e9a",
+      "label": "Photos of the roof surfaces — Roof surfaces to cover",
+      "type": "Image",
+      "value": ["01_roof_south_pantile.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-01_roof_south_pantile-1aa2942f-cf3c-4dbc-bd41-354d75390a11::842e9534-7f80-452a-b4af-4f8159b44e9a",
+          "photoId": "01_roof_south_pantile",
+          "file": "01_roof_south_pantile.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "01_roof_south_pantile.jpg — External view of the house showing the red tiled pitched roof and ground area suitable for scaffolding."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-01_roof_south_pantile-1aa2942f-cf3c-4dbc-bd41-354d75390a11::842e9534-7f80-452a-b4af-4f8159b44e9a"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "1aa2942f-cf3c-4dbc-bd41-354d75390a11::c917b002-098d-4a22-bc66-b1846b33a641",
+      "parentItemId": "1aa2942f-cf3c-4dbc-bd41-354d75390a11",
+      "partId": "c917b002-098d-4a22-bc66-b1846b33a641",
+      "label": "Photos of the roof surfaces — Roof surfaces not to cover",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "label": "Roof pitch",
+      "type": "Freetext",
+      "value": ["thirty-eight degrees"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-18-faf31360-166e-49e0-b2e1-0448c2138fc5",
+          "segmentId": "seg-18",
+          "segmentIndex": 17,
+          "speaker": "Berater",
+          "timestamp": "104.5",
+          "quote": "thirty-eight degrees",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-18-faf31360-166e-49e0-b2e1-0448c2138fc5"],
+      "note": "Belegt durch wörtliches Zitat („thirty-eight degrees“).",
+      "humanEdited": false
+    },
+    {
+      "id": "d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "label": "Tile type",
+      "type": "Radio",
+      "value": ["Pantile"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-02_roof_tile_closeup_pantile-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+          "photoId": "02_roof_tile_closeup_pantile",
+          "file": "02_roof_tile_closeup_pantile.jpg",
+          "box_2d": [0, 0, 1000, 960],
+          "observation": "02_roof_tile_closeup_pantile.jpg — Interlocking clay pantiles (Hohlpfanne/Pfalzziegel/Pantile with S-profile curve)."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-19-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+          "segmentId": "seg-19",
+          "segmentIndex": 18,
+          "speaker": "Berater",
+          "timestamp": "109.1",
+          "quote": "red clay pantiles",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-02_roof_tile_closeup_pantile-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+        "ev-tr-seg-19-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["002aefcd-8cca-4587-98d2-43b3e3318e6a"]
+    },
+    {
+      "id": "8386b490-4831-4fd2-b8b1-2b2029872d15::a21f5534-2048-4635-9a47-4786677b58da",
+      "parentItemId": "8386b490-4831-4fd2-b8b1-2b2029872d15",
+      "partId": "a21f5534-2048-4635-9a47-4786677b58da",
+      "label": "Photo of a roof tile: Roof tile",
+      "type": "Image",
+      "value": ["02_roof_tile_closeup_pantile.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-02_roof_tile_closeup_pantile-8386b490-4831-4fd2-b8b1-2b2029872d15::a21f5534-2048-4635-9a47-4786677b58da",
+          "photoId": "02_roof_tile_closeup_pantile",
+          "file": "02_roof_tile_closeup_pantile.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "02_roof_tile_closeup_pantile.jpg — Close-up perspective of the interlocking clay roof tiles along the roof surface."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-02_roof_tile_closeup_pantile-8386b490-4831-4fd2-b8b1-2b2029872d15::a21f5534-2048-4635-9a47-4786677b58da"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "b14c6c6c-7d71-40de-8909-6c2b4ff99954",
+      "label": "Consultant's signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee::fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5",
+      "parentItemId": "9b1143a1-f60c-4c6a-8344-c20a9f6817ee",
+      "partId": "fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5",
+      "label": "Photos of the meter cabinet: Open meter cabinet",
+      "type": "Image",
+      "value": ["03_meter_cabinet_old_diazed_wood.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9b1143a1-f60c-4c6a-8344-c20a9f6817ee::fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5",
+          "photoId": "03_meter_cabinet_old_diazed_wood",
+          "file": "03_meter_cabinet_old_diazed_wood.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-03_meter_cabinet_old_diazed_wood-9b1143a1-f60c-4c6a-8344-c20a9f6817ee::fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "label": "Meter cabinet replacement",
+      "type": "Radio",
+      "value": ["Yes"],
+      "status": "filled",
+      "confidence": 0.99,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9e18fc3f-02f8-4064-bc94-9179ee9393de",
+          "photoId": "03_meter_cabinet_old_diazed_wood",
+          "file": "03_meter_cabinet_old_diazed_wood.jpg",
+          "box_2d": [108, 203, 893, 725],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Extremely old wooden meter recess with screw DIAZED fuses and antique Ferraris meter, clearly requiring replacement to meet current TAB/VDE standards."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-23-9e18fc3f-02f8-4064-bc94-9179ee9393de",
+          "segmentId": "seg-23",
+          "segmentIndex": 22,
+          "speaker": "Berater",
+          "timestamp": "141.6",
+          "quote": "It definitely needs a complete replacement",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-03_meter_cabinet_old_diazed_wood-9e18fc3f-02f8-4064-bc94-9179ee9393de",
+        "ev-tr-seg-23-9e18fc3f-02f8-4064-bc94-9179ee9393de"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["b174a574-ffc1-40ec-9b8d-82e9fa590dd1"]
+    },
+    {
+      "id": "adf45a2f-3f33-4c4f-a737-c1ea25e40034",
+      "label": "Meter cabinet number",
+      "type": "Freetext",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Keine Angabe in Fotos oder Gespräch gefunden — bitte ergänzen.",
+      "humanEdited": false
+    },
+    {
+      "id": "68c09b71-848e-4ce9-aa6e-0ef8574accba",
+      "label": "Consultant's signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+      "label": "How is hot water supplied?",
+      "type": "Checkbox",
+      "value": ["Hot water storage tank"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-05_heating_oil_boiler_basement-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+          "photoId": "05_heating_oil_boiler_basement",
+          "file": "05_heating_oil_boiler_basement.jpg",
+          "box_2d": [121, 735, 802, 936],
+          "observation": "05_heating_oil_boiler_basement.jpg — Buderus domestic hot water storage tank (blue vertical cylinder) next to heating boiler."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-27-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+          "segmentId": "seg-27",
+          "segmentIndex": 26,
+          "speaker": "Berater",
+          "timestamp": "185",
+          "quote": "160-litre hot water storage tank",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-05_heating_oil_boiler_basement-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+        "ev-tr-seg-27-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["9bf40ee2-5231-49c2-af35-8b44eccbd5eb"]
+    },
+    {
+      "id": "1de0a7b5-efbc-484b-8b99-b7894753754a",
+      "label": "Is there a solar thermal system?",
+      "type": "Radio",
+      "value": ["No"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-01_roof_south_pantile-1de0a7b5-efbc-484b-8b99-b7894753754a",
+          "photoId": "01_roof_south_pantile",
+          "file": "01_roof_south_pantile.jpg",
+          "box_2d": [58, 169, 532, 915],
+          "observation": "01_roof_south_pantile.jpg — Roof surface has only a skylight window and step brackets, no solar thermal collectors present."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-28-1de0a7b5-efbc-484b-8b99-b7894753754a",
+          "segmentId": "seg-28",
+          "segmentIndex": 27,
+          "speaker": "Berater",
+          "timestamp": "194.2",
+          "quote": "No solar thermal system",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-01_roof_south_pantile-1de0a7b5-efbc-484b-8b99-b7894753754a",
+        "ev-tr-seg-28-1de0a7b5-efbc-484b-8b99-b7894753754a"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["7c454444-86a4-4995-8aac-2abdaa94133a"]
+    },
+    {
+      "id": "4a8e978c-35ba-49ef-b311-dc0b423a03d7::755742a1-44b7-4967-87e8-8d4a28a44bd9",
+      "parentItemId": "4a8e978c-35ba-49ef-b311-dc0b423a03d7",
+      "partId": "755742a1-44b7-4967-87e8-8d4a28a44bd9",
+      "label": "Photos of the solar thermal system: Solar thermal system, outside view",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "aeea755f-d220-41f8-9175-f22d35fbc349",
+      "label": "More information about the hot water",
+      "type": "Freetext",
+      "value": ["the oil boiler heats that 160-litre hot water storage tank next to it"],
+      "status": "filled",
+      "confidence": 0.9,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-27-aeea755f-d220-41f8-9175-f22d35fbc349",
+          "segmentId": "seg-27",
+          "segmentIndex": 26,
+          "speaker": "Berater",
+          "timestamp": "185",
+          "quote": "the oil boiler heats that 160-litre hot water storage tank next to it",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-27-aeea755f-d220-41f8-9175-f22d35fbc349"],
+      "note": "Belegt durch wörtliches Zitat („the oil boiler heats that 160-litre hot water storage tank next to it“).",
+      "humanEdited": false
+    },
+    {
+      "id": "b410e00a-2258-4c9b-b1a6-9a1f691150fe",
+      "label": "Signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "3257fcff-0b5e-4cf9-bbd8-db16f39c98f0",
+      "label": "Current heating system",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::a154952f-5a94-4b6b-b528-904b8e5683f7",
+      "parentItemId": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
+      "partId": "a154952f-5a94-4b6b-b528-904b8e5683f7",
+      "label": "Photos of the current heating system — Current heating system",
+      "type": "Image",
+      "value": ["05_heating_oil_boiler_basement.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-05_heating_oil_boiler_basement-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::a154952f-5a94-4b6b-b528-904b8e5683f7",
+          "photoId": "05_heating_oil_boiler_basement",
+          "file": "05_heating_oil_boiler_basement.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "05_heating_oil_boiler_basement.jpg — Basement utility room showing an existing Buderus oil heating boiler and hot water storage tank."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-05_heating_oil_boiler_basement-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::a154952f-5a94-4b6b-b528-904b8e5683f7"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::02baa8c8-cfca-40e3-a872-f7e2c1b1221e",
+      "parentItemId": "1c1070c9-1532-4fcd-bc3c-a12f0ea383b0",
+      "partId": "02baa8c8-cfca-40e3-a872-f7e2c1b1221e",
+      "label": "Photos of the current heating system — Nameplate of the current heating system",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "a27c83b2-f861-45c3-a251-e1bae3dd7211",
+      "label": "New heat pump",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "4de79312-09c1-4786-af04-56ff91d32a12",
+      "label": "What are the dimensions of the narrowest and lowest passage on the way to the room where the new heat pump's indoor unit will stand?",
+      "type": "Freetext",
+      "value": ["eighty-two centimetres wide and one ninety-eight high"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-29-4de79312-09c1-4786-af04-56ff91d32a12",
+          "segmentId": "seg-29",
+          "segmentIndex": 28,
+          "speaker": "Berater",
+          "timestamp": "198.7",
+          "quote": "eighty-two centimetres wide and one ninety-eight high",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-29-4de79312-09c1-4786-af04-56ff91d32a12"],
+      "note": "Belegt durch wörtliches Zitat („eighty-two centimetres wide and one ninety-eight high“).",
+      "humanEdited": false
+    },
+    {
+      "id": "7715652d-e2de-475b-9653-781ce74620f3::30ec4aa4-f3d4-4958-adc6-c342358069c9",
+      "parentItemId": "7715652d-e2de-475b-9653-781ce74620f3",
+      "partId": "30ec4aa4-f3d4-4958-adc6-c342358069c9",
+      "label": "Location of the new heat pump's indoor unit: Location of the heat pump indoor unit",
+      "type": "Image",
+      "value": ["05_heating_oil_boiler_basement.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-05_heating_oil_boiler_basement-7715652d-e2de-475b-9653-781ce74620f3::30ec4aa4-f3d4-4958-adc6-c342358069c9",
+          "photoId": "05_heating_oil_boiler_basement",
+          "file": "05_heating_oil_boiler_basement.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "05_heating_oil_boiler_basement.jpg — Basement utility room showing an existing Buderus oil heating boiler and hot water storage tank."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-05_heating_oil_boiler_basement-7715652d-e2de-475b-9653-781ce74620f3::30ec4aa4-f3d4-4958-adc6-c342358069c9"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "409f7ad8-414c-4014-9461-a28450eae8d7::7f133743-6191-4ac3-8edb-3cdb1310937b",
+      "parentItemId": "409f7ad8-414c-4014-9461-a28450eae8d7",
+      "partId": "7f133743-6191-4ac3-8edb-3cdb1310937b",
+      "label": "Wall penetration, inside: Wall penetration, inside",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "f2efc498-c270-4a19-8943-9f390c5c98c6",
+      "label": "Anything else noticeable",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "44085697-ac56-4715-9bed-c58b9f3d4d1e",
+      "label": "Signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "11344ad3-ca3c-4a8e-b027-a62e2f5d6549",
+      "label": "Signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9::1d850399-40ad-4972-ac1e-cdada9ff973c",
+      "parentItemId": "aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9",
+      "partId": "1d850399-40ad-4972-ac1e-cdada9ff973c",
+      "label": "Heat pump location outdoors: Location, showing some of the surroundings",
+      "type": "Image",
+      "value": ["06_heat_pump_outdoor_spot_driveway.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9::1d850399-40ad-4972-ac1e-cdada9ff973c",
+          "photoId": "06_heat_pump_outdoor_spot_driveway",
+          "file": "06_heat_pump_outdoor_spot_driveway.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor driveway and gravel yard area next to the garage with ground markings indicating planned heat pump location."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-06_heat_pump_outdoor_spot_driveway-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9::1d850399-40ad-4972-ac1e-cdada9ff973c"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "5dd345d5-89fc-4db5-a60c-31599a7fdf5c::401c890e-5d90-461d-98ee-d9b7073abbb9",
+      "parentItemId": "5dd345d5-89fc-4db5-a60c-31599a7fdf5c",
+      "partId": "401c890e-5d90-461d-98ee-d9b7073abbb9",
+      "label": "Wall penetration, outside: Wall penetration, outside",
+      "type": "Image",
+      "value": ["06_heat_pump_outdoor_spot_driveway.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-5dd345d5-89fc-4db5-a60c-31599a7fdf5c::401c890e-5d90-461d-98ee-d9b7073abbb9",
+          "photoId": "06_heat_pump_outdoor_spot_driveway",
+          "file": "06_heat_pump_outdoor_spot_driveway.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor driveway and gravel yard area next to the garage with ground markings indicating planned heat pump location."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-06_heat_pump_outdoor_spot_driveway-5dd345d5-89fc-4db5-a60c-31599a7fdf5c::401c890e-5d90-461d-98ee-d9b7073abbb9"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "a2aa5384-bca5-49f5-8528-3055955fa440",
+      "label": "How far is the heat pump's location from neighbouring buildings?",
+      "type": "Radio",
+      "value": ["5-10 m"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-31-a2aa5384-bca5-49f5-8528-3055955fa440",
+          "segmentId": "seg-31",
+          "segmentIndex": 30,
+          "speaker": "Berater",
+          "timestamp": "216.9",
+          "quote": "five to ten metres",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-31-a2aa5384-bca5-49f5-8528-3055955fa440"],
+      "note": "Belegt durch wörtliches Zitat („five to ten metres“).",
+      "humanEdited": false,
+      "selectedPartIds": ["47566c1b-17c6-4817-9bdc-70113588cc01"]
+    },
+    {
+      "id": "ba7ef50f-a44a-41ce-8ed4-09bac0bfbce0",
+      "label": "More information about the outdoor area",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "a49dbd1c-c3b1-4a27-a88f-fb47e616b0e3",
+      "label": "Consultant's signature",
+      "type": "Signature",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Unterschriften werden niemals automatisch durch KI gesetzt.",
+      "humanEdited": false
+    },
+    {
+      "id": "0cd22119-acce-4175-841a-9a01997a0500",
+      "label": "General customer data",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "04111cdb-40ae-4417-a193-33ded8e28e7d",
+      "label": "Customer's date of birth",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "5b22bc4f-0c46-4db2-acca-80a4c1ad48a5",
+      "label": "Option for reduced grid fees (§ 14a EnWG)",
+      "type": "Radio",
+      "value": ["Module 1"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-26-5b22bc4f-0c46-4db2-acca-80a4c1ad48a5",
+          "segmentId": "seg-26",
+          "segmentIndex": 25,
+          "speaker": "Berater",
+          "timestamp": "175.5",
+          "quote": "Module 1",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-26-5b22bc4f-0c46-4db2-acca-80a4c1ad48a5"],
+      "note": "Belegt durch wörtliches Zitat („Module 1“).",
+      "humanEdited": false,
+      "selectedPartIds": ["38985898-169d-44b2-8b58-20e571e8765e"]
+    },
+    {
+      "id": "f44ea8c2-194d-4f0a-acb8-e9c93513b6d4",
+      "label": "Connection to the control box",
+      "type": "Radio",
+      "value": ["EEBUS (digital)"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-26-f44ea8c2-194d-4f0a-acb8-e9c93513b6d4",
+          "segmentId": "seg-26",
+          "segmentIndex": 25,
+          "speaker": "Berater",
+          "timestamp": "175.5",
+          "quote": "digital EEBUS control",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-26-f44ea8c2-194d-4f0a-acb8-e9c93513b6d4"],
+      "note": "Belegt durch wörtliches Zitat („digital EEBUS control“).",
+      "humanEdited": false,
+      "selectedPartIds": ["a2bdbdd8-31aa-43d3-9d95-1c9412c535f2"]
+    },
+    {
+      "id": "0c08e347-ba0f-481b-875a-622e45450818",
+      "label": "Existing PV system (incl. balcony solar)",
+      "type": "Radio",
+      "value": ["No"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-01_roof_south_pantile-0c08e347-ba0f-481b-875a-622e45450818",
+          "photoId": "01_roof_south_pantile",
+          "file": "01_roof_south_pantile.jpg",
+          "box_2d": [58, 169, 532, 915],
+          "observation": "01_roof_south_pantile.jpg — No existing PV panels visible on the roof."
+        }
+      ],
+      "evidenceIds": ["ev-photo-01_roof_south_pantile-0c08e347-ba0f-481b-875a-622e45450818"],
+      "note": "No existing PV panels visible on the roof.",
+      "humanEdited": false,
+      "selectedPartIds": ["92e943e4-8bda-4f45-8e41-292590318975"]
+    },
+    {
+      "id": "f730f804-c238-4e42-aa2e-a58745297225",
+      "label": "Details of the existing system (kWp, inverter type, year installed)",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "9b4a7f2b-882a-49b8-a213-734b40c58089",
+      "label": "Meter information",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "02312763-1094-45f4-89a8-7df62a843f2e",
+      "label": "Meter number",
+      "type": "Freetext",
+      "value": ["74829103"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-24-02312763-1094-45f4-89a8-7df62a843f2e",
+          "segmentId": "seg-24",
+          "segmentIndex": 23,
+          "speaker": "Berater",
+          "timestamp": "153.4",
+          "quote": "74829103",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-24-02312763-1094-45f4-89a8-7df62a843f2e"],
+      "note": "Belegt durch wörtliches Zitat („74829103“).",
+      "humanEdited": false
+    },
+    {
+      "id": "28e68255-1c6f-4cec-93a1-f13444060f26",
+      "label": "Meter location",
+      "type": "Freetext",
+      "value": ["hallway"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-20-28e68255-1c6f-4cec-93a1-f13444060f26",
+          "segmentId": "seg-20",
+          "segmentIndex": 19,
+          "speaker": "Berater",
+          "timestamp": "115.8",
+          "quote": "hallway",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-20-28e68255-1c6f-4cec-93a1-f13444060f26"],
+      "note": "Belegt durch wörtliches Zitat („hallway“).",
+      "humanEdited": false
+    },
+    {
+      "id": "4e92c68d-178d-421d-bfe0-e730784e6feb",
+      "label": "If meters are merged: both meter numbers",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "label": "Property type",
+      "type": "Radio",
+      "value": ["Single-family house"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-01_roof_south_pantile-95a7efc3-2acd-4307-a42a-d973f618f6bc",
+          "photoId": "01_roof_south_pantile",
+          "file": "01_roof_south_pantile.jpg",
+          "box_2d": [52, 90, 866, 920],
+          "observation": "01_roof_south_pantile.jpg — Single-family detached house structure."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-14-95a7efc3-2acd-4307-a42a-d973f618f6bc",
+          "segmentId": "seg-14",
+          "segmentIndex": 13,
+          "speaker": "Berater",
+          "timestamp": "80.1",
+          "quote": "single-family house",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-01_roof_south_pantile-95a7efc3-2acd-4307-a42a-d973f618f6bc",
+        "ev-tr-seg-14-95a7efc3-2acd-4307-a42a-d973f618f6bc"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["a26318e2-382e-40e9-a795-680e89ef7f04"]
+    },
+    {
+      "id": "bbb6898c-dffd-44d9-8e06-a42e5643d9de",
+      "label": "Meters need merging?",
+      "type": "Radio",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "c72e7218-9c14-4299-84a9-f85a80aee8dc",
+      "label": "Meter change needed?",
+      "type": "Radio",
+      "value": ["Yes"],
+      "status": "filled",
+      "confidence": 0.98,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
+          "photoId": "03_meter_cabinet_old_diazed_wood",
+          "file": "03_meter_cabinet_old_diazed_wood.jpg",
+          "box_2d": [398, 440, 729, 592],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Mechanical Ferraris meter installed from 1953 requires change for modern bidirectional smart meter."
+        },
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-24-c72e7218-9c14-4299-84a9-f85a80aee8dc",
+          "segmentId": "seg-24",
+          "segmentIndex": 23,
+          "speaker": "Berater",
+          "timestamp": "153.4",
+          "quote": "swap that for a digital two-way meter",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
+        "ev-tr-seg-24-c72e7218-9c14-4299-84a9-f85a80aee8dc"
+      ],
+      "note": "Übereinstimmend durch Foto und Gespräch belegt.",
+      "humanEdited": false,
+      "selectedPartIds": ["79565e30-ddba-4d23-8c30-919750cdd168"]
+    },
+    {
+      "id": "7d8b632d-b31f-43bc-a553-3d4cc6a8373a",
+      "label": "Planning documentation",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "2ad2c496-2915-4a9b-99fe-a4a36e7eb981",
+      "label": "Please take good photos and follow the instructions",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "2541a74d-d6fb-4c29-b866-1a159bdac688::99f5a523-c637-4204-a0f9-2b7cf5a1cb3f",
+      "parentItemId": "2541a74d-d6fb-4c29-b866-1a159bdac688",
+      "partId": "99f5a523-c637-4204-a0f9-2b7cf5a1cb3f",
+      "label": "Photo of meter 1.8.0 (readable meter number and reading): Meter 1.8.0 (readable meter number and reading)",
+      "type": "Image",
+      "value": ["03_meter_cabinet_old_diazed_wood.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-2541a74d-d6fb-4c29-b866-1a159bdac688::99f5a523-c637-4204-a0f9-2b7cf5a1cb3f",
+          "photoId": "03_meter_cabinet_old_diazed_wood",
+          "file": "03_meter_cabinet_old_diazed_wood.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-03_meter_cabinet_old_diazed_wood-2541a74d-d6fb-4c29-b866-1a159bdac688::99f5a523-c637-4204-a0f9-2b7cf5a1cb3f"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "05b94107-b12a-45c5-9682-a538d7f8a6e4::c7fb337b-54fe-4fa1-80a9-39bf2db2740b",
+      "parentItemId": "05b94107-b12a-45c5-9682-a538d7f8a6e4",
+      "partId": "c7fb337b-54fe-4fa1-80a9-39bf2db2740b",
+      "label": "Photo of meter 2.8.0 (readable meter number and reading): Meter 2.8.0",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287::d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0",
+      "parentItemId": "2dd18f63-5bfd-474b-81d0-f7a8f4ebc287",
+      "partId": "d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0",
+      "label": "Photo of the service connection box: Service connection box",
+      "type": "Image",
+      "value": ["04_hak_old_cast_iron_35a.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-04_hak_old_cast_iron_35a-2dd18f63-5bfd-474b-81d0-f7a8f4ebc287::d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0",
+          "photoId": "04_hak_old_cast_iron_35a",
+          "file": "04_hak_old_cast_iron_35a.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "04_hak_old_cast_iron_35a.jpg — Closed cast-iron service connection box labeled 3x 35A mounted on a white-painted brick wall."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-04_hak_old_cast_iron_35a-2dd18f63-5bfd-474b-81d0-f7a8f4ebc287::d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "c53e0089-f574-4d16-87e6-12e4046ac946::e5d8e8bc-9bca-4106-be3b-8424e5bce0f4",
+      "parentItemId": "c53e0089-f574-4d16-87e6-12e4046ac946",
+      "partId": "e5d8e8bc-9bca-4106-be3b-8424e5bce0f4",
+      "label": "Photo or file of the power of attorney: Power of attorney",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "148134d0-069e-402e-8098-3799af32c279",
+      "label": "Photo quality check",
+      "type": "Checkbox",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "ff94736e-8f53-46a4-b484-4981b0d814fc",
+      "label": "General customer data",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "6e3005da-1499-4a57-91de-79d6f15719b5",
+      "label": "Customer's date of birth",
+      "type": "Freetext",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "493519fa-c6eb-463f-bc3b-1585317f8716",
+      "label": "Option for reduced grid fees (§ 14a EnWG)",
+      "type": "Radio",
+      "value": ["Module 1"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-26-493519fa-c6eb-463f-bc3b-1585317f8716",
+          "segmentId": "seg-26",
+          "segmentIndex": 25,
+          "speaker": "Berater",
+          "timestamp": "175.5",
+          "quote": "Module 1",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-26-493519fa-c6eb-463f-bc3b-1585317f8716"],
+      "note": "Belegt durch wörtliches Zitat („Module 1“).",
+      "humanEdited": false,
+      "selectedPartIds": ["9e12a18f-4a87-439c-832d-68523f0de05f"]
+    },
+    {
+      "id": "562091a5-de37-4c4a-93a9-500f85b53a52",
+      "label": "Connection to the control box",
+      "type": "Radio",
+      "value": ["EEBUS (digital)"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-26-562091a5-de37-4c4a-93a9-500f85b53a52",
+          "segmentId": "seg-26",
+          "segmentIndex": 25,
+          "speaker": "Berater",
+          "timestamp": "175.5",
+          "quote": "digital EEBUS control",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-26-562091a5-de37-4c4a-93a9-500f85b53a52"],
+      "note": "Belegt durch wörtliches Zitat („digital EEBUS control“).",
+      "humanEdited": false,
+      "selectedPartIds": ["73415cdb-b550-4a6c-b08d-eb00c9551c05"]
+    },
+    {
+      "id": "a4976c54-3acf-4545-bdd5-340a898ace12",
+      "label": "Meter information",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "8d990f28-3dc4-43fc-9476-e34b06c5bb4f",
+      "label": "Meter number",
+      "type": "Freetext",
+      "value": ["74829103"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-24-8d990f28-3dc4-43fc-9476-e34b06c5bb4f",
+          "segmentId": "seg-24",
+          "segmentIndex": 23,
+          "speaker": "Berater",
+          "timestamp": "153.4",
+          "quote": "74829103",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-24-8d990f28-3dc4-43fc-9476-e34b06c5bb4f"],
+      "note": "Belegt durch wörtliches Zitat („74829103“).",
+      "humanEdited": false
+    },
+    {
+      "id": "56a5c6e3-8b48-4181-9015-1ba7b54b6282",
+      "label": "Meter location",
+      "type": "Freetext",
+      "value": ["hallway"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "transcript",
+          "id": "ev-tr-seg-20-56a5c6e3-8b48-4181-9015-1ba7b54b6282",
+          "segmentId": "seg-20",
+          "segmentIndex": 19,
+          "speaker": "Berater",
+          "timestamp": "115.8",
+          "quote": "hallway",
+          "verbatimVerified": true
+        }
+      ],
+      "evidenceIds": ["ev-tr-seg-20-56a5c6e3-8b48-4181-9015-1ba7b54b6282"],
+      "note": "Belegt durch wörtliches Zitat („hallway“).",
+      "humanEdited": false
+    },
+    {
+      "id": "3f99f655-a4fe-4fc8-87d0-411c9d5083c7",
+      "label": "Apply for a meter?",
+      "type": "Radio",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "03bf624b-ef18-4439-8973-f7f7cfefa634",
+      "label": "Planning documentation",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "1e1366bf-11d6-4a42-8936-7b01a40ae257",
+      "label": "Please take good photos and follow the instructions",
+      "type": "Title",
+      "value": [],
+      "status": "filled",
+      "confidence": 1,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "",
+      "humanEdited": false
+    },
+    {
+      "id": "8725cdfd-dd2a-4a6f-8de6-a927291132ab::c2cc9f8f-e808-45d9-aae5-762d7e284408",
+      "parentItemId": "8725cdfd-dd2a-4a6f-8de6-a927291132ab",
+      "partId": "c2cc9f8f-e808-45d9-aae5-762d7e284408",
+      "label": "Photo of meter 1.8.0 (readable meter number and reading): Meter 1.8.0 (readable meter number and reading)",
+      "type": "Image",
+      "value": ["03_meter_cabinet_old_diazed_wood.jpg"],
+      "status": "filled",
+      "confidence": 0.95,
+      "evidence": [
+        {
+          "type": "photo",
+          "id": "ev-photo-03_meter_cabinet_old_diazed_wood-8725cdfd-dd2a-4a6f-8de6-a927291132ab::c2cc9f8f-e808-45d9-aae5-762d7e284408",
+          "photoId": "03_meter_cabinet_old_diazed_wood",
+          "file": "03_meter_cabinet_old_diazed_wood.jpg",
+          "box_2d": [60, 60, 940, 940],
+          "observation": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display."
+        }
+      ],
+      "evidenceIds": [
+        "ev-photo-03_meter_cabinet_old_diazed_wood-8725cdfd-dd2a-4a6f-8de6-a927291132ab::c2cc9f8f-e808-45d9-aae5-762d7e284408"
+      ],
+      "note": "1 geprüfte Aufnahme(n) zugeordnet.",
+      "humanEdited": false
+    },
+    {
+      "id": "ddae4772-80e2-452f-b0a7-d32d8fc084e9::90b82921-6619-43ba-a147-0b9f91d87485",
+      "parentItemId": "ddae4772-80e2-452f-b0a7-d32d8fc084e9",
+      "partId": "90b82921-6619-43ba-a147-0b9f91d87485",
+      "label": "Photo or file of the power of attorney: Power of attorney",
+      "type": "Image",
+      "value": [],
+      "status": "missing",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Pflichtfoto fehlt — vor Abfahrt aufnehmen oder beim Kunden anfragen.",
+      "humanEdited": false
+    },
+    {
+      "id": "025b3032-678d-4113-828c-ac733e37f1cf",
+      "label": "Photo quality check",
+      "type": "Checkbox",
+      "value": [],
+      "status": "needs_human",
+      "confidence": 0,
+      "evidence": [],
+      "evidenceIds": [],
+      "note": "Nicht vor Ort erfasst — bei Bedarf durch Fachperson nachtragen.",
+      "humanEdited": false
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-tr-seg-6-6c27d96c-a094-4a04-a792-66b929c22029",
+      "type": "transcript",
+      "segmentId": "seg-6",
+      "segmentIndex": 5,
+      "label": "Berater · 31.2",
+      "timestamp": "31.2",
+      "excerpt": "Seven to ten kilowatt peak",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-8-b5e75f13-f2fc-4213-8877-e749616d3f8e",
+      "type": "transcript",
+      "segmentId": "seg-8",
+      "segmentIndex": 7,
+      "label": "Berater · 41.5",
+      "timestamp": "41.5",
+      "excerpt": "Yes, we definitely want smart energy management",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-10-9e6950c6-70b7-4121-acb7-f4a348826585",
+      "type": "transcript",
+      "segmentId": "seg-10",
+      "segmentIndex": 9,
+      "label": "Berater · 55.3",
+      "timestamp": "55.3",
+      "excerpt": "As soon as possible",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-12-b9ff8b42-c19f-4c29-977e-0a5eaaf41984",
+      "type": "transcript",
+      "segmentId": "seg-12",
+      "segmentIndex": 11,
+      "label": "Berater · 66.4",
+      "timestamp": "66.4",
+      "excerpt": "Yes, a local electrician gave us a rough quote last week",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-8-3a610b58-00e9-4a9f-8250-dfde30075803",
+      "type": "transcript",
+      "segmentId": "seg-8",
+      "segmentIndex": 7,
+      "label": "Berater · 41.5",
+      "timestamp": "41.5",
+      "excerpt": "11 kilowatt wallbox for our new electric car",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-14-e38f2040-5ad2-462f-8bc6-6a44b1dc9762",
+      "type": "transcript",
+      "segmentId": "seg-14",
+      "segmentIndex": 13,
+      "label": "Berater · 80.1",
+      "timestamp": "80.1",
+      "excerpt": "No, not under heritage protection",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-15-f2e029d6-2700-460b-b79b-1c1789c52e39",
+      "type": "transcript",
+      "segmentId": "seg-15",
+      "segmentIndex": 14,
+      "label": "Berater · 85.6",
+      "timestamp": "85.6",
+      "excerpt": "We are the owners and it's our primary residence",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-17-bd6aa2b7-d067-4bd8-8f8b-f002d9411e13",
+      "type": "transcript",
+      "segmentId": "seg-17",
+      "segmentIndex": 16,
+      "label": "Berater · 98.4",
+      "timestamp": "98.4",
+      "excerpt": "Yes, scaffolding can easily stand on the paved driveway along the south wall",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-01_roof_south_pantile-b3d365c5-3e1b-44f1-a790-d3f8cb089a81::806a352f-7026-44bc-9101-d8dc8f9bd449",
+      "type": "photo",
+      "photoId": "01_roof_south_pantile",
+      "file": "01_roof_south_pantile.jpg",
+      "label": "01_roof_south_pantile.jpg — External view of the house showing the red tiled pitched roof and ground area suitable for scaffolding.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-tr-seg-14-c492d8da-7a50-4054-b0ee-6a3420847abf",
+      "type": "transcript",
+      "segmentId": "seg-14",
+      "segmentIndex": 13,
+      "label": "Berater · 80.1",
+      "timestamp": "80.1",
+      "excerpt": "Built in 1968 as a single-family house",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-01_roof_south_pantile-1aa2942f-cf3c-4dbc-bd41-354d75390a11::842e9534-7f80-452a-b4af-4f8159b44e9a",
+      "type": "photo",
+      "photoId": "01_roof_south_pantile",
+      "file": "01_roof_south_pantile.jpg",
+      "label": "01_roof_south_pantile.jpg — External view of the house showing the red tiled pitched roof and ground area suitable for scaffolding.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-tr-seg-18-faf31360-166e-49e0-b2e1-0448c2138fc5",
+      "type": "transcript",
+      "segmentId": "seg-18",
+      "segmentIndex": 17,
+      "label": "Berater · 104.5",
+      "timestamp": "104.5",
+      "excerpt": "thirty-eight degrees",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-02_roof_tile_closeup_pantile-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "type": "photo",
+      "photoId": "02_roof_tile_closeup_pantile",
+      "file": "02_roof_tile_closeup_pantile.jpg",
+      "label": "02_roof_tile_closeup_pantile.jpg — Interlocking clay pantiles (Hohlpfanne/Pfalzziegel/Pantile with S-profile curve).",
+      "box_2d": [0, 0, 1000, 960]
+    },
+    {
+      "id": "ev-tr-seg-19-d9a11fbf-48f0-41ce-a06a-4ff3ad12a64b",
+      "type": "transcript",
+      "segmentId": "seg-19",
+      "segmentIndex": 18,
+      "label": "Berater · 109.1",
+      "timestamp": "109.1",
+      "excerpt": "red clay pantiles",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-02_roof_tile_closeup_pantile-8386b490-4831-4fd2-b8b1-2b2029872d15::a21f5534-2048-4635-9a47-4786677b58da",
+      "type": "photo",
+      "photoId": "02_roof_tile_closeup_pantile",
+      "file": "02_roof_tile_closeup_pantile.jpg",
+      "label": "02_roof_tile_closeup_pantile.jpg — Close-up perspective of the interlocking clay roof tiles along the roof surface.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9b1143a1-f60c-4c6a-8344-c20a9f6817ee::fc1b7bf0-dd6a-4ac6-9c5e-d78966699ce5",
+      "type": "photo",
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "file": "03_meter_cabinet_old_diazed_wood.jpg",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "type": "photo",
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "file": "03_meter_cabinet_old_diazed_wood.jpg",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Extremely old wooden meter recess with screw DIAZED fuses and antique Ferraris meter, clearly requiring replacement to meet current TAB/VDE standards.",
+      "box_2d": [108, 203, 893, 725]
+    },
+    {
+      "id": "ev-tr-seg-23-9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "type": "transcript",
+      "segmentId": "seg-23",
+      "segmentIndex": 22,
+      "label": "Berater · 141.6",
+      "timestamp": "141.6",
+      "excerpt": "It definitely needs a complete replacement",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-05_heating_oil_boiler_basement-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+      "type": "photo",
+      "photoId": "05_heating_oil_boiler_basement",
+      "file": "05_heating_oil_boiler_basement.jpg",
+      "label": "05_heating_oil_boiler_basement.jpg — Buderus domestic hot water storage tank (blue vertical cylinder) next to heating boiler.",
+      "box_2d": [121, 735, 802, 936]
+    },
+    {
+      "id": "ev-tr-seg-27-b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a",
+      "type": "transcript",
+      "segmentId": "seg-27",
+      "segmentIndex": 26,
+      "label": "Berater · 185",
+      "timestamp": "185",
+      "excerpt": "160-litre hot water storage tank",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-01_roof_south_pantile-1de0a7b5-efbc-484b-8b99-b7894753754a",
+      "type": "photo",
+      "photoId": "01_roof_south_pantile",
+      "file": "01_roof_south_pantile.jpg",
+      "label": "01_roof_south_pantile.jpg — Roof surface has only a skylight window and step brackets, no solar thermal collectors present.",
+      "box_2d": [58, 169, 532, 915]
+    },
+    {
+      "id": "ev-tr-seg-28-1de0a7b5-efbc-484b-8b99-b7894753754a",
+      "type": "transcript",
+      "segmentId": "seg-28",
+      "segmentIndex": 27,
+      "label": "Berater · 194.2",
+      "timestamp": "194.2",
+      "excerpt": "No solar thermal system",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-27-aeea755f-d220-41f8-9175-f22d35fbc349",
+      "type": "transcript",
+      "segmentId": "seg-27",
+      "segmentIndex": 26,
+      "label": "Berater · 185",
+      "timestamp": "185",
+      "excerpt": "the oil boiler heats that 160-litre hot water storage tank next to it",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-05_heating_oil_boiler_basement-1c1070c9-1532-4fcd-bc3c-a12f0ea383b0::a154952f-5a94-4b6b-b528-904b8e5683f7",
+      "type": "photo",
+      "photoId": "05_heating_oil_boiler_basement",
+      "file": "05_heating_oil_boiler_basement.jpg",
+      "label": "05_heating_oil_boiler_basement.jpg — Basement utility room showing an existing Buderus oil heating boiler and hot water storage tank.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-tr-seg-29-4de79312-09c1-4786-af04-56ff91d32a12",
+      "type": "transcript",
+      "segmentId": "seg-29",
+      "segmentIndex": 28,
+      "label": "Berater · 198.7",
+      "timestamp": "198.7",
+      "excerpt": "eighty-two centimetres wide and one ninety-eight high",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-05_heating_oil_boiler_basement-7715652d-e2de-475b-9653-781ce74620f3::30ec4aa4-f3d4-4958-adc6-c342358069c9",
+      "type": "photo",
+      "photoId": "05_heating_oil_boiler_basement",
+      "file": "05_heating_oil_boiler_basement.jpg",
+      "label": "05_heating_oil_boiler_basement.jpg — Basement utility room showing an existing Buderus oil heating boiler and hot water storage tank.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9::1d850399-40ad-4972-ac1e-cdada9ff973c",
+      "type": "photo",
+      "photoId": "06_heat_pump_outdoor_spot_driveway",
+      "file": "06_heat_pump_outdoor_spot_driveway.jpg",
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor driveway and gravel yard area next to the garage with ground markings indicating planned heat pump location.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-photo-06_heat_pump_outdoor_spot_driveway-5dd345d5-89fc-4db5-a60c-31599a7fdf5c::401c890e-5d90-461d-98ee-d9b7073abbb9",
+      "type": "photo",
+      "photoId": "06_heat_pump_outdoor_spot_driveway",
+      "file": "06_heat_pump_outdoor_spot_driveway.jpg",
+      "label": "06_heat_pump_outdoor_spot_driveway.jpg — Outdoor driveway and gravel yard area next to the garage with ground markings indicating planned heat pump location.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-tr-seg-31-a2aa5384-bca5-49f5-8528-3055955fa440",
+      "type": "transcript",
+      "segmentId": "seg-31",
+      "segmentIndex": 30,
+      "label": "Berater · 216.9",
+      "timestamp": "216.9",
+      "excerpt": "five to ten metres",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-26-5b22bc4f-0c46-4db2-acca-80a4c1ad48a5",
+      "type": "transcript",
+      "segmentId": "seg-26",
+      "segmentIndex": 25,
+      "label": "Berater · 175.5",
+      "timestamp": "175.5",
+      "excerpt": "Module 1",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-26-f44ea8c2-194d-4f0a-acb8-e9c93513b6d4",
+      "type": "transcript",
+      "segmentId": "seg-26",
+      "segmentIndex": 25,
+      "label": "Berater · 175.5",
+      "timestamp": "175.5",
+      "excerpt": "digital EEBUS control",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-01_roof_south_pantile-0c08e347-ba0f-481b-875a-622e45450818",
+      "type": "photo",
+      "photoId": "01_roof_south_pantile",
+      "file": "01_roof_south_pantile.jpg",
+      "label": "01_roof_south_pantile.jpg — No existing PV panels visible on the roof.",
+      "box_2d": [58, 169, 532, 915]
+    },
+    {
+      "id": "ev-tr-seg-24-02312763-1094-45f4-89a8-7df62a843f2e",
+      "type": "transcript",
+      "segmentId": "seg-24",
+      "segmentIndex": 23,
+      "label": "Berater · 153.4",
+      "timestamp": "153.4",
+      "excerpt": "74829103",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-20-28e68255-1c6f-4cec-93a1-f13444060f26",
+      "type": "transcript",
+      "segmentId": "seg-20",
+      "segmentIndex": 19,
+      "label": "Berater · 115.8",
+      "timestamp": "115.8",
+      "excerpt": "hallway",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-01_roof_south_pantile-95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "type": "photo",
+      "photoId": "01_roof_south_pantile",
+      "file": "01_roof_south_pantile.jpg",
+      "label": "01_roof_south_pantile.jpg — Single-family detached house structure.",
+      "box_2d": [52, 90, 866, 920]
+    },
+    {
+      "id": "ev-tr-seg-14-95a7efc3-2acd-4307-a42a-d973f618f6bc",
+      "type": "transcript",
+      "segmentId": "seg-14",
+      "segmentIndex": 13,
+      "label": "Berater · 80.1",
+      "timestamp": "80.1",
+      "excerpt": "single-family house",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-c72e7218-9c14-4299-84a9-f85a80aee8dc",
+      "type": "photo",
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "file": "03_meter_cabinet_old_diazed_wood.jpg",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Mechanical Ferraris meter installed from 1953 requires change for modern bidirectional smart meter.",
+      "box_2d": [398, 440, 729, 592]
+    },
+    {
+      "id": "ev-tr-seg-24-c72e7218-9c14-4299-84a9-f85a80aee8dc",
+      "type": "transcript",
+      "segmentId": "seg-24",
+      "segmentIndex": 23,
+      "label": "Berater · 153.4",
+      "timestamp": "153.4",
+      "excerpt": "swap that for a digital two-way meter",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-2541a74d-d6fb-4c29-b866-1a159bdac688::99f5a523-c637-4204-a0f9-2b7cf5a1cb3f",
+      "type": "photo",
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "file": "03_meter_cabinet_old_diazed_wood.jpg",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-photo-04_hak_old_cast_iron_35a-2dd18f63-5bfd-474b-81d0-f7a8f4ebc287::d9ccf6b2-9ec7-43bb-b41a-c7a26471bcd0",
+      "type": "photo",
+      "photoId": "04_hak_old_cast_iron_35a",
+      "file": "04_hak_old_cast_iron_35a.jpg",
+      "label": "04_hak_old_cast_iron_35a.jpg — Closed cast-iron service connection box labeled 3x 35A mounted on a white-painted brick wall.",
+      "box_2d": [60, 60, 940, 940]
+    },
+    {
+      "id": "ev-tr-seg-26-493519fa-c6eb-463f-bc3b-1585317f8716",
+      "type": "transcript",
+      "segmentId": "seg-26",
+      "segmentIndex": 25,
+      "label": "Berater · 175.5",
+      "timestamp": "175.5",
+      "excerpt": "Module 1",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-26-562091a5-de37-4c4a-93a9-500f85b53a52",
+      "type": "transcript",
+      "segmentId": "seg-26",
+      "segmentIndex": 25,
+      "label": "Berater · 175.5",
+      "timestamp": "175.5",
+      "excerpt": "digital EEBUS control",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-24-8d990f28-3dc4-43fc-9476-e34b06c5bb4f",
+      "type": "transcript",
+      "segmentId": "seg-24",
+      "segmentIndex": 23,
+      "label": "Berater · 153.4",
+      "timestamp": "153.4",
+      "excerpt": "74829103",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-tr-seg-20-56a5c6e3-8b48-4181-9015-1ba7b54b6282",
+      "type": "transcript",
+      "segmentId": "seg-20",
+      "segmentIndex": 19,
+      "label": "Berater · 115.8",
+      "timestamp": "115.8",
+      "excerpt": "hallway",
+      "verbatimVerified": true
+    },
+    {
+      "id": "ev-photo-03_meter_cabinet_old_diazed_wood-8725cdfd-dd2a-4a6f-8de6-a927291132ab::c2cc9f8f-e808-45d9-aae5-762d7e284408",
+      "type": "photo",
+      "photoId": "03_meter_cabinet_old_diazed_wood",
+      "file": "03_meter_cabinet_old_diazed_wood.jpg",
+      "label": "03_meter_cabinet_old_diazed_wood.jpg — Open wooden electrical meter box showing screw-in fuses and an analog electricity meter with readable display.",
+      "box_2d": [60, 60, 940, 940]
+    }
+  ],
+  "risks": [
+    {
+      "id": "risk-meter-cabinet",
+      "category": "meter_cabinet",
+      "severity": "high",
+      "title": "Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Altbestand)",
+      "explanation": "Alte Zählertafel ohne SLS-Schalter und Überspannungsschutz erkannt. Ohne Einplanung droht Baustopp am Montagetag.",
+      "costMinEur": 1500,
+      "costMaxEur": 3500,
+      "relatedItemId": "9e18fc3f-02f8-4064-bc94-9179ee9393de",
+      "citation": {
+        "normCode": "VDE-AR-N 4100",
+        "title": "Zählerplatz & Zählerschrank 2026: VDE-AR-N 4100 & Smart Meter",
+        "url": "https://dein-elektriker-info.de/zaehleranlage-zaehlerplatz",
+        "snippet": "- Bei Anmeldung einer PV-Anlage — der Netzbetreiber verlangt oft einen VDE-AR-N-4100-konformen Zählerplatz - Bei Wallbox über 11 kW — meist ist Modernisierung nötig - Bei Wärmepumpe mit eigenem Tarif — Zusatzzähler braucht Platz - Bei Ansch",
+        "source": "tavily-live"
+      }
+    }
+  ],
+  "totalRiskMinEur": 1500,
+  "totalRiskMaxEur": 3500,
+  "steps": [
+    {
+      "step": "1-photo-triage",
+      "mode": "live-gemini",
+      "durationMs": 5690,
+      "summary": "6 Fotos sortiert & geprüft (gemini-3.8-flash)"
+    },
+    {
+      "step": "2-photo-facts-box2d",
+      "mode": "live-gemini",
+      "durationMs": 8726,
+      "summary": "7 Bild-Beobachtungen mit box_2d extrahiert (gemini-3.8-flash)"
+    },
+    {
+      "step": "3-transcript-quotes",
+      "mode": "live-gemini",
+      "durationMs": 12655,
+      "summary": "27 Gesprächs-Aussagen extrahiert (gemini-3.8-flash)"
+    },
+    {
+      "step": "4-crosscheck-verifier",
+      "mode": "deterministic",
+      "durationMs": 1,
+      "summary": "39 belegt, 0 Konflikte, 15 offen, 10 needs_human"
+    },
+    {
+      "step": "5-euro-risk-radar",
+      "mode": "live-tavily",
+      "durationMs": 1406,
+      "summary": "1 Kostenrisiken erkannt (1500–3500 €)"
+    }
+  ],
+  "snapshot": {
+    "note": "Echte Antwort von POST /api/analyze (live-gemini), 28.11.2026. Für UI-Entwicklung und Plan B ohne Netz.",
+    "createdAt": "2026-11-28T16:35:00+01:00"
+  }
+}
