@@ -59,8 +59,9 @@ export function evaluateCapturedPhotoDecision(params: {
   localReport: PhotoQualityReport;
   liveResult: LiveFrameResponse | null;
   isOffline: boolean;
+  liveError?: string | null;
 }): PhotoCheckDecision {
-  const { slotLabel, localReport, liveResult, isOffline } = params;
+  const { slotLabel, localReport, liveResult, isOffline, liveError } = params;
 
   if (localReport.status === 'warn') {
     return {
@@ -72,13 +73,25 @@ export function evaluateCapturedPhotoDecision(params: {
     };
   }
 
-  if (isOffline || !liveResult || liveResult.mode === 'unavailable') {
+  if (isOffline) {
     return {
       status: 'pass',
-      headline: `Passt · ${slotLabel}`,
-      detail: 'Schärfe & Licht lokal ok · KI-Inhaltscheck folgt bei Verbindung',
+      headline: `Lokal ok · ${slotLabel}`,
+      detail: 'Schärfe & Licht lokal geprüft · KI-Inhaltscheck folgt online',
       source: 'offline-local',
       reasons: [],
+    };
+  }
+
+  if (!liveResult || liveResult.mode === 'unavailable') {
+    return {
+      status: 'reject',
+      headline: 'KI-Prüfung nicht erreichbar',
+      detail: liveError
+        ? `Motiv konnte nicht geprüft werden (${liveError}) — bitte erneut aufnehmen`
+        : 'Motiv konnte nicht durch die KI geprüft werden — bitte erneut aufnehmen',
+      source: 'live-ai',
+      reasons: ['ai_unavailable'],
     };
   }
 
