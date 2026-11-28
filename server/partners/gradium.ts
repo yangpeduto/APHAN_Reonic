@@ -11,8 +11,10 @@ import {
   normalizeAudioToSpeechWav,
   parseWavPcm,
   sniffContainer,
+  splitWavAtQuietPoints,
   type AudioLevel,
   type ContainerFormat,
+  type WavChunk,
 } from '../media.ts';
 import type {
   VoiceNoteResponse,
@@ -207,49 +209,114 @@ export function groupWordsIntoSegments(words: SttWord[]): SttSegment[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Gradium STT (REST `POST /api/speech/asr`, raw WAV body, NDJSON answer with word timestamps).
- * Measured 28.11.2026: about 0.4 s processing per second of audio, max. 3 parallel sessions on our plan.
- */
-export async function transcribeWavViaGradiumStt(
+/** Our Gradium plan allows 3 parallel STT sessions (HTTP 400 "Concurrency limit exceeded" above). */
+export const GRADIUM_MAX_PARALLEL_SESSIONS = 3;
+
+/** Lets at most `max` tasks run at once; the rest wait in order. */
+export function createLimiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    else active++;
+    try {
+      return await task();
+    } finally {
+      // Hand the slot straight to the next waiter, so nobody can slip in between.
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
+/** One limiter for the whole server: voice notes and video sound tracks share the 3 sessions. */
+const gradiumSession = createLimiter(GRADIUM_MAX_PARALLEL_SESSIONS);
+
+/** One Gradium STT request (REST `POST /api/speech/asr`, raw WAV body, NDJSON answer). */
+async function requestGradiumWords(
   wav: Buffer,
-  opts: { language?: SttLanguage; durationSeconds?: number } = {},
-): Promise<{ text: string; segments: SttSegment[] }> {
+  opts: { language?: SttLanguage; durationSeconds: number },
+): Promise<SttWord[]> {
   const cfg = getServerConfig();
   if (!cfg.gradiumKey) throw new Error('GRADIUM_NOT_CONFIGURED');
+  const apiKey = cfg.gradiumKey;
 
   const url = new URL('https://api.gradium.ai/api/speech/asr');
   url.searchParams.set(
     'json_config',
     JSON.stringify({ language: opts.language ?? 'de', delay_in_frames: 16 }),
   );
-  const timeoutMs = Math.min(100_000, 12_000 + Math.round((opts.durationSeconds ?? 30) * 700));
+  const timeoutMs = Math.min(100_000, 12_000 + Math.round(opts.durationSeconds * 700));
 
-  let lastError = 'Gradium STT failed';
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/wav', 'x-api-key': cfg.gradiumKey },
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
-      body: new Uint8Array(wav),
-    });
-    const body = await res.text();
-    if (!res.ok) {
-      lastError = `Gradium STT HTTP ${res.status}`;
-      // Our plan allows 3 parallel sessions: wait once, then let the caller fall back.
-      if (attempt === 0 && /concurrency/i.test(body)) {
-        await sleep(1500);
-        continue;
+  return gradiumSession(async () => {
+    let lastError = 'Gradium STT failed';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav', 'x-api-key': apiKey },
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        body: new Uint8Array(wav),
+      });
+      const body = await res.text();
+      if (!res.ok) {
+        lastError = `Gradium STT HTTP ${res.status}`;
+        // Sessions of another process on the same account: wait once, then let the caller fall back.
+        if (attempt === 0 && /concurrency/i.test(body)) {
+          await sleep(1500);
+          continue;
+        }
+        throw new Error(lastError);
       }
-      throw new Error(lastError);
+      const parsed = parseGradiumAsrNdjson(body);
+      if (parsed.error) throw new Error(`Gradium STT stream error: ${parsed.error}`);
+      return parsed.words;
     }
-    const parsed = parseGradiumAsrNdjson(body);
-    if (parsed.error) throw new Error(`Gradium STT stream error: ${parsed.error}`);
-    const segments = groupWordsIntoSegments(parsed.words);
-    return { text: segments.map((s) => s.text).join(' '), segments };
-  }
-  throw new Error(lastError);
+    throw new Error(lastError);
+  });
+}
+
+/**
+ * Transcribes audio piece by piece in parallel and puts the words back on one time line.
+ * `requestWords` returns words with times relative to its own piece. If one piece fails,
+ * the whole transcription fails (no transcript with a hole in the middle).
+ */
+export async function transcribeChunksInParallel(
+  chunks: WavChunk[],
+  requestWords: (chunk: WavChunk) => Promise<SttWord[]>,
+): Promise<{ text: string; segments: SttSegment[] }> {
+  const perChunk = await Promise.all(
+    chunks.map(async (chunk) =>
+      (await requestWords(chunk)).map((w) => ({
+        text: w.text,
+        startSeconds: w.startSeconds + chunk.offsetSeconds,
+        endSeconds: w.endSeconds + chunk.offsetSeconds,
+      })),
+    ),
+  );
+  const segments = groupWordsIntoSegments(perChunk.flat());
+  return { text: segments.map((s) => s.text).join(' '), segments };
+}
+
+/**
+ * Gradium STT with word timestamps. Measured 28.11.2026: one request needs about 1 s + 0.36 s per
+ * second of audio, so audio from 24 s on is cut at pauses into up to 3 pieces that run in parallel.
+ */
+export async function transcribeWavViaGradiumStt(
+  wav: Buffer,
+  opts: { language?: SttLanguage; durationSeconds?: number } = {},
+): Promise<{ text: string; segments: SttSegment[] }> {
+  const info = parseWavPcm(wav);
+  const chunks: WavChunk[] = info
+    ? splitWavAtQuietPoints(wav, info)
+    : [{ wav, offsetSeconds: 0, durationSeconds: opts.durationSeconds ?? 30 }];
+  return transcribeChunksInParallel(chunks, (chunk) =>
+    requestGradiumWords(chunk.wav, {
+      language: opts.language,
+      durationSeconds: chunk.durationSeconds,
+    }),
+  );
 }
 
 const NON_SPEECH_ONLY =
