@@ -487,3 +487,39 @@ export async function runEvalViaServer(): Promise<EvalBenchmarkReport> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as EvalBenchmarkReport;
 }
+
+export type ServerAnalyticsSummary = {
+  configured: boolean;
+  visits: {
+    totalRuns: number;
+    totalFilled: number;
+    totalConflicts: number;
+    totalMissing: number;
+    totalNeedsHuman: number;
+    avgRiskMinEur: number;
+    avgRiskMaxEur: number;
+    totalRiskMinEur: number;
+    totalRiskMaxEur: number;
+  };
+  bySchemaMode: {
+    schemaId: string;
+    mode: string;
+    runs: number;
+    avgFilled: number;
+    avgConflicts: number;
+    avgRiskMaxEur: number;
+  }[];
+  evals: {
+    totalRuns: number;
+    avgAccuracy: number;
+    avgConflictRecall: number;
+    avgHallucinationRate: number;
+    latestAccuracy: number | null;
+  };
+};
+
+export async function fetchAnalyticsSummaryViaServer(): Promise<ServerAnalyticsSummary> {
+  const res = await fetch('/api/analytics/summary');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ServerAnalyticsSummary;
+}

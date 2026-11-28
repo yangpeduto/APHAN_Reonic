@@ -149,6 +149,7 @@ type PendingRisk = {
   explanation: string;
   costMinEur: number;
   costMaxEur: number;
+  costBasis: 'vz-rlp-2026-median' | 'dach-guideline' | 'baseline';
   relatedItemId?: string;
   normTopic: NormTopic;
 };
@@ -223,12 +224,12 @@ export async function buildEuroRiskRadar(params: {
       return t === 'no' || t === 'nein';
     });
 
-  // 1. Outdated meter cabinet -> MC_FULL_REPLACEMENT_MANDATORY (2,500–4,500 €)
+  // 1. Outdated meter cabinet -> MC_FULL_REPLACEMENT_MANDATORY
+  // Anchor: Verbraucherzentrale Rheinland-Pfalz (2026, n=160 heat-pump offers): median 2,966 EUR.
   const meterItem = findItem(
     (id, label, it) =>
       it.type === 'Radio' &&
-      (id === '9e18fc3f-02f8-4064-bc94-9179ee9393de' ||
-        id === 'meter_cabinet_replacement' ||
+      (id === 'meter_cabinet_replacement' ||
         (label.includes('meter cabinet') && label.includes('replace')) ||
         (label.includes('zählerschrank') && label.includes('ersetz'))),
   );
@@ -244,27 +245,34 @@ export async function buildEuroRiskRadar(params: {
       category: 'meter_cabinet',
       title: 'Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Holztafel)',
       explanation:
-        'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen.',
+        'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen (Orientierungsspanne auf Basis VZ RLP 2026: Median 2.966 € aus 160 WP-Angeboten; pro Betrieb konfigurierbar).',
       costMinEur: 2500,
       costMaxEur: 4500,
+      costBasis: 'vz-rlp-2026-median',
       relatedItemId: meterItem?.id ?? 'meter_cabinet_replacement',
       normTopic: 'meter_cabinet',
     });
   }
 
-  // 2. Main fuse / HAK bottleneck for Heat Pump + Wallbox + PV -> MAIN_FUSE_BOTTLENECK_DIVERSITY (1,000–3,000 €)
+  // 2. Main fuse / HAK bottleneck for Heat Pump + Wallbox + PV -> MAIN_FUSE_BOTTLENECK_DIVERSITY
   const mainFuseItem = findItem(
-    (id, label) => id === 'main_fuse_rating' || label.includes('hauptsicherung'),
+    (id, label) =>
+      id === 'main_fuse_rating' || label.includes('hauptsicherung') || label.includes('main fuse'),
   );
-  const enwgItem = findItem(
-    (id, label) => id === '5b22bc4f-0c46-4db2-acca-80a4c1ad48a5' || label.includes('14a enwg'),
-  );
+  const enwgItem = findItem((_id, label) => label.includes('14a enwg'));
   const wishesItem = findItem(
     (id, label) =>
-      id === '3a610b58-00e9-4a9f-8250-dfde30075803' ||
       id === 'desired_charging_power' ||
       label.includes('customer wishes') ||
       label.includes('ladeleistung'),
+  );
+  const hakPhotoItemForLink = findItem(
+    (id, label, it) =>
+      it.type === 'Image' &&
+      (id === 'photo_house_connection_box' ||
+        label.includes('service connection box') ||
+        label.includes('house connection box') ||
+        label.includes('hausanschlusskasten')),
   );
 
   const hasSmallHakFuse =
@@ -304,28 +312,27 @@ export async function buildEuroRiskRadar(params: {
       category: 'main_fuse_bottleneck',
       title: 'Hausanschluss / Hauptsicherung (3x 35A) zu knapp für Wärmepumpe + Wallbox',
       explanation:
-        'Alter HAK mit 3x 35A ist für gleichzeitigen Dauerstrombetrieb (> 32 A) von Wärmepumpe + 11-kW-Wallbox + PV ein Engpass. Dynamisches §-14a-EnWG-Lastmanagement (EMS/EEBUS) und VNB-Leistungserhöhung auf 63 A einplanen.',
+        'Alter HAK mit 3x 35A ist für gleichzeitigen Dauerstrombetrieb (> 32 A) von Wärmepumpe + 11-kW-Wallbox + PV ein Engpass. Dynamisches §-14a-EnWG-Lastmanagement (EMS/EEBUS) und VNB-Leistungserhöhung auf 63 A einplanen (DACH-Richtwert, betriebsabhängig konfigurierbar).',
       costMinEur: 1000,
       costMaxEur: 3000,
-      relatedItemId: enwgItem?.id ?? mainFuseItem?.id ?? '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287',
+      costBasis: 'dach-guideline',
+      relatedItemId: enwgItem?.id ?? mainFuseItem?.id ?? hakPhotoItemForLink?.id,
       normTopic: 'main_fuse_diversity',
     });
   }
 
-  // 3. Corrugated fibre cement / Asbestos roof -> ASBESTOS_SUSPECT (2,400–6,500 €)
+  // 3. Corrugated fibre cement / Asbestos roof -> ASBESTOS_SUSPECT
   const roofItem = findItem(
     (id, label, it) =>
       it.type === 'Radio' &&
-      (id === 'd9a11fbf-48f0-41ce-a06a-4ff3ad12a64b' ||
-        id === 'roof_tile_type' ||
+      (id === 'roof_tile_type' ||
         label === 'tile type' ||
+        label.includes('roof tile') ||
         label.includes('roof covering') ||
         label.includes('dacheindeckung')),
   );
-  const buildingInfoItem = findItem(
-    (id, label) =>
-      id === 'c492d8da-7a50-4054-b0ee-6a3420847abf' ||
-      label.includes('more information about the building'),
+  const buildingInfoItem = findItem((_id, label) =>
+    label.includes('more information about the building'),
   );
   const hasAsbestosKeyword = (s: string) =>
     s.includes('wellfaser') ||
@@ -351,22 +358,22 @@ export async function buildEuroRiskRadar(params: {
       category: 'asbestos_roof',
       title: 'Asbestverdacht Wellfaserzementdach — Montageverbot vor Freigabe',
       explanation:
-        'Verwitterte Wellfaserzementplatten (Eternit-Verdacht vor 1993) erkannt. Nach GefStoffV / TRGS 519 gilt Überdeckungs- und Bohrverbot — Laborprobe und zertifizierte Dachsanierung vor PV-Montage zwingend.',
+        'Verwitterte Wellfaserzementplatten (Eternit-Verdacht vor 1993) erkannt. Nach GefStoffV / TRGS 519 gilt Überdeckungs- und Bohrverbot — Laborprobe und zertifizierte Dachsanierung vor PV-Montage zwingend (DACH-Richtwert, stark dachflächenabhängig).',
       costMinEur: 2400,
       costMaxEur: 6500,
+      costBasis: 'dach-guideline',
       relatedItemId: roofItem?.id ?? 'roof_tile_type',
       normTopic: 'asbestos',
     });
   }
 
-  // 4. Blocked / complex scaffolding -> SCAFFOLDING_COMPLEX (1,200–2,500 €)
+  // 4. Blocked / complex scaffolding -> SCAFFOLDING_COMPLEX
   const scaffoldingItem = findItem(
     (id, label, it) =>
       it.type === 'Radio' &&
-      (id === 'bd6aa2b7-d067-4bd8-8f8b-f002d9411e13' ||
-        id === 'scaffolding_possible' ||
+      (id === 'scaffolding_possible' ||
         label.includes('can scaffolding be put up') ||
-        (label.includes('gerüst') && label.includes('stellbar'))),
+        (label.includes('gerüst') && (label.includes('stellbar') || label.includes('gestellt')))),
   );
   if (
     hazardSet.has('scaffolding_blocked_conservatory') ||
@@ -379,30 +386,24 @@ export async function buildEuroRiskRadar(params: {
       category: 'scaffolding',
       title: 'Standardgerüst blockiert (Wintergarten / Hindernis) — Sondergerüst nötig',
       explanation:
-        'Kein regulärer Gerüstaufbau an der Traufseite möglich (z. B. Glas-Wintergarten direkt unter der Traufe). Überbrückungs-/Sondergerüst vorab einkalkulieren.',
+        'Kein regulärer Gerüstaufbau an der Traufseite möglich (z. B. Glas-Wintergarten direkt unter der Traufe). Überbrückungs-/Sondergerüst vorab einkalkulieren (DACH-Richtwert, betriebsabhängig konfigurierbar).',
       costMinEur: 1200,
       costMaxEur: 2500,
+      costBasis: 'dach-guideline',
       relatedItemId: scaffoldingItem?.id ?? 'scaffolding_possible',
       normTopic: 'scaffolding',
     });
   }
 
-  // 5. Missing HAK electrical evidence -> MISSING_ELECTRICAL_EVIDENCE (220–350 €)
-  const hakItem = findItem(
-    (id, label, it) =>
-      it.type === 'Image' &&
-      (id === '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287' ||
-        id === 'photo_house_connection_box' ||
-        label.includes('service connection box') ||
-        label.includes('house connection box') ||
-        label.includes('hausanschlusskasten')),
-  );
+  // 5. Missing HAK electrical evidence -> MISSING_ELECTRICAL_EVIDENCE
+  const hakItem = hakPhotoItemForLink;
   const meterPhotoItem = findItem(
     (id, label, it) =>
       it.type === 'Image' &&
-      (id === '9b1143a1-f60c-4c6a-8344-c20a9f6817ee' ||
-        id === 'photo_meter_cabinet' ||
-        label.includes('photos of the meter cabinet')),
+      (id === 'photo_meter_cabinet' ||
+        id === 'photos_meter_cabinet' ||
+        label.includes('photos of the meter cabinet') ||
+        label.includes('fotos vom zählerschrank')),
   );
   const hakExplicitlyBlockedOrRequired =
     Boolean(hakItem?.required) ||
@@ -424,15 +425,16 @@ export async function buildEuroRiskRadar(params: {
       category: 'missing_hak',
       title: 'Pflichtbeleg Hausanschlusskasten (HAK) fehlt — Zweitanfahrt vermeiden',
       explanation:
-        'Kein Foto vom Hausanschlusskasten vorhanden. Ohne HAK-Absicherung droht Rückfrage im Innendienst oder ~220 € Zweitanfahrt — direkt per 1-Klick-SMS beim Kunden anfordern (Plombe nicht öffnen).',
+        'Kein Foto vom Hausanschlusskasten vorhanden. Ohne HAK-Absicherung droht Rückfrage im Innendienst oder Zweitanfahrt — direkt per 1-Klick-SMS beim Kunden anfordern (Plombe nicht öffnen; Anfahrtskosten als DACH-Richtwert).',
       costMinEur: 220,
       costMaxEur: 350,
+      costBasis: 'dach-guideline',
       relatedItemId: hakItem.id,
       normTopic: 'hak_tab',
     });
   }
 
-  // 6. Blurry / unreadable photo quality -> POOR_PHOTO_QUALITY_BLURRY (180–320 €)
+  // 6. Blurry / unreadable photo quality -> POOR_PHOTO_QUALITY_BLURRY
   const blurryPhotos = photoTriage.filter(
     (t) =>
       !t.qualityPassed ||
@@ -440,7 +442,7 @@ export async function buildEuroRiskRadar(params: {
       t.qualityIssues.includes('too_dark'),
   );
   const qualityCheckItem = findItem(
-    (id, label) => id === '148134d0-069e-402e-8098-3799af32c279' || label === 'photo quality check',
+    (_id, label) => label === 'photo quality check' || label.includes('fotoqualität'),
   );
   if (
     blurryPhotos.length > 0 ||
@@ -454,18 +456,18 @@ export async function buildEuroRiskRadar(params: {
       category: 'photo_quality',
       title: `Foto-Qualität unzureichend (${names}) — keine Werte geraten`,
       explanation:
-        'Stark verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Betroffene Felder auf needs_human/missing gesetzt; Neuaufnahme anfordern.',
+        'Stark verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Betroffene Felder auf needs_human/missing gesetzt; Neuaufnahme anfordern (DACH-Richtwert für Nachbearbeitung/Zweitanfahrt).',
       costMinEur: 180,
       costMaxEur: 320,
+      costBasis: 'dach-guideline',
       relatedItemId: qualityCheckItem?.id ?? meterPhotoItem?.id,
       normTopic: 'meter_cabinet',
     });
   }
 
-  // 7. Hot water conflict -> CONFLICT_HOT_WATER_SUPPLY (1,200–2,200 €)
+  // 7. Hot water conflict -> CONFLICT_HOT_WATER_SUPPLY
   const hwItem = findItem(
     (id, label) =>
-      id === 'b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a' ||
       id === 'hot_water_supply' ||
       label.includes('how is hot water supplied') ||
       label.includes('warmwasser'),
@@ -478,22 +480,20 @@ export async function buildEuroRiskRadar(params: {
       category: 'hot_water_conflict',
       title: 'Widerspruch Warmwasserbereitung (Kundenaussage ↔ Kellerfoto)',
       explanation:
-        'Kundenaussage (Durchlauferhitzer) und Kellerfoto (Heizkessel mit Warmwasserspeicher) widersprechen sich direkt. Ungeklärte Speicheranbindung führt zu falschem Hydraulikschema im Angebot.',
+        'Kundenaussage und Kellerfoto widersprechen sich bei der Warmwasserbereitung. Ungeklärte Speicheranbindung führt zu falschem Hydraulikschema im Angebot (DACH-Richtwert für Nachrüstung/Umplanung).',
       costMinEur: 1200,
       costMaxEur: 2200,
+      costBasis: 'dach-guideline',
       relatedItemId: hwItem.id,
       normTopic: 'hot_water_tank',
     });
   }
 
-  // 8. Heat pump neighbour distance < 5 m -> WP_NOISE_NEIGHBOR_CLOSE (high, 600–1,600 €)
+  // 8. Heat pump neighbour distance < 5 m -> WP_NOISE_NEIGHBOR_CLOSE
   const hpDistItem = findItem(
     (id, label, it) =>
       it.type === 'Radio' &&
-      (id === 'a2aa5384-bca5-49f5-8528-3055955fa440' ||
-        id === 'hp_distance_neighbours' ||
-        label.includes('neighbour') ||
-        label.includes('nachbar')),
+      (id === 'hp_distance_neighbours' || label.includes('neighbour') || label.includes('nachbar')),
   );
   if (
     hazardSet.has('hp_distance_under_5m') ||
@@ -506,15 +506,16 @@ export async function buildEuroRiskRadar(params: {
       category: 'heat_pump',
       title: 'Wärmepumpe < 5 m zum Nachbarn — TA-Lärm-Nachtwert & Schutzbereich prüfen',
       explanation:
-        'Geringer Grenzabstand (< 5 m) zum Nachbargebäude erfordert Schallleistungs-Nachweis nach TA Lärm (35–40 dB(A) nachts) und Prüfung der R290-Schutzabstände.',
+        'Geringer Grenzabstand (< 5 m) zum Nachbargebäude erfordert Schallleistungs-Nachweis nach TA Lärm (35–40 dB(A) nachts) und Prüfung der R290-Schutzabstände (DACH-Richtwert für Schallschutzhaube/Standortanpassung).',
       costMinEur: 600,
       costMaxEur: 1600,
+      costBasis: 'dach-guideline',
       relatedItemId: hpDistItem?.id ?? 'hp_distance_neighbours',
       normTopic: 'heat_pump_noise',
     });
   }
 
-  // 9. Beaver tail clay roof tiles -> HIGH_MOUNTING_EFFORT_BEAVER_TAIL (medium, 900–1,800 €)
+  // 9. Beaver tail clay roof tiles -> HIGH_MOUNTING_EFFORT_BEAVER_TAIL
   if (
     hazardSet.has('beaver_tail_tiles') ||
     Boolean(
@@ -531,9 +532,10 @@ export async function buildEuroRiskRadar(params: {
       category: 'roof_mounting',
       title: 'Biberschwanz-Eindeckung — erhöhter Montageaufwand & Blechformziegel',
       explanation:
-        'Biberschwanz-Doppeldeckung erkannt: höherer Montageaufwand (ca. 300–400 €/kWp) und Bruchrisiko; Blechformziegel unter den Dachhaken einplanen.',
+        'Biberschwanz-Doppeldeckung erkannt: höherer Montageaufwand und Bruchrisiko; Blechformziegel unter den Dachhaken einplanen (DACH-Richtwert, betriebsabhängig konfigurierbar).',
       costMinEur: 900,
       costMaxEur: 1800,
+      costBasis: 'dach-guideline',
       relatedItemId: roofItem?.id ?? 'roof_tile_type',
       normTopic: 'beaver_tail',
     });
@@ -560,6 +562,7 @@ export async function buildEuroRiskRadar(params: {
       explanation: `Im Gespräch widersprechen sich Angaben bei: ${labels}. Beide Originalzitate sind hinterlegt — vor verbindlichem Angebot schriftlich mit dem Kunden abstimmen.`,
       costMinEur: 800,
       costMaxEur: 2400,
+      costBasis: 'dach-guideline',
       relatedItemId: transcriptConflicts[0].id,
       normTopic: 'inconsistency',
     });
@@ -583,6 +586,7 @@ export async function buildEuroRiskRadar(params: {
       explanation: `Mehrere scharfe Fotos desselben Besuchs zeigen unterschiedliche Befunde bei: ${labels}. Beide Aufnahmen nebeneinander prüfen (z. B. Hauptdach vs. Anbau, Ost- vs. Südtraufe, Unterverteilung vs. Hauptzähler).`,
       costMinEur: 1200,
       costMaxEur: 3800,
+      costBasis: 'dach-guideline',
       relatedItemId: photoConflicts[0].id,
       normTopic: 'inconsistency',
     });
@@ -605,6 +609,7 @@ export async function buildEuroRiskRadar(params: {
         'Auf dem Dachfoto sind Solarthermie-Kollektoren sichtbar, obwohl im Gespräch keine Solarthermie angegeben wurde. Rückbau oder hydraulische Einbindung sowie reduzierte PV-Dachfläche vor Angebot klären.',
       costMinEur: 1500,
       costMaxEur: 3500,
+      costBasis: 'dach-guideline',
       relatedItemId: solarThermalItem?.id,
       normTopic: 'solar_thermal',
     });
@@ -630,6 +635,7 @@ export async function buildEuroRiskRadar(params: {
       explanation: `Foto-Befund und Gesprächsangabe widersprechen sich bei: ${labels}. Beide Originalquellen prüfen und verbindlichen Wert festlegen.`,
       costMinEur: 800,
       costMaxEur: 2200,
+      costBasis: 'dach-guideline',
       relatedItemId: otherPhotoTranscriptConflicts[0].id,
       normTopic: 'inconsistency',
     });
@@ -650,6 +656,7 @@ export async function buildEuroRiskRadar(params: {
       explanation: crossFieldFindings.map((f) => f.explanation).join(' '),
       costMinEur: 600,
       costMaxEur: 2200,
+      costBasis: 'dach-guideline',
       relatedItemId: first.itemIds[0],
       normTopic: first.id === 'inc-cross-existing-pv' ? 'existing_pv' : 'inconsistency',
     });
@@ -681,6 +688,7 @@ export async function buildEuroRiskRadar(params: {
         'Hinweis auf Einzel- oder Ensembleschutz (Denkmalschutz). Vor Montage ist eine denkmalrechtliche Genehmigung einzuholen; Auflagen zu Optik/Vollblack-Modulen und längere Lieferfristen einkalkulieren.',
       costMinEur: 800,
       costMaxEur: 2500,
+      costBasis: 'dach-guideline',
       relatedItemId: listedItem?.id ?? 'listed_building',
       normTopic: 'heritage_protection',
     });
@@ -718,6 +726,7 @@ export async function buildEuroRiskRadar(params: {
         'Durchgangsbreite unter 70 cm oder lichte Höhe unter 185 cm auf dem Weg zum Aufstellraum. Standard-Innengerät/Speicher passt nicht unzerlegt — schmaleres Modell, Demontage oder Sondertransport einplanen.',
       costMinEur: 600,
       costMaxEur: 1800,
+      costBasis: 'dach-guideline',
       relatedItemId: passageItem?.id,
       normTopic: 'narrow_access',
     });
@@ -743,6 +752,7 @@ export async function buildEuroRiskRadar(params: {
         'Der Hausanschlusskasten (HAK) ist ordnungsgemäß verplombt und trägt kein äußeres Typenschild (Plombe darf nicht geöffnet werden). Absicherung (35 A vs. 63 A) beim Netzbetreiber oder aus Netzanschlussunterlagen prüfen.',
       costMinEur: 0,
       costMaxEur: 450,
+      costBasis: 'dach-guideline',
       relatedItemId: mainFuseItem?.id ?? hakItem?.id,
       normTopic: 'hak_tab',
     });
@@ -765,6 +775,7 @@ export async function buildEuroRiskRadar(params: {
         'Standard-Dacheindeckung, moderner Zählerschrank mit SLS/ÜSS ohne Tauschbedarf, dokumentierter HAK und ausreichender Wärmepumpen-Grenzabstand.',
       costMinEur: 0,
       costMaxEur: 0,
+      costBasis: 'baseline',
       relatedItemId: meterItem.id,
       normTopic: 'meter_cabinet',
     });

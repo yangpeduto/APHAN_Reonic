@@ -20,21 +20,19 @@ Der Handwerker geht durch das Haus, nimmt auf und spricht. Die Aufnahmen gehen a
 
 Eigene Branches, Pull Requests nach `team`. Keine parallelen Änderungen im selben Arbeitsverzeichnis. API-Vertrag zuerst absprechen; zum ersten vollständigen Durchlauf wieder zusammenkommen.
 
-## Reihenfolge
+## Status & Reihenfolge (Stand Sa. 28.11. abends)
 
-1. **Daten sichern:** Reonic-ZIP holen, Originalschema und eine Beispielcheckliste prüfen. Ein zusammenhängender Testfall mit vorher festgelegten Sollantworten. Die gelieferten Fotos/Transkripte bilden nicht automatisch denselben Besuch.
-2. **Echte Auswertung:** Foto-Beobachtungen und Transkript-Fakten getrennt extrahieren, erlaubte Feldwerte validieren, jede Antwort auf echte Quell-IDs zurückführen. Kein geratenes Ausfüllen fehlender Angaben.
-3. **Frontend verbinden:** Den festen Demofall durch das Analyseergebnis ersetzen. Eigene Aufnahmen und Demo müssen getrennt bleiben. Fehler und ausstehende Auswertung sichtbar machen.
-4. **Offline härten:** Aufnahme, Neustart, Import und Wiederaufnahme testen; lokale Dunkelheits-/Schärfeprüfung ergänzen. Eine technische Bildqualität ist keine semantische Vollständigkeitsprüfung.
-5. **Vorführen:** Ein fehlender Beleg und ein nachvollziehbarer Konflikt werden ergänzt/geklärt. Gemessene Tests und Grenzen zeigen.
+1. **[Erledigt] Daten & Adapter:** Reonic-Schema-Adapter (`server/reonic-loader.ts`) + 5 eigene Ground-Truth-Testfälle (`TC-01`–`TC-05`) gebaut; Originaldaten strikt gitignored.
+2. **[Erledigt] Echte 5-Stufen-Auswertung & 5 Live-Partner:** Parallele Gemini-Vision- (`box_2d` + Vollbild-Wächter) und Transkript-Extraktion, deterministischer Verifier (wörtliche Zitatprüfung, 0 % Halluzination auf fehlenden Feldern), Euro-Risiko-Radar mit Tavily, Gradium STT/TTS + Video-Ingest, Vonage 2FA-Rückfrage, ClickHouse-Analytics.
+3. **[Erledigt] Frontend-Integration (PR #16):** Studio-UI mit Live-Pipeline (`/api/analyze`, Video/Audio, Anton-TTS, `box_2d`, 100-%-Skalierungs-Fixes) auf `team` gemergt; finaler UI-Feinschliff (`ui-brainstorming`-Cleanup, ClickHouse-Analytics-Badge) vor Code-Freeze.
+4. **[Erledigt] Offline & Qualität:** IndexedDB-Speicherung, Service-Worker-Shell (`scripts/offline.mjs`) und lokale Schärfe-/Helligkeitsprüfung.
+5. **[Offen für So. bis 13:00] Abgabe:** 2-Min.-Loom-Video, Pitch-Deck, Public-Switch, finaler Aikido-Scan (`0/0/0/0`).
 
-## Umfang halten
+## Bewusster Fokus
 
-- Pocket zunächst per Dateiimport. Keine Meta-Brille vorhanden.
-- Kein Geräte-SDK, kein 3D, kein universeller Formularbauer vor dem funktionierenden Kern.
-- Keine automatisch bestätigten technischen Freigaben, Maße oder Signaturen.
-- Unbekannt bleibt unbekannt. Foto und Kundenaussage können beide unvollständig sein.
-- Zusatzpartner erst sinnvoll einbinden; globale Abgaberegeln separat prüfen. Dieses Grundgerüst erfüllt noch keine Partner-Mindestzahl.
+- Pocket/Handy per Datei-/Video-Upload (`POST /api/video-ingest`); kein externes Geräte-SDK.
+- Kein 3D-Modell, kein universeller Formular-Editor, keine automatisch bestätigten Signaturen.
+- Unbekannt bleibt unbekannt (`missing` / `needs_human` ohne Raten hinter verplombten Abdeckungen).
 
 ## Zeitanker
 

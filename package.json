@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
+    "start": "node scripts/start-all.mjs",
     "dev": "vite --host 127.0.0.1",
     "server": "node --experimental-strip-types server/index.ts",
     "build": "tsc --noEmit && vite build && node scripts/offline.mjs",

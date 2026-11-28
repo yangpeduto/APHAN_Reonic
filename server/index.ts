@@ -15,6 +15,7 @@ import {
 import { processLiveVoiceTurn } from './live-voice-sync.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
+  fetchAnalyticsSummaryFromClickHouse,
   fetchRecentEvalRunsFromClickHouse,
   logEvalReportToClickHouse,
   logVisitSummaryToClickHouse,
@@ -26,6 +27,7 @@ import {
   verifyCustomerFollowUp2FA,
 } from './partners/vonage.ts';
 import {
+  hasOfficialReonicSchema,
   listOfficialReonicPhotos,
   loadAllServerSchemas,
   loadOfficialReonicPhotoSubset,
@@ -54,7 +56,11 @@ import {
   validateVoiceNoteBody,
   validateVoiceWarningBody,
 } from './security.ts';
-import { loadGroundTruthTestCases, resolveSafeTestCasePhotoPath } from './test-case-loader.ts';
+import {
+  estimateJpegQualityFromBuffer,
+  loadGroundTruthTestCases,
+  resolveSafeTestCasePhotoPath,
+} from './test-case-loader.ts';
 import { BusyError, ingestVideo } from './video-ingest.ts';
 
 const PORT = Number(process.env.API_PORT || 8787);
@@ -162,8 +168,11 @@ export function createApiServer(): http.Server {
           sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
           return;
         }
-      } else if (req.method === 'GET' && url.pathname === '/api/eval/history') {
-        if (!allowRequest(`GET:/api/eval/history|${clientKey(req)}`, 30, 10 * 60_000)) {
+      } else if (
+        req.method === 'GET' &&
+        (url.pathname === '/api/eval/history' || url.pathname === '/api/analytics/summary')
+      ) {
+        if (!allowRequest(`GET:${url.pathname}|${clientKey(req)}`, 30, 10 * 60_000)) {
           sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
           return;
         }
@@ -424,19 +433,33 @@ export function createApiServer(): http.Server {
       if (req.method === 'POST' && url.pathname === '/api/customer-request/upload') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 10 * 1024 * 1024);
         const body = validateCustomerUploadBody(rawBody);
+        const cleanBase64 = body.base64Data.replace(/^data:[^;]+;base64,/, '');
+        const buf = Buffer.from(cleanBase64, 'base64');
+        if (buf.length < 16) {
+          throw new InputError('Hochgeladenes Bild ist leer oder beschädigt.');
+        }
+        const isJpeg = body.mimeType.toLowerCase() === 'image/jpeg';
+        const quality = isJpeg
+          ? estimateJpegQualityFromBuffer(buf)
+          : { sharpness: 80, brightness: 115 };
+        const qualityPassed = quality.sharpness >= 35;
         const completed = completeCustomerPhotoUpload(body.token);
         sendJson(res, 200, {
           ok: true,
           visitId: completed.visitId,
           itemId: completed.itemId,
-          status: 'filled',
+          status: qualityPassed ? 'filled' : 'needs_human',
           value: [body.fileName],
+          bytes: buf.length,
+          quality: { ...quality, passed: qualityPassed },
           evidence: {
             type: 'photo',
             id: `ev-customer-${completed.itemId}`,
             photoId: `customer-${Date.now()}`,
             file: body.fileName,
-            observation: 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht.',
+            observation: qualityPassed
+              ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Qualität geprüft).'
+              : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf — manuelle Prüfung nötig.',
           },
         });
         return;
@@ -448,7 +471,8 @@ export function createApiServer(): http.Server {
           useCache?: boolean;
         }>(req, 32 * 1024);
         const extraSchemas = loadAllServerSchemas();
-        const groundTruthCases = loadGroundTruthTestCases();
+        const useOfficialCases = hasOfficialReonicSchema(extraSchemas);
+        const groundTruthCases = useOfficialCases ? loadGroundTruthTestCases() : [];
         const forceDeterministic = rawBody.mode === 'deterministic';
         const liveHooks = createLiveServerHooks({ useCache: rawBody.useCache });
         const hooks = forceDeterministic ? { lookupNorm: liveHooks.lookupNorm } : liveHooks;
@@ -472,6 +496,12 @@ export function createApiServer(): http.Server {
       if (req.method === 'GET' && url.pathname === '/api/eval/history') {
         const history = await fetchRecentEvalRunsFromClickHouse(10);
         sendJson(res, 200, { history });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/analytics/summary') {
+        const summary = await fetchAnalyticsSummaryFromClickHouse();
+        sendJson(res, 200, summary);
         return;
       }
 

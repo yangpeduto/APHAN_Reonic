@@ -301,6 +301,7 @@ export type RiskRadarItem = {
   explanation: string;
   costMinEur: number;
   costMaxEur: number;
+  costBasis?: 'vz-rlp-2026-median' | 'dach-guideline' | 'baseline';
   relatedItemId?: string;
   citation: NormCitation;
 };

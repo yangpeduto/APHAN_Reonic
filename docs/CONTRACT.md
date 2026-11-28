@@ -1,30 +1,18 @@
-# Datenvertrag v0 — zur gemeinsamen Abstimmung
+# Daten- & API-Vertrag — APHAN Reonic (Stand 28.11.2026)
 
-**Eigener Entwurf, nicht Reonics Originalschema.** Erst den Adapter gegen die echte `schema.json` bauen, sobald sie vorliegt. Das Original wird nicht aus diesem Beispiel abgeleitet.
+> **Status:** Produktiv umgesetzt in [`src/domain.ts`](../src/domain.ts), [`src/pipeline/types.ts`](../src/pipeline/types.ts), [`src/pipeline/client.ts`](../src/pipeline/client.ts) und [`server/index.ts`](../server/index.ts). Reonics Originalschema (`checklist.example.en.json`) wird über [`server/reonic-loader.ts`](../server/reonic-loader.ts) dynamisch eingelesen (lokal unter `data/reonic-challenge/`, nie im Git-Repo); ohne lokales Paket greifen die eingebauten Schemas (`reonic-pv-heatpump-v1`, `reonic-wallbox-check-v1`).
 
-Frontend und lokale Demo verwenden `src/domain.ts`. IDs bleiben über Analyse und Korrektur stabil.
+Frontend und lokale Offline-Speicherung verwenden `src/domain.ts`. IDs bleiben über Analyse und menschliche Korrektur stabil.
 
-```ts
-type AnalysisRequest = {
-  visitId: string;
-  checklistVersion: string;
-  photos: { id: string; mediaId: string }[];
-  transcript: { id: string; speaker: string; startSeconds: number; text: string }[];
-};
-type Answer = {
-  id: string; // Checklist item ID
-  label: string;
-  value: string[]; // v0 simplification; adapter must honor official item types
-  status: 'filled' | 'missing' | 'conflict' | 'needs_human';
-  evidenceIds: string[];
-  note: string;
-  humanEdited: boolean;
-};
-```
+Kern-Endpunkte (vollständige Tabelle im [`README.md`](../README.md)):
 
-Geplante Grenze: `analyzeVisit(request)` → Ergebnis mit Antworten, Quellen und Warnungen. Transport und Server-Routen erst bei gemeinsamer Integration festlegen. Im Repo existiert noch kein Analyse-Endpunkt. Der Server bekommt tatsächliche Medieninhalte über einen noch zu bauenden Upload; IDs alleine reichen nicht.
+- `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily)
+- `GET /api/schemas`, `GET /api/test-cases`, `GET /api/test-case-photo/:caseId/:file`
+- `POST /api/voice-note`, `POST /api/video-ingest`, `POST /api/voice-warning` (Gradium STT/TTS)
+- `POST /api/customer-request`, `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Vonage SMS + 2FA + Upload-Qualitätsprüfung)
+- `POST /api/eval/run`, `GET /api/eval/history`, `GET /api/analytics/summary` (Eval-Suite + ClickHouse-Aggregation)
 
-Regeln:
+Invariante Regeln:
 
 - Jede referenzierte Quelle muss zum Besuch gehören. Kein frei erfundenes Zitat, keine fremde Datei.
 - `filled` erfordert sachliche Belege oder eine nachvollziehbare menschliche Korrektur. Eine Konfidenzzahl ersetzt keinen Beleg.

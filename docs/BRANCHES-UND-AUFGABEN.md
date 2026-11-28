@@ -1,7 +1,7 @@
 # Aufgaben- & Branch-Übersicht — APHAN Reonic
 
-Stand: **Sa. 28.11.2026, 14:55 CET** · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
-Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat** · Standardbranch: **`team`**)
+Stand: **Sa. 28.11.2026, 19:30 CET** · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
+Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat, Public-Switch vor Abgabe So 13:00** · Standardbranch: **`team`**)
 
 > **Bausteine und Design:** UI-Bibliotheken [`UI-STACK.md`](UI-STACK.md) (Sascha), Pipeline-Bibliotheken [`PIPELINE-STACK.md`](PIPELINE-STACK.md) (Yang), Design-Tokens, Wireframes und Detail-Regeln [`UI-DESIGN.md`](UI-DESIGN.md) (Sascha).
 >
@@ -25,12 +25,12 @@ Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat** · Standa
 
 > Trag hier kurz deinen Branch ein, sobald du startest (oder prüfe `git branch -r` / offene PRs auf GitHub), damit wir jederzeit sehen, woran der andere gerade baut:
 
-| Branch                                   | Wer / Tool | Paket                                                       | Berührte Pfade                                     | Status         |
-| ---------------------------------------- | ---------- | ----------------------------------------------------------- | -------------------------------------------------- | -------------- |
-| `team`                                   | Beide      | Geschützter Hauptstand (Tests + Build + Offline-Shell grün) | Gesamtes Repo                                      | 🟢 Stabil      |
-| `pipeline/schema-and-server` _(frei)_    | Yang       | P1 + P2 (Server-Endpunkt + Gemini-Stufen)                   | `src/pipeline/`, `server/`, `tests/pipeline/`      | ⏳ Startbereit |
-| `ui/offline-quality-and-review` _(frei)_ | Sascha     | U1 + U2 (Lokaler Blur/Licht-Check + Prüfansicht)            | `src/App.tsx`, `src/components/`, `src/styles.css` | ⏳ Startbereit |
-| `pitch/story-and-deck` _(frei)_          | Sascha     | S1 + S2 (Demo-Drehbuch & Pitch-Deck)                        | `docs/DEMO.md`, `docs/pitch/`                      | ⏳ Später      |
+| Branch                           | Wer / Tool | Paket                                                                | Berührte Pfade                                     | Status          |
+| -------------------------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------------- | --------------- |
+| `team`                           | Beide      | Geschützter Hauptstand (PR #1–#16 gemergt, Studio-UI live + CI grün) | Gesamtes Repo                                      | 🟢 Stabil       |
+| `pipeline/judge-readiness-fixes` | Yang       | Audit-Härtung (Fresh-Clone-Eval, ClickHouse-Analytics, Doku/Hygiene) | `src/pipeline/`, `server/`, `tests/`, `docs/`      | 🔄 PR #17       |
+| `ui/*`                           | Sascha     | UI-Feinschliff (`ui-brainstorming`-Cleanup, Topbar, Screenshots)     | `src/App.tsx`, `src/components/`, `src/styles.css` | 🔄 Feinschliff  |
+| `pitch/*`                        | Sascha     | S1 + S2 (2-Min.-Abgabevideo & Pitch-Deck)                            | `docs/DEMO.md`, `docs/pitch/`                      | ⏳ Bis So 13:00 |
 
 ---
 
