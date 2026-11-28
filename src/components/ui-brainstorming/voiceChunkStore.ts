@@ -13,6 +13,8 @@ export type QueuedVoiceChunk = {
   durationMs: number;
   mimeType: string;
   wavBlob: Blob;
+  recordingPartId?: string;
+  offsetInPartSec?: number;
 };
 
 const DB_NAME = 'aphan-voice-queue-v1';

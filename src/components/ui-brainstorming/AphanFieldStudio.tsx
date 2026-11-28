@@ -68,6 +68,7 @@ import {
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
 } from './studioPipelineBridge';
+import { QuoteAudioControl, VisitRecordingRow, useVisitRecordingPlayer } from './RecordingPlayback';
 import './aphanFieldStudio.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
@@ -464,6 +465,8 @@ export function AphanFieldStudio({
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
   });
+
+  const recordingPlayer = useVisitRecordingPlayer(activeAppointment.id, voiceCopilot.recording);
 
   const activeScopes = useMemo<VisitScopeTag[]>(() => {
     const base: VisitScopeTag[] =
@@ -1494,6 +1497,12 @@ export function AphanFieldStudio({
                   </button>
                 </div>
 
+                <VisitRecordingRow
+                  recording={voiceCopilot.recording}
+                  player={recordingPlayer}
+                  visitLabel={activeAppointment.customerName}
+                />
+
                 <div className="ap-list" ref={listRef}>
                   {visibleItems.map((item) => {
                     const ev = item.evidenceIds[0] ? evidenceMap[item.evidenceIds[0]] : undefined;
@@ -1740,6 +1749,11 @@ export function AphanFieldStudio({
                       <span>Wörtliches Zitat · {activeEvidence.speaker}</span>
                     </div>
                     <blockquote>{activeEvidence.excerpt}</blockquote>
+                    <QuoteAudioControl
+                      evidence={activeEvidence}
+                      recording={voiceCopilot.recording}
+                      player={recordingPlayer}
+                    />
                   </div>
                 ) : (
                   <div className="ap-empty-stage">

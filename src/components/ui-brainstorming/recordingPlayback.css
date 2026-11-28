@@ -1,0 +1,261 @@
+/* Ruhige, monochrome Wiedergabe für Besuchs-Aufnahme und Transkript-Zitate.
+   Nutzt bestehende APHAN-Tokens für ap-mono-dark und ap-mono-light. */
+
+/* Kompakte Besuchs-Aufnahme-Zeile im Checklisten-Sheet */
+.ap-rec-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  color: var(--ap-ink);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-rec-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-rec-play-btn {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ap-cta);
+  color: var(--ap-cta-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 140ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-rec-play-btn:active {
+  transform: scale(0.95);
+}
+
+.ap-rec-play-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ap-rec-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.ap-rec-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ap-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-rec-sub {
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--ap-ink-soft);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ap-rec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ap-rec-download-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ap-stone-line);
+  background: var(--ap-stone);
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ap-rec-download-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ap-rec-delete-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ap-rec-delete-btn.is-confirm {
+  background: var(--ap-ink);
+  color: var(--ap-stone);
+  padding: 0 9px;
+}
+
+.ap-rec-scrubber-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.ap-rec-scrubber {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ap-ink);
+  cursor: pointer;
+}
+
+.ap-rec-scrubber-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ap-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-rec-muted-row {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ap-stone-line);
+  background: var(--ap-stone-elevated);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+
+.ap-rec-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* Zitat-Wiedergabe direkt in .ap-quote-stage (dunkles & helles Detail-Panel) */
+.ap-quote-audio {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--ap-fg-light) 10%, transparent);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.ap-quote-play-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ap-fg-light);
+  color: var(--ap-bg-dark);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 140ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-quote-play-btn:active {
+  transform: scale(0.96);
+}
+
+.ap-quote-play-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ap-quote-audio-time {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ap-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-quote-audio-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ap-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Fokus-Ringe für Tastaturbedienung */
+.ap-rec-play-btn:focus-visible,
+.ap-rec-download-btn:focus-visible,
+.ap-rec-delete-btn:focus-visible,
+.ap-quote-play-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* Schmale Handy-Ansicht (375px) */
+.ap-app[data-device='handy'] .ap-rec-row {
+  padding: 8px 9px;
+}
+
+.ap-app[data-device='handy'] .ap-rec-download-btn {
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.ap-app[data-device='handy'] .ap-quote-audio {
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-rec-play-btn,
+  .ap-quote-play-btn {
+    transition: none;
+  }
+}
