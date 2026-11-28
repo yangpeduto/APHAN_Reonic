@@ -1,0 +1,80 @@
+/* Neue Antwort aus dem Gespräch in der Detail-Karte (wartet auf OK). */
+
+.ap-pending-notice {
+  margin: 4px 0 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1.5px solid var(--ap-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ap-pending-notice-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ap-ink-soft);
+}
+
+.ap-pending-notice-value {
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+
+.ap-pending-notice-source {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.ap-pending-notice-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ap-pending-notice-again {
+  min-height: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-pending-notice-ok {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #111113;
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ap-pending-notice-again:focus-visible,
+.ap-pending-notice-ok:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.ap-detail-desc.is-superseded {
+  opacity: 0.6;
+}
