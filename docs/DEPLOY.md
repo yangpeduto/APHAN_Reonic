@@ -1,6 +1,6 @@
 # Deploy (Render, ein Container)
 
-Ein Docker-Image, ein Node-Prozess: Die API (`server/index.ts`) liefert in Produktion auch das gebaute Frontend aus `dist/` aus. Kein Deploy ohne expliziten Auftrag (siehe `AGENTS.md`).
+Ein Docker-Image, ein Node-Prozess: Die API (`server/index.ts`) liefert in Produktion auch das gebaute Frontend aus `dist/` aus. Kein Deploy ohne expliziten Auftrag.
 
 ## Auf Render deployen
 
