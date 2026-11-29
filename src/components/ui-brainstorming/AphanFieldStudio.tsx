@@ -1376,7 +1376,7 @@ export function AphanFieldStudio({
     );
     itemsRef.current = nextItems;
     setItems(nextItems);
-    notify(`Kostenrisiko für „${item.label}“ eingeplant`);
+    // No toast: the card itself switches to "Kalkulationsrisiko · eingeplant".
   }
 
   function confirmPendingAnswer(proposal: PendingAnswer) {
@@ -2186,11 +2186,11 @@ export function AphanFieldStudio({
       notify(
         data.deliveryMode === 'demo-outbox'
           ? // No SMS leaves the server in this mode: do not claim one was sent.
-            `Anfrage für „${item.label}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
-          : `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+            `Anfrage für „${getItemDisplayLabel(item)}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
+          : `Vonage-SMS für „${getItemDisplayLabel(item)}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
-      notify(`SMS-Anfrage für „${item.label}“ nicht gesendet: Server nicht erreichbar`);
+      notify(`SMS-Anfrage für „${getItemDisplayLabel(item)}“ nicht gesendet: Server nicht erreichbar`);
     }
   }
 
@@ -2244,7 +2244,7 @@ export function AphanFieldStudio({
             : x,
         ),
       );
-      notify(`Demo: Rückweg für „${item.label}“ simuliert (kein echtes Kundenfoto)`);
+      notify(`Demo: Rückweg für „${getItemDisplayLabel(item)}“ simuliert (kein echtes Kundenfoto)`);
       return;
     }
 
@@ -2272,7 +2272,7 @@ export function AphanFieldStudio({
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Demo: nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
+    notify(`Demo: nachgereichtes Kundenfoto für „${getItemDisplayLabel(item)}“ übernommen (Beispielfall)`);
   }
 
   const conflictSources = selectedItem
