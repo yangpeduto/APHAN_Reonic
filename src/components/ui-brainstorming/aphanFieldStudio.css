@@ -1314,6 +1314,13 @@
   border-color: #254d60;
 }
 
+.ap-check.pending_evidence {
+  border-style: dashed;
+  border-color: rgba(9, 9, 11, 0.45);
+  background: transparent;
+  color: var(--ap-ink-soft);
+}
+
 .ap-check.conflict,
 .ap-check.needs_human {
   border-color: var(--ap-warn);

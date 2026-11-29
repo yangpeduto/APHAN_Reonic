@@ -171,6 +171,12 @@ export function getChecklistRowSubtitle(
   if (pendingAnswer) {
     return `${pendingAnswer.answer} · OK offen`;
   }
+  if (item.status !== 'filled' && item.pendingAudioEvidenceState === 'pending') {
+    return 'Im Gespräch geklärt · Beleg folgt';
+  }
+  if (item.status !== 'filled' && item.pendingAudioEvidenceState === 'missing_in_audio') {
+    return 'Beleg im Ton fehlt';
+  }
   if (isSignatureItem(item) && item.status !== 'filled') {
     return 'Unterschrift manuell erforderlich';
   }
@@ -206,6 +212,12 @@ export function getDetailStatusEyebrow(
   if (item.status === 'conflict') return 'Widerspruch';
   if (isSignatureItem(item) && item.status !== 'filled') return 'Unterschrift';
   if (item.status === 'needs_human') return 'Fachprüfung';
+  if (item.status === 'missing' && item.pendingAudioEvidenceState === 'pending') {
+    return 'Im Gespräch geklärt · Beleg folgt';
+  }
+  if (item.status === 'missing' && item.pendingAudioEvidenceState === 'missing_in_audio') {
+    return 'Beleg im Ton fehlt';
+  }
   if (item.status === 'missing') return isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Offen';
   return item.humanEdited ? 'Bestätigt' : 'Belegt';
 }
@@ -225,7 +237,14 @@ export function shouldShowDetailNote(item: BrainstormChecklistItem): boolean {
   const note = item.note?.trim();
   if (!note) return false;
   // An empty open point needs no extra sentence: the eyebrow already says what is missing.
-  if (item.status === 'missing' && item.evidenceIds.length === 0) return false;
+  // A `✓` pre-check keeps its note, because it carries the recording time of the tap.
+  if (
+    item.status === 'missing' &&
+    item.evidenceIds.length === 0 &&
+    !item.pendingAudioEvidenceState
+  ) {
+    return false;
+  }
   if (item.status === 'filled' && !item.humanEdited) {
     return !GENERIC_FILLED_NOTE_PATTERNS.some((pattern) => pattern.test(note));
   }

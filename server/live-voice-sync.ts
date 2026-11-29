@@ -6,6 +6,14 @@ import { generateGeminiJson } from './partners/gemini.ts';
 import { transcribeAudioBuffer } from './partners/gradium.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
 import { formatSeconds } from './reonic-loader.ts';
+import {
+  detectDialogueRoleSignal,
+  extractAcousticVoiceProfileFromWav,
+  resolveTurnSpeaker,
+  type AcousticVoiceProfile,
+  type ResolvedSpeakerLabel,
+  type VoiceRecordingMode,
+} from '../src/components/ui-brainstorming/voiceSpeakerSplit.ts';
 
 export type LiveChecklistTarget = {
   id: string;
@@ -17,6 +25,7 @@ export type LiveChecklistTarget = {
   requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
+  pendingAudioEvidenceAtSeconds?: number;
 };
 
 export type LiveContextTurn = {
@@ -40,7 +49,7 @@ export type LiveChecklistFieldPatch = {
   proposedValue: string;
   shortValue: string;
   verbatimQuote: string;
-  speakerRole: 'Kunde' | 'Berater (Solo-Notiz)';
+  speakerRole: ResolvedSpeakerLabel;
   note: string;
   transcriptProposal?: string;
   protectedHumanEdit?: boolean;
@@ -79,7 +88,7 @@ export type LiveVoiceTurnResult = {
     timestamp: string;
     startSeconds: number;
     speaker: 'homeowner' | 'consultant' | 'voice_note';
-    speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerLabel: ResolvedSpeakerLabel;
     text: string;
   };
   patches: LiveChecklistFieldPatch[];
@@ -139,16 +148,42 @@ function valuesClearlyConflict(existingPhotoVal: string, spokenVal: string): boo
   return false;
 }
 
-function inferSpeakerFromGermanText(text: string): 'Kunde' | 'Berater (Solo-Notiz)' {
-  const l = text.toLowerCase();
+function inferSpeakerFromGermanText(
+  text: string,
+  recordingMode?: VoiceRecordingMode,
+): ResolvedSpeakerLabel {
+  if (recordingMode === 'solo_notes') {
+    return 'Berater (Solo-Notiz)';
+  }
+  const signal = detectDialogueRoleSignal(text);
+  if (signal === 'consultant') return 'Berater (Solo-Notiz)';
+  if (signal === 'customer') return 'Kunde';
+  return 'Gespräch';
+}
+
+function isPureSmalltalkOrFiller(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
   if (
-    /\b(wir haben|hier haben wir|unser|unsere|bei uns|ich weiß nicht|unter der spüle|im erdgeschoss|meine frau|mein mann)\b/.test(
-      l,
+    /^(?:hallo|guten\s+(?:tag|morgen|abend)|moin|servus|danke(?:\s+schön|\s+sehr)?|bitte(?:\s+schön)?|gerne\s+doch|alles\s+klar|moment(?:\s+mal|\s+bitte)?|eine\s+sekunde|schauen\s+wir\s+mal|gehen\s+wir\s+(?:mal|kurz)|komm(?:en\s+sie)?\s+rein)\s*[.!]*$/i.test(
+      cleaned,
     )
   ) {
-    return 'Kunde';
+    return true;
   }
-  return 'Berater (Solo-Notiz)';
+  return /\b(?:kaffee|espresso|wasser\s+trinken|tee\s+trinken|keks|schönes\s+wetter|regnet\s+heute|parkplatz\s+gefunden|hund\s+bellt)\b/i.test(
+    cleaned,
+  );
+}
+
+function isYesNoQuestionTarget(item: LiveChecklistTarget): boolean {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  return (
+    item.label.trim().endsWith('?') ||
+    /\b(listed_building|heritage|denkmalschutz|ownership|eigentümer|scaffolding|gerüst|smart\s*energy|energiemanagement|competing\s*offer|vergleichsangebot|wettbewerbsangebot|solar\s*thermal|solarthermie|merging|zusammenleg\w*|meter\s*change|zählerwechsel|apply\s+for\s+a\s+meter|beantrag\w*)\b/.test(
+      s,
+    )
+  );
 }
 
 /**
@@ -600,12 +635,17 @@ export function extractDeterministicLiveTurn(
   options?: {
     activeQuestion?: ActiveQuestionContext | null;
     recentSegments?: LiveContextTurn[];
+    startSeconds?: number;
+    recordingMode?: VoiceRecordingMode;
   },
 ): RawCandidateExtraction {
   const updates: NonNullable<RawCandidateExtraction['updates']> = [];
   const qaSplit = splitQuestionAndAnswerInSameSegment(text);
   if (qaSplit.pureQuestionOnly) {
-    return { speaker: 'Berater (Solo-Notiz)', updates: [] };
+    return {
+      speaker: options?.recordingMode === 'solo_notes' ? 'Berater (Solo-Notiz)' : undefined,
+      updates: [],
+    };
   }
 
   const effectiveText = qaSplit.leadingQuestion ? qaSplit.answerPart : text;
@@ -871,6 +911,134 @@ export function extractDeterministicLiveTurn(
     }
   }
 
+  // 8b. Weitere gesprochene Reonic-Felder (kWp, Dachneigung, Denkmalschutz, Eigentum, Gerüst,
+  //     Energiemanagement, Vergleichsangebot, Solarthermie, Ladeleistung, Hauptsicherung)
+  const kwpMatch = effectiveText.match(/\b(\d+(?:[.,]\d+)?)\s*kwp\b/i);
+  if (kwpMatch) {
+    const target = findItem(/system\s*size.*kwp|anlagengröße|desired_kwp|\bkwp\b/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      updates.push({
+        itemId: target.id,
+        proposedValue: `${kwpMatch[1]} kWp`,
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b\d+(?:[.,]\d+)?\s*kwp\b/i),
+      });
+    }
+  }
+
+  const pitchMatch = effectiveText.match(/\b(\d{1,2})\s*(?:grad|°)/i);
+  if (pitchMatch && /dach|neigung|steil|grad|°/i.test(lower)) {
+    const target = findItem(/roof[\s_-]*pitch|dachneigung/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      updates.push({
+        itemId: target.id,
+        proposedValue: `${pitchMatch[1]} Grad`,
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b\d{1,2}\s*(?:grad|°)/i),
+      });
+    }
+  }
+
+  if (/denkmalschutz|denkmalgeschützt/i.test(lower)) {
+    const target = findItem(/listed_building|heritage|denkmalschutz/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const noHeritage = /\b(?:kein\w*|nicht|ohne)\b.*denkmalschutz/i.test(lower);
+      updates.push({
+        itemId: target.id,
+        proposedValue: noHeritage ? 'Nein' : 'Ja · Denkmalschutz prüfen',
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /denkmalschutz|denkmalgeschützt/i),
+        requiresHumanReview: !noHeritage,
+      });
+    }
+  }
+
+  if (/\b(?:eigentümer\w*|gehört\s+uns|eigenes\s+haus|zur\s+miete|mieter)\b/i.test(lower)) {
+    const target = findItem(/ownership|eigentümer/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const isRenter = /\bzur\s+miete|\bmieter\b|\bnicht\s+eigentümer/i.test(lower);
+      updates.push({
+        itemId: target.id,
+        proposedValue: isRenter ? 'Nein (Mieter)' : 'Ja (Eigentümer)',
+        verbatimQuote: findMatchingSentenceOrClause(
+          effectiveText,
+          /eigentümer\w*|gehört\s+uns|eigenes\s+haus|zur\s+miete|mieter/i,
+        ),
+      });
+    }
+  }
+
+  if (/\bgerüst\w*/i.test(lower)) {
+    const target = findItem(/scaffolding|gerüst/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const noScaffolding =
+        /\b(?:kein|nicht|unmöglich|schwierig)\b.*gerüst|gerüst.*\b(?:nicht\s+möglich|geht\s+nicht)/i.test(
+          lower,
+        );
+      updates.push({
+        itemId: target.id,
+        proposedValue: noScaffolding ? 'Nein · eingeschränkt' : 'Ja',
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /gerüst\w*/i),
+      });
+    }
+  }
+
+  if (/\b(?:energiemanagement\w*|smart\s*energy|hems)\b/i.test(lower)) {
+    const target = findItem(/smart\s*energy|energiemanagement/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const negated = /\b(?:kein\w*|nicht|ohne)\b.*(?:energiemanagement|smart\s*energy|hems)/i.test(
+        lower,
+      );
+      updates.push({
+        itemId: target.id,
+        proposedValue: negated ? 'Nein' : 'Ja',
+        verbatimQuote: findMatchingSentenceOrClause(
+          effectiveText,
+          /energiemanagement\w*|smart\s*energy|hems/i,
+        ),
+      });
+    }
+  }
+
+  if (/\b(?:vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot)\b/i.test(lower)) {
+    const target = findItem(/competing\s*offer|vergleichsangebot|wettbewerbsangebot/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const noneYet = /\b(?:kein\w*|noch\s+nicht|nein|bisher\s+nicht)\b/i.test(lower);
+      updates.push({
+        itemId: target.id,
+        proposedValue: noneYet ? 'Nein' : 'Ja',
+        verbatimQuote: findMatchingSentenceOrClause(
+          effectiveText,
+          /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
+        ),
+      });
+    }
+  }
+
+  if (/\bsolarthermie\w*/i.test(lower)) {
+    const target = findItem(/solar\s*thermal|solarthermie/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const noSolarThermal =
+        /\b(?:keine|nicht|ohne|nein)\b.*solarthermie|solarthermie.*\b(?:keine|nicht\s+vorhanden)/i.test(
+          lower,
+        );
+      updates.push({
+        itemId: target.id,
+        proposedValue: noSolarThermal ? 'Nein' : 'Ja',
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /solarthermie\w*/i),
+      });
+    }
+  }
+
+  const chargingKwMatch = effectiveText.match(/\b(11|22)\s*kw\b/i);
+  if (chargingKwMatch) {
+    const target = findItem(/desired_charging_power|ladeleistung/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      updates.push({
+        itemId: target.id,
+        proposedValue: `${chargingKwMatch[1]} kW`,
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b(?:11|22)\s*kw\b/i),
+      });
+    }
+  }
+
   // 9. Fokus-Matcher: Aktuell auf der Karte angezeigte Frage (besonders wenn gerade gestellt!)
   const activeQuestion = options?.activeQuestion;
   if (activeQuestion && !updates.some((u) => u.itemId === activeQuestion.itemId)) {
@@ -896,8 +1064,74 @@ export function extractDeterministicLiveTurn(
     }
   }
 
+  // 10. Vorab abgehakte Fragen (`pendingAudioEvidenceAtSeconds`): Der Berater hat die Frage auf der
+  //     Karte abgehakt, bevor der Beleg verarbeitet war. Eine direkte Antwort nahe am Zeitstempel
+  //     (z. B. "Ja, auf jeden Fall", "Nein, haben wir nicht", "In drei Wochen") wird dem zeitlich
+  //     nächsten vorgemerkten Feld zugeordnet, immer mit 100 % wörtlichem Zitat. Smalltalk nie.
+  const trimmedAnswer = effectiveText.trim();
+  if (updates.length === 0 && !isPureSmalltalkOrFiller(trimmedAnswer)) {
+    const turnSec = Math.max(0, Math.round(options?.startSeconds ?? 0));
+    const pendingTarget = items
+      .filter(
+        (it) =>
+          typeof it.pendingAudioEvidenceAtSeconds === 'number' &&
+          !it.humanEdited &&
+          it.status !== 'filled' &&
+          !isPurePhotoSlotItem(it) &&
+          !isSignatureTarget(it) &&
+          Math.abs(turnSec - it.pendingAudioEvidenceAtSeconds) <= 45,
+      )
+      .sort(
+        (a, b) =>
+          Math.abs(turnSec - (a.pendingAudioEvidenceAtSeconds ?? 0)) -
+          Math.abs(turnSec - (b.pendingAudioEvidenceAtSeconds ?? 0)),
+      )[0];
+
+    if (pendingTarget) {
+      const yesMatch =
+        /^(?:ja\b|jawohl\b|genau\b|stimmt\b|auf\s+jeden\s+fall\b|natürlich\b|gerne\b|klar\b)/i.test(
+          trimmedAnswer,
+        );
+      const noMatch =
+        /^(?:nein\b|nee\b|leider\s+nicht\b|auf\s+keinen\s+fall\b|haben\s+wir\s+nicht\b|gibt\s+es\s+nicht\b|besteht\s+nicht\b|keine[nr]?\b)/i.test(
+          trimmedAnswer,
+        );
+      if (yesMatch || noMatch) {
+        const cleanedClause = trimmedAnswer.replace(/[.!]+$/, '').trim();
+        const shortAnswer = cleanedClause.length <= 36 ? cleanedClause : yesMatch ? 'Ja' : 'Nein';
+        updates.push({
+          itemId: pendingTarget.id,
+          proposedValue: shortAnswer.charAt(0).toUpperCase() + shortAnswer.slice(1),
+          verbatimQuote: trimmedAnswer,
+        });
+      } else if (!isYesNoQuestionTarget(pendingTarget)) {
+        // Substantive factual clause (>= 2 words or a number, not a question, not smalltalk).
+        const words = trimmedAnswer
+          .replace(/[^\p{L}\p{N}\s.,/-]/gu, ' ')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        if (!trimmedAnswer.endsWith('?') && (words.length >= 2 || /\d/.test(trimmedAnswer))) {
+          const cleanSentence = trimmedAnswer.replace(/[.!;]+$/, '').trim();
+          const conciseVal =
+            cleanSentence.length <= 42
+              ? cleanSentence
+              : `${cleanSentence
+                  .slice(0, 40)
+                  .replace(/\s+\S*$/, '')
+                  .trim()}…`;
+          updates.push({
+            itemId: pendingTarget.id,
+            proposedValue: conciseVal.charAt(0).toUpperCase() + conciseVal.slice(1),
+            verbatimQuote: trimmedAnswer,
+          });
+        }
+      }
+    }
+  }
+
   return {
-    speaker: inferSpeakerFromGermanText(effectiveText),
+    speaker: inferSpeakerFromGermanText(effectiveText, options?.recordingMode),
     updates,
   };
 }
@@ -994,6 +1228,9 @@ async function applyVerifiedCandidateExtraction(params: {
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
+  visitId: string;
+  recordingMode?: VoiceRecordingMode;
+  acousticProfile?: AcousticVoiceProfile | null;
 }): Promise<LiveVoiceTurnResult> {
   const {
     transcript,
@@ -1008,17 +1245,21 @@ async function applyVerifiedCandidateExtraction(params: {
     activeQuestion,
   } = params;
 
-  const speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)' =
-    typeof rawExtracted?.speaker === 'string' &&
-    rawExtracted.speaker.toLowerCase().includes('kunde')
-      ? 'Kunde'
-      : rawExtracted?.speaker
-        ? 'Berater (Solo-Notiz)'
-        : inferSpeakerFromGermanText(transcript);
+  // Stable speaker split: `solo_notes` is always Berater; otherwise acoustic voice profile +
+  // unmistakable dialogue cues decide, and neutral follow-ups stay with the previous speaker.
+  const resolvedSpeaker = resolveTurnSpeaker({
+    visitId: params.visitId,
+    text: transcript,
+    recordingMode: params.recordingMode,
+    recentSegments,
+    acousticProfile: params.acousticProfile,
+    llmSpeakerHint: rawExtracted?.speaker,
+  });
+  const speakerLabel: ResolvedSpeakerLabel = resolvedSpeaker.speakerLabel;
 
   const segmentForVerifier: InputTranscriptSegment = {
     id: segId,
-    speaker: speakerLabel === 'Kunde' ? 'homeowner' : 'voice_note',
+    speaker: resolvedSpeaker.segmentSpeaker,
     startSeconds: startSec,
     timestamp,
     text: transcript,
@@ -1057,6 +1298,15 @@ async function applyVerifiedCandidateExtraction(params: {
 
     seenItemIds.add(itemId);
     const matchedActiveQuestion = Boolean(activeQuestion && activeQuestion.itemId === target.id);
+    const quoteRoleSignal = detectDialogueRoleSignal(quote);
+    const updateSpeakerLabel: ResolvedSpeakerLabel =
+      params.recordingMode === 'solo_notes'
+        ? 'Berater (Solo-Notiz)'
+        : quoteRoleSignal === 'consultant'
+          ? 'Berater (Solo-Notiz)'
+          : quoteRoleSignal === 'customer'
+            ? 'Kunde'
+            : speakerLabel;
 
     // Hard Guardrail: Human edits are NEVER silently overwritten or given stale new risk cards!
     if (target.humanEdited) {
@@ -1066,7 +1316,7 @@ async function applyVerifiedCandidateExtraction(params: {
         proposedValue: target.value[0] ?? proposedValue,
         shortValue: target.value[0] ?? proposedValue,
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         note: `Manuelle Klärung bleibt geschützt. Neuer Gesprächshinweis (${timestamp}): „${quote}“`,
         protectedHumanEdit: true,
         matchedActiveQuestion,
@@ -1100,7 +1350,7 @@ async function applyVerifiedCandidateExtraction(params: {
             ? `${proposedValue} · Foto fehlt`
             : 'Sprachhinweis notiert · Foto fehlt',
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         note: `Im Gespräch genannt (${timestamp}): „${quote}“. Pflichtfoto muss weiterhin aufgenommen werden.`,
         photoStillRequired: true,
         matchedActiveQuestion,
@@ -1121,14 +1371,14 @@ async function applyVerifiedCandidateExtraction(params: {
         proposedValue,
         shortValue: 'Foto & Aussage widersprüchlich',
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         transcriptProposal: proposedValue,
         note:
           rawUpd.reason
             ?.replace(/\s+[—–]\s+|—/g, ': ')
             .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
             .trim() ||
-          `Widerspruch erkannt: Foto zeigt „${existingPhotoText}“, ${speakerLabel === 'Kunde' ? 'Kunde' : 'Berater'} sagt bei ${timestamp}: „${quote}“.`,
+          `Widerspruch erkannt: Foto zeigt „${existingPhotoText}“, ${updateSpeakerLabel === 'Kunde' ? 'Kunde' : updateSpeakerLabel === 'Gespräch' ? 'Gespräch' : 'Berater'} sagt bei ${timestamp}: „${quote}“.`,
         matchedActiveQuestion,
       });
       continue;
@@ -1144,7 +1394,7 @@ async function applyVerifiedCandidateExtraction(params: {
             ? `${proposedValue.slice(0, 35)}…`
             : `${proposedValue} · prüfen`,
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         note:
           rawUpd.reason
             ?.replace(/\s+[—–]\s+|—/g, ': ')
@@ -1162,9 +1412,12 @@ async function applyVerifiedCandidateExtraction(params: {
       proposedValue,
       shortValue: proposedValue.length > 40 ? `${proposedValue.slice(0, 37)}…` : proposedValue,
       verbatimQuote: quote,
-      speakerRole: speakerLabel,
+      speakerRole: updateSpeakerLabel,
       note:
-        rawUpd.reason?.trim() || `Automatisch aus Live-Gespräch (${timestamp}) belegt: „${quote}“.`,
+        rawUpd.reason
+          ?.replace(/\s+[—–]\s+|—/g, ': ')
+          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+          .trim() || `Automatisch aus Live-Gespräch (${timestamp}) belegt: „${quote}“.`,
       matchedActiveQuestion,
     });
   }
@@ -1248,15 +1501,24 @@ function buildActiveQuestionPromptBlock(
  *    - Contradictions against existing photo evidence immediately flip to `status: 'conflict'`
  *    - Human-edited items (`humanEdited: true`) are NEVER overwritten
  */
+function buildRecordingModeHint(recordingMode?: VoiceRecordingMode): string {
+  return recordingMode === 'solo_notes'
+    ? 'AUFNAHME_MODUS: solo_notes (nur eigene Notizen des Beraters). Setze speaker IMMER auf "Berater", niemals "Kunde".'
+    : 'AUFNAHME_MODUS: two_party. Schalte den Sprecher NICHT blind bei Redepausen um. Nur bei eindeutigen Rollen-Signalen wechseln, sonst stabil beim vorherigen Sprecher bleiben.';
+}
+
 export async function processLiveVoiceTurn(params: {
   visitId: string;
   audioBase64?: string;
   mimeType?: string;
   segmentText?: string;
   startSeconds?: number;
+  recordingMode?: VoiceRecordingMode;
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
+  /** Precomputed by the batch path, which already decoded the chunk audio. */
+  acousticProfile?: AcousticVoiceProfile | null;
 }): Promise<LiveVoiceTurnResult> {
   const cfg = getServerConfig();
   const startSec = Math.max(0, Math.round(Number(params.startSeconds ?? 0)));
@@ -1267,14 +1529,19 @@ export async function processLiveVoiceTurn(params: {
     ? 'direct-text'
     : 'no-speech';
 
-  if (!transcript && params.audioBase64) {
-    const stt = await transcribeAudioBuffer({
-      audio: Buffer.from(params.audioBase64, 'base64'),
-      mimeType: params.mimeType,
-      language: 'de',
-    });
-    transcript = stt.text.trim();
-    transcriptionMode = stt.mode;
+  let acousticProfile: AcousticVoiceProfile | null = params.acousticProfile ?? null;
+  if (params.audioBase64) {
+    const audioBuffer = Buffer.from(params.audioBase64, 'base64');
+    acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
+    if (!transcript) {
+      const stt = await transcribeAudioBuffer({
+        audio: audioBuffer,
+        mimeType: params.mimeType,
+        language: 'de',
+      });
+      transcript = stt.text.trim();
+      transcriptionMode = stt.mode;
+    }
   }
 
   // Ignore silence, coughs, or 1-char noise (allow 2-char "Ja"/"63" when answering a recent or active question)
@@ -1298,7 +1565,14 @@ export async function processLiveVoiceTurn(params: {
   const deterministicCandidate = extractDeterministicLiveTurn(transcript, params.checklistItems, {
     activeQuestion: params.activeQuestion,
     recentSegments: params.recentSegments,
+    startSeconds: startSec,
+    recordingMode: params.recordingMode,
   });
+  const speakerContext = {
+    visitId: params.visitId,
+    recordingMode: params.recordingMode,
+    acousticProfile,
+  };
 
   // Fast-path: pure question without any answer yet -> never waste an LLM roundtrip or fake an answer
   const qaSplit = splitQuestionAndAnswerInSameSegment(transcript);
@@ -1314,6 +1588,7 @@ export async function processLiveVoiceTurn(params: {
       checklistItems: params.checklistItems,
       recentSegments: params.recentSegments,
       activeQuestion: params.activeQuestion,
+      ...speakerContext,
     });
   }
 
@@ -1326,6 +1601,9 @@ export async function processLiveVoiceTurn(params: {
         currentValue: it.value,
         hasPhotoEvidence: Boolean(it.hasPhotoEvidence),
         photoProposal: it.photoProposal,
+        ...(typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
       }));
       const contextBlock = (params.recentSegments ?? [])
         .slice(-5)
@@ -1336,27 +1614,30 @@ export async function processLiveVoiceTurn(params: {
         transcript,
         params.recentSegments,
       );
+      const modeHint = buildRecordingModeHint(params.recordingMode);
 
       const { data } = await generateGeminiJson<RawCandidateExtraction>({
         systemInstruction: [
           'Du bist der Echtzeit-Feld-Extraktor für eine PV- & Wärmepumpen-Hausbegehung.',
           'Analysiere NUR die aktuelle gesprochene Aussage (`AKTUELLES_SEGMENT`) im Kontext der bisherigen Sätze und ordne belegte Fakten den passenden `CHECKLISTEN_FELDERN` zu.',
           'STRENGE REGELN:',
-          '1. `speaker`: `"Kunde"` (wenn Hausbesitzer über sein Haus spricht) oder `"Berater"` (wenn Handwerker/Techniker diktiert/prüft).',
+          '1. `speaker`: `"Kunde"` (wenn Hausbesitzer über sein Haus spricht) oder `"Berater"` (wenn Handwerker/Techniker diktiert/prüft). Im Modus `solo_notes` IMMER `"Berater"`. Sonst den Sprecher NICHT bei jeder Redepause umschalten: nur bei eindeutigen Rollen-Signalen (Berater fragt mit Sie/Ihr/nächste Frage, Kunde antwortet mit wir haben/bei uns/unser), sonst beim vorherigen Sprecher bleiben.',
           '2. `verbatimQuote` MUSS ein 100% buchstabengetreuer Teilstring aus `AKTUELLES_SEGMENT` sein (keine Auslassungspunkte `...`, keine Umformulierung!).',
           '3. Erfinde NIEMALS Werte für nicht erwähnte Felder (`updates: []`, wenn das Segment nur Smalltalk oder NUR eine unbeantwortete Frage enthält).',
           '4. FOKUS AUF `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM`: Wenn der Berater diese Frage gerade gestellt hat (`beraterHatDieseFrageSoebenGestellt: true`, im vorherigen Satz oder vor einem `?` im selben Segment) oder `AKTUELLES_SEGMENT` diese Frage direkt beantwortet (auch kurz wie `"Ja"`, `"Nein"`, `"63 Ampere"`, `"10 kWp"`, `"Im Herbst"`), ordne die Antwort sofort `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM.itemId` zu!',
           '5. `proposedValue`: kurzer, präziser deutscher Fachwert (max. 45 Zeichen, z.B. `"Fußbodenheizung (EG)"`, `"Durchlauferhitzer"`, `"63 A"`, `"Ja"`, `"Nein"`). Bauteile immer ausschreiben, KEINE Abkürzungen wie `HK`, `FBH`, `WW`, `WP` oder `DLE` (nur Stockwerke `EG`, `OG`, `DG`, `KG` und Einheiten `A`, `kW`, `kWp`, `m` sind erlaubt).',
           '6. `contradictsPhoto`: `true` NUR wenn `hasPhotoEvidence: true` ist UND die gesprochene Aussage dem vorhandenen `photoProposal`/`currentValue` inhaltlich widerspricht!',
           '7. `requiresHumanReview`: `true` bei Gefahren/Unsicherheit (Asbest/Wellplatten vor 1993 -> `hazard:"asbestos_roof"`, Schraubsicherungen/Holztafel/kein SLS -> `hazard:"old_meter_cabinet"`, 35A Hausanschluss -> `hazard:"main_fuse_35a"`, Wärmepumpe <3m vor Fenster/Lichtschacht/Grenze -> `hazard:"hp_distance_r290"`, oder unklare Kundenaussage). Sonst `hazard:"none"`.',
+          '8. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Trägt ein Feld diesen Zeitstempel nahe am aktuellen Segment, hat der Berater die Frage gerade gestellt und abgehakt. Ordne auch kurze direkte Antworten (z.B. `"Ja, gerne"`, `"Nein, haben wir nicht"`, `"In 3 Wochen"`) diesem Feld zu, sofern `AKTUELLES_SEGMENT` wirklich eine Antwort enthält. Bei reinem Smalltalk NIEMALS ein Update erfinden.',
           'Antworte exakt als JSON: {"speaker":"Kunde","updates":[{"itemId":"...","proposedValue":"...","verbatimQuote":"...","contradictsPhoto":false,"requiresHumanReview":false,"hazard":"none","reason":"kurze deutsche Begründung"}]}',
         ].join('\n'),
         parts: [
           {
             text: [
+              modeHint,
               activeQBlock,
               contextBlock ? `BISHERIGER_KONTEXT:\n${contextBlock}\n` : '',
-              `AKTUELLES_SEGMENT:\n${transcript}\n`,
+              `AKTUELLES_SEGMENT (${timestamp}, ${startSec}s):\n${transcript}\n`,
               `CHECKLISTEN_FELDER:\n${JSON.stringify(compactCatalog)}`,
             ]
               .filter(Boolean)
@@ -1380,6 +1661,19 @@ export async function processLiveVoiceTurn(params: {
         if (detActiveHit) {
           geminiUpdates.unshift(detActiveHit);
         }
+      }
+      // Safety net for pre-checked questions: if Gemini found nothing, keep the deterministic
+      // timestamp match on a pending item (still verified verbatim below).
+      if (geminiUpdates.length === 0) {
+        const pendingIds = new Set(
+          params.checklistItems
+            .filter((it) => typeof it.pendingAudioEvidenceAtSeconds === 'number')
+            .map((it) => it.id),
+        );
+        const detPendingHits = (deterministicCandidate.updates ?? []).filter((u) =>
+          pendingIds.has(String(u.itemId ?? '')),
+        );
+        geminiUpdates.push(...detPendingHits);
       }
 
       rawExtracted = {
@@ -1407,6 +1701,7 @@ export async function processLiveVoiceTurn(params: {
     checklistItems: params.checklistItems,
     recentSegments: params.recentSegments,
     activeQuestion: params.activeQuestion,
+    ...speakerContext,
   });
 }
 
@@ -1427,6 +1722,7 @@ export async function processLiveVoiceTurnBatch(params: {
     segmentText?: string;
     startSeconds?: number;
   }[];
+  recordingMode?: VoiceRecordingMode;
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
@@ -1445,18 +1741,24 @@ export async function processLiveVoiceTurnBatch(params: {
         ? 'direct-text'
         : 'no-speech';
 
-      if (!transcript && chunk.audioBase64) {
-        const stt = await transcribeAudioBuffer({
-          audio: Buffer.from(chunk.audioBase64, 'base64'),
-          mimeType: chunk.mimeType,
-          language: 'de',
-        });
-        transcript = stt.text.trim();
-        transcriptionMode = stt.mode;
+      let acousticProfile: AcousticVoiceProfile | null = null;
+      if (chunk.audioBase64) {
+        const audioBuffer = Buffer.from(chunk.audioBase64, 'base64');
+        acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
+        if (!transcript) {
+          const stt = await transcribeAudioBuffer({
+            audio: audioBuffer,
+            mimeType: chunk.mimeType,
+            language: 'de',
+          });
+          transcript = stt.text.trim();
+          transcriptionMode = stt.mode;
+        }
       }
 
       return {
         idx,
+        acousticProfile,
         clientChunkId: chunk.clientChunkId,
         startSec,
         timestamp,
@@ -1492,9 +1794,11 @@ export async function processLiveVoiceTurnBatch(params: {
           visitId: params.visitId,
           segmentText: entry.transcript,
           startSeconds: entry.startSec,
+          recordingMode: params.recordingMode,
           checklistItems: params.checklistItems,
           recentSegments: params.recentSegments,
           activeQuestion: params.activeQuestion,
+          acousticProfile: entry.acousticProfile,
         });
         results.push({
           clientChunkId: entry.clientChunkId,
@@ -1529,6 +1833,9 @@ export async function processLiveVoiceTurnBatch(params: {
         currentValue: it.value,
         hasPhotoEvidence: Boolean(it.hasPhotoEvidence),
         photoProposal: it.photoProposal,
+        ...(typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
       }));
       const contextBlock = (params.recentSegments ?? [])
         .slice(-5)
@@ -1543,7 +1850,8 @@ export async function processLiveVoiceTurnBatch(params: {
           'Du bist der Echtzeit-Feld-Extraktor für eine PV- & Wärmepumpen-Hausbegehung.',
           'Analysiere mehrere hintereinander offline aufgenommene Gesprächssegmente (`SEGMENT_0`, `SEGMENT_1`, ...) in chronologischer Reihenfolge.',
           'STRENGE REGELN:',
-          '1. Gib für jedes Segment mit `index` (`0`, `1`, ...) `speaker` (`"Kunde"` oder `"Berater"`) und `updates` an.',
+          '1. Gib für jedes Segment mit `index` (`0`, `1`, ...) `speaker` (`"Kunde"` oder `"Berater"`) und `updates` an. Im Modus `solo_notes` ist `speaker` IMMER `"Berater"`; sonst nur bei eindeutigen Rollen-Signalen wechseln.',
+          '7. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Kurze direkte Antworten nahe diesem Zeitstempel gehören zu diesem Feld. Bei Smalltalk keine Updates erfinden.',
           '2. `verbatimQuote` MUSS ein 100% buchstabengetreuer Teilstring aus GENAU DIESEM `SEGMENT_index` sein!',
           '3. Wenn ein Segment eine Frage stellt (insbesondere `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM`) und das nächste Segment die Antwort liefert (z.B. `"Ja"`, `"Nein"`, `"63 Ampere"`), hat das Frage-Segment `updates: []` und das Antwort-Segment das passende Update.',
           '4. `proposedValue`: kurzer deutscher Fachwert ohne Abkürzungen wie `HK`, `FBH`, `WW`, `WP`, `DLE`.',
@@ -1554,6 +1862,7 @@ export async function processLiveVoiceTurnBatch(params: {
         parts: [
           {
             text: [
+              buildRecordingModeHint(params.recordingMode),
               params.activeQuestion
                 ? `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM:\n${JSON.stringify(params.activeQuestion)}`
                 : '',
@@ -1617,6 +1926,8 @@ export async function processLiveVoiceTurnBatch(params: {
     const detCandidate = extractDeterministicLiveTurn(entry.transcript, workingChecklist, {
       activeQuestion: workingActiveQuestion,
       recentSegments: workingRecent,
+      startSeconds: entry.startSec,
+      recordingMode: params.recordingMode,
     });
 
     let rawExtracted: RawCandidateExtraction;
@@ -1635,6 +1946,16 @@ export async function processLiveVoiceTurnBatch(params: {
           (u) => u.itemId === workingActiveQuestion?.itemId,
         );
         if (detActive) mergedUpdates.unshift(detActive);
+      }
+      if (mergedUpdates.length === 0) {
+        const pendingIds = new Set(
+          workingChecklist
+            .filter((it) => typeof it.pendingAudioEvidenceAtSeconds === 'number')
+            .map((it) => it.id),
+        );
+        mergedUpdates.push(
+          ...(detCandidate.updates ?? []).filter((u) => pendingIds.has(String(u.itemId ?? ''))),
+        );
       }
       rawExtracted = {
         speaker: fromGemini?.speaker ?? detCandidate.speaker,
@@ -1656,6 +1977,9 @@ export async function processLiveVoiceTurnBatch(params: {
       checklistItems: workingChecklist,
       recentSegments: workingRecent,
       activeQuestion: workingActiveQuestion,
+      visitId: params.visitId,
+      recordingMode: params.recordingMode,
+      acousticProfile: entry.acousticProfile,
     });
 
     if (verifiedTurn.segment) {

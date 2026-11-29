@@ -16,7 +16,11 @@ export function PendingAnswerNotice({
   onConfirm: () => void;
   onAskAgain: () => void;
 }) {
-  const speaker = proposal.speakerLabel.startsWith('Kunde') ? 'Kunde' : 'Berater';
+  const speaker = proposal.speakerLabel.startsWith('Kunde')
+    ? 'Kunde'
+    : proposal.speakerLabel.startsWith('Gespräch')
+      ? 'Gespräch'
+      : 'Berater';
   return (
     <div className="ap-pending-notice" role="status">
       <span className="ap-pending-notice-label">Neue Antwort aus dem Gespräch</span>

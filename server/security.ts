@@ -250,12 +250,22 @@ function parseOptionalActiveQuestion(
   return { itemId, label: label || question, question };
 }
 
+function parseOptionalRecordingMode(
+  raw: unknown,
+): 'solo_notes' | 'conversation' | 'two_party' | undefined {
+  const mode = shortString(raw, 24, 'recordingMode');
+  return mode === 'solo_notes' || mode === 'conversation' || mode === 'two_party'
+    ? mode
+    : undefined;
+}
+
 export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   visitId: string;
   audioBase64?: string;
   mimeType?: string;
   segmentText?: string;
   startSeconds: number;
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
   checklistItems: {
     id: string;
     label: string;
@@ -266,6 +276,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     requiresPhoto?: boolean;
     photoProposal?: string;
     humanEdited?: boolean;
+    pendingAudioEvidenceAtSeconds?: number;
   }[];
   recentSegments: { timestamp: string; speaker: string; text: string }[];
   activeQuestion?: { itemId: string; label: string; question: string };
@@ -280,6 +291,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   const segmentText = shortString(body.segmentText, LIMITS.maxSegmentChars, 'segmentText');
   const rawSec = Number(body.startSeconds ?? 0);
   const startSeconds = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0;
+  const recordingMode = parseOptionalRecordingMode(body.recordingMode);
 
   const rawItems = body.checklistItems ?? [];
   if (!Array.isArray(rawItems) || rawItems.length > 100) {
@@ -310,6 +322,11 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
       requiresPhoto: Boolean(r.requiresPhoto),
       photoProposal: shortString(r.photoProposal, 240, 'item.photoProposal'),
       humanEdited: Boolean(r.humanEdited),
+      ...(typeof r.pendingAudioEvidenceAtSeconds === 'number' &&
+      Number.isFinite(r.pendingAudioEvidenceAtSeconds) &&
+      r.pendingAudioEvidenceAtSeconds >= 0
+        ? { pendingAudioEvidenceAtSeconds: Math.min(r.pendingAudioEvidenceAtSeconds, 86_400) }
+        : {}),
     };
   });
 
@@ -335,6 +352,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     mimeType,
     segmentText,
     startSeconds,
+    recordingMode,
     checklistItems,
     recentSegments,
     activeQuestion,
@@ -350,12 +368,14 @@ export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
     segmentText?: string;
     startSeconds: number;
   }[];
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
   checklistItems: ReturnType<typeof validateVoiceLiveTurnBody>['checklistItems'];
   recentSegments: ReturnType<typeof validateVoiceLiveTurnBody>['recentSegments'];
   activeQuestion?: { itemId: string; label: string; question: string };
 } {
   const base = validateVoiceLiveTurnBody({
     visitId: body.visitId,
+    recordingMode: body.recordingMode,
     checklistItems: body.checklistItems,
     recentSegments: body.recentSegments,
     activeQuestion: body.activeQuestion,
@@ -401,6 +421,7 @@ export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
   return {
     visitId: base.visitId,
     chunks,
+    recordingMode: base.recordingMode,
     checklistItems: base.checklistItems,
     recentSegments: base.recentSegments,
     activeQuestion: base.activeQuestion,

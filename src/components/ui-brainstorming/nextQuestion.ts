@@ -325,7 +325,10 @@ export function getOrderedOpenQuestions(
   scopedItems: BrainstormChecklistItem[],
   activeZone: ZoneId | 'all',
 ): BrainstormChecklistItem[] {
-  const openItems = scopedItems.filter((item) => item.status !== 'filled');
+  // Questions pre-checked in conversation ("Beleg folgt") leave the card right away.
+  const openItems = scopedItems.filter(
+    (item) => item.status !== 'filled' && item.pendingAudioEvidenceState !== 'pending',
+  );
 
   return [...openItems].sort((a, b) => {
     const catDiff = itemCategoryRank(a) - itemCategoryRank(b);
@@ -354,7 +357,10 @@ export function getQuestionCardState(
 ): QuestionCardState {
   if (askAgainItemId) {
     const askAgainItem = scopedItems.find(
-      (item) => item.id === askAgainItemId && item.status !== 'filled',
+      (item) =>
+        item.id === askAgainItemId &&
+        item.status !== 'filled' &&
+        item.pendingAudioEvidenceState !== 'pending',
     );
     if (askAgainItem && !isPhotoOnlyItem(askAgainItem)) {
       return {
@@ -368,6 +374,14 @@ export function getQuestionCardState(
 
   const ordered = getOrderedOpenQuestions(scopedItems, activeZone);
   if (ordered.length === 0) {
+    if (scopedItems.some((item) => item.pendingAudioEvidenceState === 'pending')) {
+      return {
+        kind: 'complete',
+        eyebrow: 'Gespräch',
+        headline: 'Alle Fragen geklärt',
+        subline: 'Beleg folgt aus Aufnahme',
+      };
+    }
     return {
       kind: 'complete',
       eyebrow: 'Begehung vollständig',

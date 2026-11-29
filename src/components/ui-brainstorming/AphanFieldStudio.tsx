@@ -47,6 +47,7 @@ import {
   useContinuousVoiceCopilot,
   type ActiveQuestionContext,
   type LiveTurnServerResponse,
+  type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
 import {
   AppointmentsHome,
@@ -64,9 +65,14 @@ import {
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
 import {
+  canPreCheckQuestion,
+  finalizeUnresolvedPendingAudioEvidence,
   formatConciseQuestion,
   getOrderedOpenQuestions,
   getQuestionCardState,
+  markQuestionAnsweredPendingEvidence,
+  NextQuestionCheckButton,
+  settlePendingAudioEvidence,
 } from './NextQuestionCard';
 import {
   AnswerProposalPanel,
@@ -211,6 +217,7 @@ export function AphanFieldStudio({
   const [listFilter, setListFilter] = useState<'all' | 'open'>('all');
   const [evalOpen, setEvalOpen] = useState(false);
   const [finishWarningOpen, setFinishWarningOpen] = useState(false);
+  const [isReconcilingFinish, setIsReconcilingFinish] = useState(false);
   const [completedAppointmentIds, setCompletedAppointmentIds] = useState<string[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [activeEvidenceId, setActiveEvidenceId] = useState<string>('');
@@ -226,6 +233,17 @@ export function AphanFieldStudio({
   itemsRef.current = items;
   const evidenceMapRef = useRef<Record<string, BrainstormEvidence>>(evidenceMap);
   evidenceMapRef.current = evidenceMap;
+  const risksRef = useRef<BrainstormRisk[]>(risks);
+  risksRef.current = risks;
+  const voiceNotesRef = useRef<InputTranscriptSegment[]>(voiceNotes);
+  voiceNotesRef.current = voiceNotes;
+  const recordingConsentsRef = useRef<Record<string, RecordingConsent>>(recordingConsents);
+  recordingConsentsRef.current = recordingConsents;
+  const activeReconcileRef = useRef<Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> | null>(null);
   const activeAppointmentIdRef = useRef<string>(activeAppointment.id);
   activeAppointmentIdRef.current = activeAppointment.id;
   const activeZoneRef = useRef<ZoneId | 'all'>(activeZone);
@@ -331,9 +349,16 @@ export function AphanFieldStudio({
     };
   }
 
-  function applyEvaluatedVoiceTurn(targetVisitId: string, turn: LiveTurnServerResponse): string[] {
+  function applyEvaluatedVoiceTurn(
+    targetVisitId: string,
+    turn: LiveTurnServerResponse,
+    options?: { replay?: boolean },
+  ): string[] {
     if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
+    // `replay`: an already transcribed segment is re-checked against `✓` pre-checked questions.
+    // It is not a new statement, so it adds no transcript line and does not move the selection.
+    const isReplay = Boolean(options?.replay);
 
     // Open points (`missing`) and explicitly re-asked questions (`askAgainItemId`) tick off
     // immediately when a verified answer arrives so the conversation flows briskly.
@@ -374,19 +399,23 @@ export function AphanFieldStudio({
       );
     }
 
-    setVoiceNotes((prev) => [
-      ...prev,
-      {
-        id: seg.id,
-        speaker: seg.speaker,
-        startSeconds: seg.startSeconds,
-        timestamp: seg.timestamp,
-        text: seg.text,
-      },
-    ]);
+    if (!isReplay) {
+      setVoiceNotes((prev) => [
+        ...prev,
+        {
+          id: seg.id,
+          speaker: seg.speaker,
+          startSeconds: seg.startSeconds,
+          timestamp: seg.timestamp,
+          text: seg.text,
+        },
+      ]);
+    }
 
-    setEvidenceMap((prev) => {
-      const next = { ...prev };
+    // Built eagerly so a following replay turn or the final handover sees the new evidence at once.
+    const newEvidence: Record<string, BrainstormEvidence> = {};
+    {
+      const next = newEvidence;
       if (turn.patches.length === 0) {
         const fallbackEvId = `ev-${seg.id}`;
         next[fallbackEvId] = {
@@ -414,6 +443,10 @@ export function AphanFieldStudio({
           };
         }
       }
+    }
+    evidenceMapRef.current = { ...evidenceMapRef.current, ...newEvidence };
+    setEvidenceMap((prev) => {
+      const next = { ...prev, ...newEvidence };
       evidenceMapRef.current = next;
       return next;
     });
@@ -510,8 +543,16 @@ export function AphanFieldStudio({
         };
       });
 
-      itemsRef.current = nextItems;
-      setItems(nextItems);
+      // A verified quote arrived for a `✓` pre-checked question: it is now judged by real evidence.
+      const answeredItemIds = new Set(
+        turn.patches
+          .filter((p) => !p.protectedHumanEdit && !proposalItemIds.has(p.itemId))
+          .map((p) => p.itemId),
+      );
+      const settledItems = settlePendingAudioEvidence(nextItems, answeredItemIds);
+
+      itemsRef.current = settledItems;
+      setItems(settledItems);
 
       if (autoTickedItemIds.size > 0) {
         setPendingAnswers((prev) =>
@@ -553,7 +594,7 @@ export function AphanFieldStudio({
       }
 
       const firstPatchedId = turn.patches[0]?.itemId;
-      if (firstPatchedId && !mobileDrawerOpenRef.current) {
+      if (firstPatchedId && !isReplay && !mobileDrawerOpenRef.current) {
         setSelectedItemId(firstPatchedId);
         setActiveEvidenceId(`ev-${seg.id}-${firstPatchedId}`);
       }
@@ -572,27 +613,35 @@ export function AphanFieldStudio({
     return appliedBadges;
   }
 
+  function buildVoiceChecklistSnapshot(): LiveVoiceChecklistSnapshot[] {
+    return itemsRef.current.map((it) => {
+      const photoEv = it.evidenceIds
+        .map((id) => evidenceMapRef.current[id])
+        .find((e) => e?.type === 'photo');
+      return {
+        id: it.id,
+        label: it.label,
+        zoneId: it.zoneId,
+        status: it.status,
+        value: it.value,
+        hasPhotoEvidence: Boolean(photoEv),
+        requiresPhoto: isStrictPhotoOnlySlot(it),
+        photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
+        humanEdited: it.humanEdited,
+        ...(it.pendingAudioEvidenceState === 'pending' &&
+        typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
+      };
+    });
+  }
+
   const voiceCopilot = useContinuousVoiceCopilot({
     visitId: activeAppointment.id,
     isOffline,
-    getChecklistSnapshot: () =>
-      itemsRef.current.map((it) => {
-        const photoEv = it.evidenceIds
-          .map((id) => evidenceMapRef.current[id])
-          .find((e) => e?.type === 'photo');
-        return {
-          id: it.id,
-          label: it.label,
-          zoneId: it.zoneId,
-          status: it.status,
-          value: it.value,
-          hasPhotoEvidence: Boolean(photoEv),
-          requiresPhoto: isStrictPhotoOnlySlot(it),
-          photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
-          humanEdited: it.humanEdited,
-        };
-      }),
+    getChecklistSnapshot: buildVoiceChecklistSnapshot,
     getActiveQuestion: computeLiveActiveQuestion,
+    getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
   });
@@ -730,6 +779,144 @@ export function AphanFieldStudio({
     (p) => p.visitId === activeAppointment.id && scopedItems.some((item) => item.id === p.itemId),
   );
   const currentProposal = visitPendingAnswers[0];
+
+  /**
+   * Re-checks already transcribed segments against `✓` pre-checked questions (only those): a
+   * matching verbatim answer near the tap time is attached as transcript evidence. With
+   * `finalizeMissing`, pre-checked points still without a quote become "Beleg im Ton fehlt".
+   */
+  async function reconcilePendingAudioEvidence(
+    segmentsToCheck: InputTranscriptSegment[],
+    options?: { finalizeMissing?: boolean },
+  ): Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> {
+    const targetVisitId = activeAppointmentIdRef.current;
+    const ordered = [...segmentsToCheck].sort((a, b) => a.startSeconds - b.startSeconds);
+
+    for (let i = 0; i < ordered.length && !isOffline; i++) {
+      const seg = ordered[i]!;
+      const pendingNearby = itemsRef.current.filter(
+        (it) =>
+          it.pendingAudioEvidenceState === 'pending' &&
+          typeof it.pendingAudioEvidenceAtSeconds === 'number' &&
+          Math.abs(seg.startSeconds - it.pendingAudioEvidenceAtSeconds) <= 45,
+      );
+      if (pendingNearby.length === 0) continue;
+      const pendingIds = new Set(pendingNearby.map((it) => it.id));
+      const recentSegments = ordered.slice(Math.max(0, i - 4), i).map((prev) => ({
+        timestamp: prev.timestamp ?? '00:00',
+        speaker:
+          prev.speaker === 'homeowner'
+            ? 'Kunde'
+            : prev.speaker === 'consultant'
+              ? 'Berater (Solo-Notiz)'
+              : 'Gespräch',
+        text: prev.text,
+      }));
+
+      try {
+        const res = await fetch('/api/voice-live-turn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitId: targetVisitId,
+            segmentText: seg.text,
+            startSeconds: seg.startSeconds,
+            recordingMode: recordingConsentsRef.current[targetVisitId]?.mode,
+            checklistItems: buildVoiceChecklistSnapshot(),
+            recentSegments,
+          }),
+        });
+        if (!res.ok) continue;
+        const turnData = (await res.json()) as LiveTurnServerResponse;
+        if (targetVisitId !== activeAppointmentIdRef.current) break;
+        const pendingPatches = turnData.patches.filter((p) => pendingIds.has(p.itemId));
+        if (turnData.skipped || !turnData.segment || pendingPatches.length === 0) continue;
+        // Keep the original segment id and time so quote playback stays linked to the recording.
+        applyEvaluatedVoiceTurn(
+          targetVisitId,
+          {
+            ...turnData,
+            patches: pendingPatches,
+            risks: turnData.risks.filter((r) => pendingIds.has(r.relatedItemId)),
+            segment: {
+              ...turnData.segment,
+              id: seg.id || turnData.segment.id,
+              startSeconds: seg.startSeconds,
+              timestamp: seg.timestamp || turnData.segment.timestamp,
+            },
+          },
+          { replay: true },
+        );
+      } catch {
+        // Backend not reachable: the point stays "Beleg folgt" and is checked again later.
+      }
+    }
+
+    if (
+      options?.finalizeMissing &&
+      targetVisitId === activeAppointmentIdRef.current &&
+      !isOffline &&
+      voiceCopilot.queuedOfflineCount === 0
+    ) {
+      const finalized = finalizeUnresolvedPendingAudioEvidence(itemsRef.current);
+      if (finalized.items !== itemsRef.current) {
+        itemsRef.current = finalized.items;
+        setItems(finalized.items);
+      }
+    }
+
+    return {
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      risks: risksRef.current,
+    };
+  }
+
+  function handleMarkQuestionPendingEvidence(itemId: string) {
+    const atSeconds = voiceCopilot.getCurrentTimelineSeconds();
+    const nextItems = markQuestionAnsweredPendingEvidence(itemsRef.current, itemId, atSeconds);
+    if (nextItems === itemsRef.current) return;
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    if (askAgainItemIdRef.current === itemId) {
+      askAgainItemIdRef.current = null;
+      setAskAgainItemId(null);
+    }
+    // The answer may already be transcribed from just before the tap: attach its quote right away.
+    if (!isOffline) {
+      const nearby = voiceNotesRef.current.filter(
+        (seg) => Math.abs(seg.startSeconds - atSeconds) <= 45,
+      );
+      if (nearby.length > 0) void reconcilePendingAudioEvidence(nearby);
+    }
+  }
+
+  /** Final end check when the summary opens or is sent: sync buffered audio, match, then be honest. */
+  function reconcileVoiceEvidenceBeforeFinish(): Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> {
+    if (activeReconcileRef.current) return activeReconcileRef.current;
+    const run = (async () => {
+      setIsReconcilingFinish(true);
+      try {
+        await voiceCopilot.flushAndSyncPendingAudio();
+        return await reconcilePendingAudioEvidence(voiceNotesRef.current.slice(-24), {
+          finalizeMissing: true,
+        });
+      } finally {
+        setIsReconcilingFinish(false);
+        activeReconcileRef.current = null;
+      }
+    })();
+    activeReconcileRef.current = run;
+    return run;
+  }
 
   // The card looks "live" while the microphone runs and during the demo conversation.
   const cardIsLive = voiceCopilot.isListening || simulatingVoice;
@@ -1591,6 +1778,10 @@ export function AphanFieldStudio({
 
   function handleFinishVisitClick() {
     setFinishWarningOpen(true);
+    const hasPendingAudio = itemsRef.current.some((i) => i.pendingAudioEvidenceState === 'pending');
+    if (hasPendingAudio || voiceCopilot.queuedOfflineCount > 0) {
+      void reconcileVoiceEvidenceBeforeFinish();
+    }
   }
 
   if (!visitPersistence.ready) {
@@ -1910,24 +2101,43 @@ export function AphanFieldStudio({
                       )}
                     </span>
                     {currentProposal ? null : askAgainQuestion ? (
-                      <button
-                        type="button"
-                        className="ap-answer-skip"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setAskAgainItemId(null);
-                        }}
-                      >
-                        Weiter
-                      </button>
+                      <div className="ap-question-top-actions">
+                        {canPreCheckQuestion(askAgainQuestion) && (
+                          <NextQuestionCheckButton
+                            onCheck={() => handleMarkQuestionPendingEvidence(askAgainQuestion.id)}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="ap-answer-skip"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAskAgainItemId(null);
+                          }}
+                        >
+                          Weiter
+                        </button>
+                      </div>
                     ) : (
-                      <span className="ap-question-action-hint">
-                        {voiceCopilot.isListening
-                          ? 'Tippen zum Stoppen'
-                          : isOffline
-                            ? 'Offline · speichert lokal'
-                            : 'Aufnahme starten'}
-                      </span>
+                      <div className="ap-question-top-actions">
+                        <span className="ap-question-action-hint">
+                          {voiceCopilot.isListening
+                            ? 'Tippen zum Stoppen'
+                            : isOffline
+                              ? 'Offline · speichert lokal'
+                              : 'Aufnahme starten'}
+                        </span>
+                        {questionCard.kind === 'question' &&
+                          questionCard.item &&
+                          !caseLoading &&
+                          canPreCheckQuestion(questionCard.item) && (
+                            <NextQuestionCheckButton
+                              onCheck={() =>
+                                handleMarkQuestionPendingEvidence(questionCard.item!.id)
+                              }
+                            />
+                          )}
+                      </div>
                     )}
                   </div>
                   {currentProposal ? (
@@ -2112,14 +2322,28 @@ export function AphanFieldStudio({
                         >
                           {/* A filled point with an undecided cost risk still needs attention. */}
                           <span
-                            className={`ap-check ${riskOpen && item.status === 'filled' ? 'needs_human' : item.status}`}
+                            className={`ap-check ${
+                              riskOpen && item.status === 'filled'
+                                ? 'needs_human'
+                                : item.status !== 'filled' &&
+                                    item.pendingAudioEvidenceState === 'pending'
+                                  ? 'pending_evidence'
+                                  : item.status !== 'filled' &&
+                                      item.pendingAudioEvidenceState === 'missing_in_audio'
+                                    ? 'needs_human'
+                                    : item.status
+                            }`}
                             aria-hidden="true"
                           >
                             {item.status === 'filled' && !riskOpen ? (
                               <Check size={15} strokeWidth={2.5} />
+                            ) : item.status !== 'filled' &&
+                              item.pendingAudioEvidenceState === 'pending' ? (
+                              <Check size={13} strokeWidth={2.3} />
                             ) : riskOpen ||
                               item.status === 'conflict' ||
-                              item.status === 'needs_human' ? (
+                              item.status === 'needs_human' ||
+                              item.pendingAudioEvidenceState === 'missing_in_audio' ? (
                               <span className="ap-bang">!</span>
                             ) : null}
                           </span>
@@ -2709,6 +2933,21 @@ export function AphanFieldStudio({
         evidenceMap={evidenceMap}
         risks={scopedRisks}
         localFileNamesByUrl={localFileNamesByUrl}
+        isReconciling={isReconcilingFinish}
+        onBeforeCompleteVisit={async () => {
+          const reconciled = await reconcileVoiceEvidenceBeforeFinish();
+          const relevant = reconciled.items.filter((it) =>
+            it.scopes.some((s) => activeScopes.includes(s)),
+          );
+          const nextScopedItems = relevant.length > 0 ? relevant : reconciled.items;
+          return {
+            items: nextScopedItems,
+            evidenceMap: reconciled.evidenceMap,
+            risks: reconciled.risks.filter(
+              (r) => !r.relatedItemId || nextScopedItems.some((i) => i.id === r.relatedItemId),
+            ),
+          };
+        }}
         onClose={() => setFinishWarningOpen(false)}
         onSelectOpenItem={(item) => {
           setFinishWarningOpen(false);

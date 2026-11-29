@@ -196,7 +196,14 @@ function isValidChecklistItem(value: unknown): value is BrainstormChecklistItem 
     VALID_STATUSES.has(value.status as Status) &&
     isStringArray(value.evidenceIds) &&
     typeof value.note === 'string' &&
-    typeof value.humanEdited === 'boolean'
+    typeof value.humanEdited === 'boolean' &&
+    (value.pendingAudioEvidenceAtSeconds === undefined ||
+      (typeof value.pendingAudioEvidenceAtSeconds === 'number' &&
+        Number.isFinite(value.pendingAudioEvidenceAtSeconds) &&
+        value.pendingAudioEvidenceAtSeconds >= 0)) &&
+    (value.pendingAudioEvidenceState === undefined ||
+      value.pendingAudioEvidenceState === 'pending' ||
+      value.pendingAudioEvidenceState === 'missing_in_audio')
   );
 }
 

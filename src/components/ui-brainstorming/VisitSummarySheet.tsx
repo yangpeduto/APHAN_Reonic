@@ -23,12 +23,20 @@ export type VisitSummarySheetProps = {
   evidenceMap: Record<string, BrainstormEvidence>;
   risks: BrainstormRisk[];
   localFileNamesByUrl?: Record<string, string>;
+  isReconciling?: boolean;
+  onBeforeCompleteVisit?: () => Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  } | void> | void;
   onClose: () => void;
   onSelectOpenItem: (item: BrainstormChecklistItem) => void;
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
 function openStatusSubtitle(item: BrainstormChecklistItem): string {
+  if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
+  if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
   if (item.status === 'conflict') return 'Widerspruch · Foto vs. Aussage';
   if (item.status === 'needs_human') return 'Fachprüfung erforderlich';
   return item.shortValue || 'Offen · Beleg fehlt';
@@ -42,16 +50,20 @@ export function VisitSummarySheet({
   evidenceMap,
   risks,
   localFileNamesByUrl,
+  isReconciling = false,
+  onBeforeCompleteVisit,
   onClose,
   onSelectOpenItem,
   onCompleteVisit,
 }: VisitSummarySheetProps) {
   const [completedDoc, setCompletedDoc] = useState<VisitHandoverDocument | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (open) {
       setCompletedDoc(null);
+      setSubmitting(false);
       setFeedback(null);
     }
   }, [open]);
@@ -83,18 +95,25 @@ export function VisitSummarySheet({
   const { counts } = doc;
   const fileName = buildHandoverFileName(doc);
 
-  function handleConfirmAndHandover() {
-    const finalDoc = buildVisitHandover({
-      visit,
-      sourceLabel,
-      items,
-      evidenceMap,
-      risks,
-      localFileNamesByUrl,
-    });
-    setCompletedDoc(finalDoc);
-    setFeedback(null);
-    onCompleteVisit(finalDoc);
+  async function handleConfirmAndHandover() {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const reconciled = await onBeforeCompleteVisit?.();
+      const finalDoc = buildVisitHandover({
+        visit,
+        sourceLabel,
+        items: reconciled?.items ?? items,
+        evidenceMap: reconciled?.evidenceMap ?? evidenceMap,
+        risks: reconciled?.risks ?? risks,
+        localFileNamesByUrl,
+      });
+      setCompletedDoc(finalDoc);
+      setFeedback(null);
+      onCompleteVisit(finalDoc);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleDownloadJson() {
@@ -179,6 +198,11 @@ export function VisitSummarySheet({
         {!completedDoc ? (
           <>
             <div className="ap-summary-body">
+              {(isReconciling || submitting) && (
+                <p className="ap-summary-reconcile-note" role="status" aria-live="polite">
+                  Audio-Belege werden final abgeglichen …
+                </p>
+              )}
               <div className="ap-summary-counts-card">
                 <p className="ap-summary-counts-line">
                   {counts.filled} belegt · {counts.missing} offen · {counts.needsHuman} Fachprüfung
@@ -247,10 +271,11 @@ export function VisitSummarySheet({
               <button
                 type="button"
                 className="ap-summary-primary"
-                onClick={handleConfirmAndHandover}
+                disabled={isReconciling || submitting}
+                onClick={() => void handleConfirmAndHandover()}
               >
                 <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                <span>Abschließen &amp; übergeben</span>
+                <span>{submitting ? 'Gleicht Belege ab …' : 'Abschließen & übergeben'}</span>
               </button>
               <button type="button" className="ap-summary-secondary" onClick={onClose}>
                 <span>Weiter erfassen</span>
