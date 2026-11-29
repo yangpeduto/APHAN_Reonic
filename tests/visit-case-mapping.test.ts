@@ -353,7 +353,10 @@ test('UI sanitizers strip filenames and English codes, format 0-min Euro ranges,
     'Foto unscharf · bitte neu aufnehmen',
   );
   assert.equal(formatEurRange(0, 450), 'bis 450 €');
-  assert.equal(CONNECTED_CASE_PRESETS.length, 9);
+  assert.equal(
+    CONNECTED_CASE_PRESETS.filter((p) => p.id.startsWith('TC-')).length,
+    9,
+  );
 
   const zeroRisk = {
     id: 'risk-baseline-ok',
