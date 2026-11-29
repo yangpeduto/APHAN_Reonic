@@ -13,6 +13,7 @@ import {
   type VisitHandoverDocument,
   type VisitHandoverMetaInput,
 } from './visitHandover';
+import { getItemDisplayLabel } from './visitCaseHelpers';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -236,7 +237,9 @@ export function VisitSummarySheet({
                           onClick={() => onSelectOpenItem(item)}
                         >
                           <span className="ap-summary-open-copy">
-                            <span className="ap-summary-open-title">{item.label}</span>
+                            <span className="ap-summary-open-title">
+                              {getItemDisplayLabel(item)}
+                            </span>
                             <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
                           </span>
                           <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />

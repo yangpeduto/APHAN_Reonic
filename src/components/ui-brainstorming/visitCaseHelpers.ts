@@ -126,6 +126,32 @@ export function isSignatureItem(item: BrainstormChecklistItem): boolean {
   return s.includes('signature') || s.includes('unterschrift');
 }
 
+/**
+ * Who signs and why, in plain German. Reonic's own checklists name the fields in English
+ * ("Consultant's signature", "Signature"), which says neither.
+ */
+export function getSignatureCopy(item: Pick<BrainstormChecklistItem, 'id' | 'label'>): {
+  title: string;
+  purpose: string;
+} {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  if (s.includes('consultant') || s.includes('berater')) {
+    return {
+      title: 'Unterschrift Berater',
+      purpose: 'Bestätigt, dass die Angaben vor Ort aufgenommen wurden.',
+    };
+  }
+  return {
+    title: 'Unterschrift Kunde',
+    purpose: 'Kunde bestätigt die Begehung und die aufgenommenen Angaben.',
+  };
+}
+
+/** Label shown in lists and cards: signatures get their German who-signs title. */
+export function getItemDisplayLabel(item: BrainstormChecklistItem): string {
+  return isSignatureItem(item) ? getSignatureCopy(item).title : item.label;
+}
+
 export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
   if (isSignatureItem(item)) return false;
   if (item.itemType === 'Image') return true;

@@ -998,6 +998,64 @@
   gap: 5px;
 }
 
+/* Live caption of what is being said right now (browser recognition, desktop Chromium only). */
+.ap-live-rolling-preview {
+  margin: 10px 0 0;
+  padding: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--ap-ink-soft);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.ap-question-card.is-recording .ap-live-rolling-preview {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* "Beantwortet" confirmation with a tap target to the quote (evidence) of the ticked answer. */
+.ap-instant-match-pill {
+  margin-top: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  background: rgba(9, 9, 11, 0.05);
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.ap-instant-match-pill svg {
+  flex-shrink: 0;
+}
+
+.ap-instant-match-pill span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-question-card.is-recording .ap-instant-match-pill {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+
 .ap-waveform span {
   width: 2.5px;
   border-radius: 99px;
