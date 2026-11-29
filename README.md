@@ -321,7 +321,7 @@ Aikido repo scan on `team`, 29.11.2026 (after PRs #51, #53, #55): **0 Critical /
 ## 10. Built Before vs. at the Hackathon
 
 - **Built at the hackathon (Saturday, 28 November 2026 onwards):** The entire repository, git history, React/TypeScript frontend (`src/`), 5-stage schema-agnostic pipeline & 4-class deterministic verifier (`src/pipeline/`), Node.js API server, guided live-camera & video/audio intake & security layer (`server/`), 5 runtime partner integrations (`server/partners/`), 9-case synthetic test suite (`TC-01` to `TC-09` in `data/test-cases/`), and offline service-worker shell (`scripts/`) were created from scratch during the hackathon.
-- **Prepared before the hackathon:** Domain notes on DACH installer pain points, DIN/VDE/TRGS standards (`VDE-AR-N 4100`, `TRGS 519`, `VDI 4645`, `TA Lärm`), and competitor gap analysis (summarized in [`docs/RECHERCHE-USP.md`](docs/RECHERCHE-USP.md)). No pre-existing application or pipeline code was reused.
+- **Prepared before the hackathon:** Domain notes on DACH installer pain points, DIN/VDE/TRGS standards (`VDE-AR-N 4100`, `TRGS 519`, `VDI 4645`, `TA Lärm`), and competitor gap analysis. No pre-existing application or pipeline code was reused.
 - **Data provenance:** All 46 test-case photos in `data/test-cases/TC-*/photos/` were synthetically generated using Google DeepMind Gemini via [`data/test-cases/generate.mjs`](data/test-cases/generate.mjs). Reonic's official challenge dataset (`data/reonic-challenge/`) is used locally only and is never committed to the repository.
 
 ---
