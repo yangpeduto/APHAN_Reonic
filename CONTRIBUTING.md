@@ -9,12 +9,16 @@ Damit **Yang (`@yangpeduto`)**, **Sascha (`@saschaalexanderwirth`)** und mehrere
 Der gemeinsame Hauptbranch heißt **`team`** (immer grün, immer vorführbar).  
 Niemand entwickelt direkt auf `team` — jede Aufgabe bekommt einen kurzen, sprechenden Branch mit festem Präfix:
 
-| Präfix                                    | Wer                            | Wofür                                                                                             | Exklusive Dateien / Ordner                                                                       |
-| ----------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **`pipeline/<thema>`**                    | **Yang**                       | Reonic-Schema, Server-KI (Gemini), Partner-APIs (Gradium, Tavily, Vonage, ClickHouse), Eval-Tests | `src/pipeline/`, `server/`, `tests/pipeline/`, `data/test-cases/`                                |
-| **`ui/<thema>`**                          | **Sascha**                     | Aufnahme-/Prüfansicht, lokaler Blur-/Dunkelheits-Check, Offline-Speicher, Komponenten             | `src/App.tsx`, `src/components/`, `src/styles.css`, `src/storage.ts`                             |
-| **`pitch/<thema>`**                       | **Sascha**                     | Demo-Leitfaden, 2-Min-Abgabevideo, 5-Min-Pitch-Deck                                               | `docs/DEMO.md`, `docs/pitch/`, `docs/vision.html`                                                |
-| **`shared/<thema>`** / **`orga/<thema>`** | **Gemeinsam (nur nach Ping!)** | Gemeinsamer Datenvertrag, Build-Setup, README, Aikido & Abgabe                                    | `src/domain.ts`, `docs/CONTRACT.md`, `package.json`, `README.md`, `docs/SUBMISSION-CHECKLIST.md` |
+| Präfix                                    | Wer                            | Wofür                                                                                             | Exklusive Dateien / Ordner                                                                                         |
+| ----------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **`pipeline/<thema>`**                    | **Yang**                       | Reonic-Schema, Server-KI (Gemini), Partner-APIs (Gradium, Tavily, Vonage, ClickHouse), Eval-Tests | `src/pipeline/`, `server/`, `tests/pipeline/`, `data/test-cases/`                                                  |
+| **`ui/<thema>`**                          | **Sascha**                     | Aufnahme-/Prüfansicht, lokaler Blur-/Dunkelheits-Check, Offline-Speicher, Komponenten             | `src/App.tsx`, `src/components/`, `src/styles.css`, `src/storage.ts`                                               |
+| **`pitch/<thema>`**                       | **Sascha**                     | Demo-Leitfaden, 2-Min-Abgabevideo, 5-Min-Pitch-Deck                                               | `docs/pitch/`                                                                                                      |
+| **`shared/<thema>`** / **`orga/<thema>`** | **Gemeinsam (nur nach Ping!)** | Gemeinsamer Datenvertrag, Build-Setup, README, Aikido & Abgabe                                    | `src/domain.ts`, `docs/CONTRACT.md`, `package.json`, `README.md`, `docs/README.md`, `docs/SUBMISSION-CHECKLIST.md` |
+
+**Ausnahme Kamera:** Einige Dateien im UI-Ordner gehören zu Yangs Kamera-Arbeit und werden von UI-Sitzungen nicht geändert. Die Liste steht in [`docs/README.md`](docs/README.md), Abschnitt 2.
+
+**Einstieg:** Was wir bauen, alle Regeln und wo was liegt: [`docs/README.md`](docs/README.md).
 
 ---
 
@@ -42,7 +46,8 @@ git push -u origin HEAD
 
 1. **`src/domain.ts` & `docs/CONTRACT.md` sind unsere gemeinsame Brücke:** Änderungen daran immer kurz absprechen und sofort in einem winzigen `shared/*`-PR nach `team` mergen, bevor beide Seiten weiterbauen.
 2. **Mehrere KI-Threads in T3 Code:** Niemals zwei Agenten gleichzeitig im selben Ordner an verschiedenen Branches arbeiten lassen! Bei Parallel-Threads in T3 immer Modus **Worktree** wählen (oder `git worktree add ../reonic-<thema> -b pipeline/<thema>`).
-3. **Kurze PRs statt Monster-Branches:** Lieber alle 60–90 Minuten einen kleinen, grünen PR nach `team` mergen und den Feature-Branch löschen.
+3. **Ein Integrator für die Oberfläche:** Agenten arbeiten auf `t3/<thema>` in eigenen Worktrees, starten vom Integrations-Branch (zurzeit `ui/recording-in-background`) und holen ihn vor dem Commit noch einmal herein. Im Integrations-Worktree arbeitet immer nur einer. Ablauf in [`docs/README.md`](docs/README.md), Abschnitt 7.
+4. **Kurze PRs statt Monster-Branches:** Lieber alle 60–90 Minuten einen kleinen, grünen PR nach `team` mergen und den Feature-Branch löschen.
 
 ---
 

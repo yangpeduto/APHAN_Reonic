@@ -406,9 +406,9 @@
   },
   "flags": [
     {
-      "level": "info",
-      "code": "STANDARD_MOUNTING_AND_MODERN_ELECTRICS",
-      "text": "Clean baseline visit: Frankfurt pan tiles (standard roof hooks, 200-300 EUR/kWp), modern VDE-AR-N 4100 compliant Hager meter cabinet with 50A SLS and Type 1+2 SPD, 63A HAK, and 14m neighbor distance for heat pump."
+      "level": "medium",
+      "code": "INCOMPLETE_REQUIRED_EVIDENCE",
+      "text": "Clean roof, modern Hager meter cabinet (SLS + Type 1+2 SPD) and 63A HAK are verified, but 4 required h360Offer photo slots (indoor unit location, wall penetrations inside/outside, solar thermal slot) are absent in TC-01's 7-photo set — Risk Radar therefore flags incomplete required evidence instead of a 0 EUR baseline."
     }
   ]
 }

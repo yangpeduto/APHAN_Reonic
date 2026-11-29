@@ -37,6 +37,7 @@ export function resolveDeviceLayout(
   forcedOrientation: TabletOrientation | null,
   width: number,
   height: number,
+  touchFirst = false,
 ): DeviceLayout {
   if (deviceView === 'handy' || width < PHONE_MAX_WIDTH) return { layout: null, framed: false };
   const viewportOrientation: TabletOrientation = width >= height ? 'landscape' : 'portrait';
@@ -46,7 +47,8 @@ export function resolveDeviceLayout(
   }
   const layout = forcedOrientation ?? viewportOrientation;
   const frameWidth = layout === 'landscape' ? TABLET_FRAME_LONG : TABLET_FRAME_SHORT;
-  return { layout, framed: width >= frameWidth + FRAME_MARGIN };
+  // A real (touch) tablet always fills its screen; the frame is only a desktop preview.
+  return { layout, framed: !touchFirst && width >= frameWidth + FRAME_MARGIN };
 }
 
 export function useDeviceLayout(deviceView: DeviceView) {
@@ -85,6 +87,7 @@ export function useDeviceLayout(deviceView: DeviceView) {
     forcedOrientation,
     viewport.width,
     viewport.height,
+    window.matchMedia('(pointer: coarse)').matches,
   );
   return {
     ...resolved,

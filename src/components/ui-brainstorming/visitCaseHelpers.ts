@@ -1,3 +1,4 @@
+import { getGermanDisplayLabel, getGermanDisplayValue } from './nextQuestion.ts';
 import {
   formatEurRange,
   type BrainstormChecklistItem,
@@ -149,7 +150,7 @@ export function getSignatureCopy(item: Pick<BrainstormChecklistItem, 'id' | 'lab
 
 /** Label shown in lists and cards: signatures get their German who-signs title. */
 export function getItemDisplayLabel(item: BrainstormChecklistItem): string {
-  return isSignatureItem(item) ? getSignatureCopy(item).title : item.label;
+  return isSignatureItem(item) ? getSignatureCopy(item).title : getGermanDisplayLabel(item);
 }
 
 export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
@@ -218,7 +219,7 @@ export function getChecklistRowSubtitle(
     const base = isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Angabe fehlt';
     return risk ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}` : base;
   }
-  const rawVal = item.shortValue || item.value.join(', ');
+  const rawVal = getGermanDisplayValue(item.shortValue || item.value.join(', '));
   const cleanVal = formatPhotoValueFallback(item, rawVal);
   if (item.status === 'needs_human') {
     return risk

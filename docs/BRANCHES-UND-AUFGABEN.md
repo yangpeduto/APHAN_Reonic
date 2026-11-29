@@ -1,12 +1,14 @@
 # Aufgaben- & Branch-Übersicht — APHAN Reonic
 
-Stand: **Sa. 28.11.2026, 19:30 CET** · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
+Stand: **So. 29.11.2026, 01:45 CET** (Aufgabenblöcke und Zeitplan vom Sa. 19:30) · Team: **Yang (`@yangpeduto`)** & **Sascha (`@saschaalexanderwirth`)**  
 Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat, Public-Switch vor Abgabe So 13:00** · Standardbranch: **`team`**)
 
-> **Bausteine und Design:** UI-Bibliotheken [`UI-STACK.md`](UI-STACK.md) (Sascha), Pipeline-Bibliotheken [`PIPELINE-STACK.md`](PIPELINE-STACK.md) (Yang), Design-Tokens, Wireframes und Detail-Regeln [`UI-DESIGN.md`](UI-DESIGN.md) (Sascha).
+> **Einstieg:** Was wir bauen, Regeln und wo was liegt: [`README.md`](README.md). Diese Datei regelt nur Aufgaben, Branches und Zeitplan.
+>
+> **Design:** Verbindlich ist [`UI-RULES.md`](../src/components/ui-brainstorming/UI-RULES.md). Die Recherchen zu Bibliotheken und der erste Design-Entwurf liegen im [`archiv/`](archiv/README.md).
 >
 > **Produktumfang und USP (Recherche, Sa 16:00):** siehe [`docs/RECHERCHE-USP.md`](RECHERCHE-USP.md). Zuordnung der Kern-Features zu den Paketen:
-> F1 Pipeline mit Beleg-Prüfung → **P1 + P2** (Yang) · F2 Prüfansicht + Konflikt-Karte → **U2** (Sascha) · F3 Risiko-Radar in Euro → **P2 + P3 Tavily** (Yang) · F4 Lücken schließen → **P3 Gradium/Vonage** (Yang) + **U1 + Knöpfe Sprachnotiz/„Beim Kunden anfragen“** (Sascha) · F5 Testfälle + Eval → **P4 + ClickHouse** (Yang) + **Eval-Tab** (Sascha). Nicht bauen: 3D, Angebots-PDF, Live-Mithören des Gesprächs, Formular-Editor.
+> F1 Pipeline mit Beleg-Prüfung → **P1 + P2** (Yang) · F2 Prüfansicht + Konflikt-Karte → **U2** (Sascha) · F3 Risiko-Radar in Euro → **P2 + P3 Tavily** (Yang) · F4 Lücken schließen → **P3 Gradium/Vonage** (Yang) + **U1 + Knöpfe Sprachnotiz/„Beim Kunden anfragen“** (Sascha) · F5 Testfälle + Eval → **P4 + ClickHouse** (Yang) + **Eval-Tab** (Sascha). Nicht bauen: 3D, Angebots-PDF, Formular-Editor. Das Gespräch wird seit Sa. abends mit Einwilligung aufgenommen (früher stand hier „kein Live-Mithören“).
 
 ---
 
@@ -16,7 +18,7 @@ Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat, Public-Swi
 | ----------------------------------------------- | --------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | **Block 1 · Daten, KI-Pipeline & Partner**      | **Yang**              | `pipeline/*`          | **P1** Reonic-Datenpaket lokal sichten & Adapter für `schema.json` bauen<br>**P2** Mehrstufige Server-Pipeline (Foto-Sortierung → Foto-Fakten + Transkript-Fakten getrennt → Cross-Check & Flags)<br>**P3** Mind. 4+ Partner anbinden (**Gemini**, **Gradium**, **Tavily**, **Vonage**, **ClickHouse**)<br>**P4** 3–4 eigene End-to-End-Testfälle mit Soll-Antworten & Messwerten (`tests/pipeline/`) | `src/pipeline/`, `server/`, `tests/pipeline/`, `data/test-cases/`                |
 | **Block 2 · Offline-Erfassung & Copilot-UI**    | **Sascha**            | `ui/*`                | **U1** Lokaler Foto-Qualitätscheck im Browser (Dunkelheit/Unschärfe im Keller sofort melden, 0 KB Netz)<br>**U2** Prüfansicht an echte Analyse-Antworten anbinden (Originalfoto + Transkript-Zitat je Feld, 1-Klick-Korrektur, fehlendes Foto nachreichen)<br>**U3** _(Optional Prio 2 nach stabilem Kern)_ Visueller Haus-Zonen-Überblick (Dach, Keller, Wohnraum, Außen)                            | `src/App.tsx`, `src/components/`, `src/styles.css`, `src/storage.ts`             |
-| **Block 3 · Story, Pocket-Clip, Video & Pitch** | **Sascha** _(+ Yang)_ | `pitch/*`             | **S1** 45s Vor-Ort-Aufnahme (Osmo Pocket / Handy) + Reonic-Mentor-Feedback einholen<br>**S2** **2-Minuten-Abgabevideo** (Walkthrough aller 4 Reonic-Akte) + **kurzes Pitch-Deck** (Problem, Pipeline, eigene Testfälle, Nutzen)                                                                                                                                                                       | `docs/DEMO.md`, `docs/pitch/`, `docs/vision.html`                                |
+| **Block 3 · Story, Pocket-Clip, Video & Pitch** | **Sascha** _(+ Yang)_ | `pitch/*`             | **S1** 45s Vor-Ort-Aufnahme (Osmo Pocket / Handy) + Reonic-Mentor-Feedback einholen<br>**S2** **2-Minuten-Abgabevideo** (Walkthrough aller 4 Reonic-Akte) + **kurzes Pitch-Deck** (Problem, Pipeline, eigene Testfälle, Nutzen)                                                                                                                                                                       | `docs/pitch/`                                                                    |
 | **Block 4 · Datenvertrag, Security & Abgabe**   | **Gemeinsam**         | `shared/*` / `orga/*` | **O1** Gemeinsamen Datenvertrag (`src/domain.ts`, `docs/CONTRACT.md`) stabil halten<br>**O2** So 11:00 Code-Freeze → Repo auf **`public`** schalten → **Aikido-Scan** (0 Findings + Screenshot ins `README.md`) → **So 13:00 Einreichung** durch Team-Captain                                                                                                                                         | `src/domain.ts`, `docs/CONTRACT.md`, `README.md`, `docs/SUBMISSION-CHECKLIST.md` |
 
 ---
@@ -25,12 +27,13 @@ Repo: `https://github.com/yangpeduto/APHAN_Reonic` (**aktuell privat, Public-Swi
 
 > Trag hier kurz deinen Branch ein, sobald du startest (oder prüfe `git branch -r` / offene PRs auf GitHub), damit wir jederzeit sehen, woran der andere gerade baut:
 
-| Branch                           | Wer / Tool | Paket                                                                | Berührte Pfade                                     | Status          |
-| -------------------------------- | ---------- | -------------------------------------------------------------------- | -------------------------------------------------- | --------------- |
-| `team`                           | Beide      | Geschützter Hauptstand (PR #1–#16 gemergt, Studio-UI live + CI grün) | Gesamtes Repo                                      | 🟢 Stabil       |
-| `pipeline/judge-readiness-fixes` | Yang       | Audit-Härtung (Fresh-Clone-Eval, ClickHouse-Analytics, Doku/Hygiene) | `src/pipeline/`, `server/`, `tests/`, `docs/`      | 🔄 PR #17       |
-| `ui/*`                           | Sascha     | UI-Feinschliff (`ui-brainstorming`-Cleanup, Topbar, Screenshots)     | `src/App.tsx`, `src/components/`, `src/styles.css` | 🔄 Feinschliff  |
-| `pitch/*`                        | Sascha     | S1 + S2 (2-Min.-Abgabevideo & Pitch-Deck)                            | `docs/DEMO.md`, `docs/pitch/`                      | ⏳ Bis So 13:00 |
+| Branch                       | Wer / Tool | Paket                                                                 | Berührte Pfade                                           | Status            |
+| ---------------------------- | ---------- | --------------------------------------------------------------------- | -------------------------------------------------------- | ----------------- |
+| `team`                       | Beide      | Geschützter Hauptstand (bis PR #33 gemergt, CI grün)                  | Gesamtes Repo                                            | 🟢 Stabil         |
+| `pipeline/aikido-hardening`  | Yang       | Aikido-Findings in Server, Pipeline und CI                            | `src/pipeline/`, `server/`, `.github/`                   | ✅ PR #30 gemergt |
+| `ui/recording-in-background` | Sascha     | Integrations-Branch der Oberfläche (Live-Stand im Browser)            | `src/components/`, `tests/`, `server/live-voice-sync.ts` | 🔄 Laufend        |
+| `t3/*`                       | Agenten    | Einzelaufgaben, je eigenes Worktree, gehen in den Integrations-Branch | `src/components/`, `docs/`                               | 🔄 Laufend        |
+| `pitch/*`                    | Sascha     | S1 + S2 (2-Min.-Abgabevideo & Pitch-Deck)                             | `docs/pitch/`                                            | ⏳ Bis So 13:00   |
 
 ---
 

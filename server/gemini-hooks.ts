@@ -269,13 +269,14 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         if (localBlur) issues.add('blurry');
         if (localDark) issues.add('too_dark');
 
-        const modelOk = found?.ok ?? found?.qualityPassed ?? true;
+        // Fail closed: a photo the model never saw (no image bytes) or never triaged (row missing)
+        // is not verified visual evidence.
+        const modelOk =
+          Boolean(p.base64Data) &&
+          found !== undefined &&
+          (found.ok ?? found.qualityPassed) !== false;
         const qualityPassed =
-          Boolean(modelOk) &&
-          !localBlur &&
-          !localDark &&
-          !issues.has('blurry') &&
-          !issues.has('too_dark');
+          modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
 
         const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
 

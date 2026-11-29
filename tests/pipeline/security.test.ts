@@ -4,8 +4,14 @@ import assert from 'node:assert/strict';
 process.env.DEMO_FORCE_MOCK = '1';
 delete process.env.SMS_REDIRECT_TO;
 
-const { allowRequest, resetRateLimits, validateAnalyzeBody, InputError, LIMITS } =
-  await import('../../server/security.ts');
+const {
+  allowRequest,
+  resetRateLimits,
+  validateAnalyzeBody,
+  validateCombinedPhotos,
+  InputError,
+  LIMITS,
+} = await import('../../server/security.ts');
 const { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA } =
   await import('../../server/partners/vonage.ts');
 
@@ -103,5 +109,327 @@ test('HTTP server blocks cross-site POST, path traversal on photo routes, and no
     assert.ok(health.headers.get('content-security-policy')?.includes("default-src 'none'"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('POST guard fails closed: same-site, foreign Origin, form bodies and foreign Host are rejected', async () => {
+  const { checkStateChangingRequest, isLoopbackHost } = await import('../../server/security.ts');
+  const json = { 'content-type': 'application/json' };
+  assert.equal(checkStateChangingRequest({ ...json, 'sec-fetch-site': 'same-origin' }), null);
+  assert.equal(checkStateChangingRequest({ ...json }), null);
+  assert.equal(
+    checkStateChangingRequest({
+      ...json,
+      origin: 'http://127.0.0.1:5173',
+      'sec-fetch-site': 'same-origin',
+    }),
+    null,
+  );
+  assert.equal(checkStateChangingRequest({ 'content-type': 'video/mp4' }), null);
+  assert.ok(checkStateChangingRequest({ ...json, 'sec-fetch-site': 'same-site' }));
+  assert.ok(checkStateChangingRequest({ ...json, 'sec-fetch-site': 'cross-site' }));
+  assert.ok(checkStateChangingRequest({ ...json, origin: 'https://evil.example' }));
+  assert.ok(checkStateChangingRequest({ ...json, origin: 'null' }));
+  assert.ok(checkStateChangingRequest({ 'content-type': 'text/plain' }));
+  assert.ok(checkStateChangingRequest({ 'content-type': 'application/x-www-form-urlencoded' }));
+  assert.ok(checkStateChangingRequest({}));
+
+  assert.equal(isLoopbackHost('127.0.0.1:8787'), true);
+  assert.equal(isLoopbackHost('localhost:5173'), true);
+  assert.equal(isLoopbackHost('[::1]:8787'), true);
+  assert.equal(isLoopbackHost('attacker.example:8787'), false);
+  assert.equal(isLoopbackHost('127.0.0.1.attacker.example'), false);
+  assert.equal(isLoopbackHost(undefined), false);
+
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const http = await import('node:http');
+    const status = await new Promise<number>((resolve, reject) => {
+      const r = http.request(
+        { host: '127.0.0.1', port, path: '/api/health', headers: { Host: 'rebind.example:8787' } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      r.on('error', reject);
+      r.end();
+    });
+    assert.equal(status, 403);
+
+    const formPost = await fetch(`http://127.0.0.1:${port}/api/voice-warning`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ text: 'test' }),
+    });
+    assert.equal(formPost.status, 403);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('customer photo upload checks magic bytes and never auto-accepts unmeasurable formats', async () => {
+  const { sniffImageMime } = await import('../../server/security.ts');
+  assert.equal(sniffImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0])), 'image/jpeg');
+  assert.equal(
+    sniffImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])),
+    'image/png',
+  );
+  assert.equal(sniffImageMime(Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'binary')), 'image/webp');
+  assert.equal(sniffImageMime(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), null);
+
+  const { resetFollowUpState } = await import('../../server/partners/vonage.ts');
+  resetFollowUpState();
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  const post = (route: string, body: unknown) =>
+    fetch(`http://127.0.0.1:${port}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const verifiedToken = async (itemId: string) => {
+    const created = await post('/api/customer-request', {
+      visitId: `v-up-${itemId}`,
+      itemId,
+      itemLabel: 'HAK',
+    });
+    const { token } = (await created.json()) as { token: string };
+    const ok = await post('/api/customer-request/verify', { token, code: '000000' });
+    assert.equal(ok.status, 200);
+    return token;
+  };
+  try {
+    const fake = await post('/api/customer-request/upload', {
+      token: await verifiedToken('a'),
+      fileName: 'hak.jpg',
+      mimeType: 'image/jpeg',
+      base64Data: Buffer.from('this is not an image at all, just text').toString('base64'),
+    });
+    assert.equal(fake.status, 400);
+
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(64),
+    ]);
+    const pngRes = await post('/api/customer-request/upload', {
+      token: await verifiedToken('b'),
+      fileName: 'hak.png',
+      mimeType: 'image/png',
+      base64Data: png.toString('base64'),
+    });
+    assert.equal(pngRes.status, 200);
+    const out = (await pngRes.json()) as { status: string };
+    assert.equal(out.status, 'needs_human');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetFollowUpState();
+  }
+});
+
+test('ticket store never evicts a pending 2FA ticket to make room', async () => {
+  const { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA, resetFollowUpState } =
+    await import('../../server/partners/vonage.ts');
+  resetFollowUpState();
+  const first = await createCustomerMissingItemRequest({
+    visitId: 'v-evict-0',
+    itemId: 'hak',
+    itemLabel: 'HAK',
+  });
+  let refused = false;
+  for (let i = 1; i <= 1000; i++) {
+    try {
+      await createCustomerMissingItemRequest({
+        visitId: `v-evict-${i}`,
+        itemId: 'x',
+        itemLabel: 'x',
+      });
+    } catch {
+      refused = true;
+      break;
+    }
+  }
+  assert.equal(refused, true);
+  assert.equal(verifyCustomerFollowUp2FA(first.token, '000000').verified, true);
+  resetFollowUpState();
+});
+
+test('symlinked dataset files are never served or loaded', async (t) => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { resolveSafeTestCasePhotoPath } = await import('../../server/test-case-loader.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-symlink-'));
+  try {
+    const photos = path.join(root, 'data', 'test-cases', 'TC-99-link', 'photos');
+    fs.mkdirSync(photos, { recursive: true });
+    fs.writeFileSync(path.join(photos, 'real.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const secret = path.join(root, 'secret.txt');
+    fs.writeFileSync(secret, 'top secret');
+    try {
+      fs.symlinkSync(secret, path.join(photos, 'leak.jpg'));
+    } catch {
+      t.skip('symlinks not permitted on this machine');
+      return;
+    }
+    assert.ok(resolveSafeTestCasePhotoPath('TC-99', 'real.jpg', root));
+    assert.equal(resolveSafeTestCasePhotoPath('TC-99', 'leak.jpg', root), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('duplicate photo ids are made unique before triage and evidence binding', async () => {
+  const { withUniquePhotoIds } = await import('../../src/pipeline/analyze.ts');
+  const out = withUniquePhotoIds([
+    { id: 'IMG_1', fileName: 'a.jpg', mimeType: 'image/jpeg' },
+    { id: 'IMG_1', fileName: 'b.jpg', mimeType: 'image/jpeg' },
+    { id: 'IMG_1~2', fileName: 'c.jpg', mimeType: 'image/jpeg' },
+  ]);
+  assert.deepEqual(
+    out.map((p) => p.id),
+    ['IMG_1', 'IMG_1~2', 'IMG_1~2~2'],
+  );
+  assert.equal(new Set(out.map((p) => p.id)).size, 3);
+});
+
+test('combined server-loaded + client photos enforce LIMITS (count and total base64) with InputError / HTTP 400', async () => {
+  // Unit check: count cap
+  const fortyOne = Array.from({ length: LIMITS.maxPhotosPerVisit + 1 }, () => ({
+    base64Data: 'AAAA',
+  }));
+  assert.throws(() => validateCombinedPhotos(fortyOne), InputError);
+
+  // Unit check: combined base64 cap (each individual photo < 6 MB, combined > 24M chars)
+  const chunk = 'A'.repeat(LIMITS.maxPhotoBase64Chars - 1024);
+  assert.throws(
+    () =>
+      validateCombinedPhotos([
+        { base64Data: chunk },
+        { base64Data: chunk },
+        { base64Data: chunk },
+        { base64Data: chunk },
+      ]),
+    InputError,
+  );
+
+  // HTTP check against POST /api/analyze: TC-01 loads 7 server photos + 34 client photos = 41 > 40 -> 400
+  const { createApiServer } = await import('../../server/index.ts');
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const clientPhotos = Array.from({ length: 34 }, (_, i) => ({
+      id: `client-p-${i}`,
+      fileName: `extra_${i}.jpg`,
+      mimeType: 'image/jpeg',
+    }));
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        testCaseId: 'TC-01',
+        photos: clientPhotos,
+      }),
+    });
+    assert.equal(res.status, 400);
+    const body = (await res.json()) as { error?: string };
+    assert.match(body.error ?? '', /Höchstens 40 Fotos/);
+  } finally {
+    server.close();
+  }
+});
+
+test('caller-controlled transcript segments are tagged source="client" and never mark Image items filled', async () => {
+  const { enforceItemGuardrails } = await import('../../src/pipeline/verifier.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // Guardrail check: Image item with ONLY client transcript evidence must NOT become filled
+  const evMap = new Map([
+    [
+      'ev-tr-1',
+      {
+        id: 'ev-tr-1',
+        type: 'transcript' as const,
+        segmentId: 'seg-1',
+        segmentIndex: 0,
+        label: 'Hausbesitzer · 00:10',
+        timestamp: '00:10',
+        excerpt: 'Hier ist das Foto vom Hausanschlusskasten',
+        verbatimVerified: true,
+        source: 'client' as const,
+      },
+    ],
+  ]);
+  const guarded = enforceItemGuardrails(
+    {
+      id: 'photo_house_connection_box',
+      label: 'Foto vom Hausanschlusskasten (HAK)',
+      type: 'Image',
+      required: true,
+    },
+    {
+      id: 'photo_house_connection_box',
+      label: 'Foto vom Hausanschlusskasten (HAK)',
+      type: 'Image',
+      required: true,
+      value: ['fake_hak.jpg'],
+      status: 'filled',
+      confidence: 0.9,
+      evidence: [],
+      evidenceIds: ['ev-tr-1'],
+      note: 'Versuch per Transkript',
+      humanEdited: false,
+    },
+    evMap,
+  );
+  assert.equal(guarded.status, 'missing');
+  assert.deepEqual(guarded.value, []);
+  assert.equal(guarded.confidence, 0);
+
+  // HTTP check: POST /api/analyze forces source='client' even if caller tries to forge source='dataset'
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitId: 'v-client-tr-tag',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [],
+        transcript: [
+          {
+            id: 'forged-1',
+            speaker: 'homeowner',
+            startSeconds: 5,
+            timestamp: '00:05',
+            text: 'Wir wollen sofort starten und es besteht kein Denkmalschutz.',
+            source: 'dataset',
+          },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as {
+      evidence: { type: string; source?: string }[];
+      items: { id: string; status: string }[];
+    };
+    const trEvs = data.evidence.filter((e) => e.type === 'transcript');
+    assert.ok(trEvs.length > 0);
+    assert.ok(trEvs.every((e) => e.source === 'client'));
+    assert.equal(data.items.find((i) => i.id === 'photo_house_connection_box')?.status, 'missing');
+  } finally {
+    server.close();
   }
 });

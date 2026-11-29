@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { OfficialChecklist } from '../src/pipeline/reonic-checklist.types.ts';
 import { getBuiltInSchemas, getSchemaById } from '../src/pipeline/schema.ts';
+import { isContainedRegularFile } from './safe-cache.ts';
 import type {
   ChecklistBlockSchema,
   ChecklistItemSchema,
@@ -276,7 +277,7 @@ export function resolveSafeOfficialReonicPhotoPath(
   const diskName = listOfficialReonicPhotos(rootDir).find((f) => f === target);
   if (!diskName) return null;
   const full = path.resolve(baseDir, diskName);
-  if (!full.startsWith(baseDir + path.sep) || !fs.statSync(full).isFile()) return null;
+  if (!full.startsWith(baseDir + path.sep) || !isContainedRegularFile(full, baseDir)) return null;
   return full;
 }
 
@@ -292,7 +293,7 @@ export function loadOfficialReonicPhotoSubset(
   for (const diskName of availableOnDisk) {
     if (!requested.has(diskName)) continue;
     const full = path.resolve(baseDir, diskName);
-    if (!full.startsWith(baseDir + path.sep) || !fs.statSync(full).isFile()) continue;
+    if (!full.startsWith(baseDir + path.sep) || !isContainedRegularFile(full, baseDir)) continue;
     const buf = fs.readFileSync(full);
     const ext = path.extname(diskName).toLowerCase();
     const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
