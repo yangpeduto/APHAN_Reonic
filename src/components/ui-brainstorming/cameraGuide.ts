@@ -5,15 +5,38 @@
  * Pure functions, no React, so tests can import them.
  */
 
+import type { ExamplePhotoKey } from './detailManualAndExampleLogic';
+
 export type FrameShape = 'plate' | 'tall' | 'wide';
 
 export type CameraPartKind =
-  'roof' | 'hak' | 'meter' | 'heating' | 'outdoor' | 'nameplate' | 'generic';
+  | 'roof'
+  | 'roof_tile'
+  | 'hak'
+  | 'meter'
+  | 'meter_reading'
+  | 'heating'
+  | 'indoor'
+  | 'wall'
+  | 'outdoor'
+  | 'nameplate'
+  | 'generic';
+
+/** Which photo of a point the live check judges (`target.shot`). */
+export type CameraShotKey =
+  | 'roof_overview'
+  | 'roof_tile'
+  | 'meter_overview'
+  | 'meter_reading'
+  | 'heating_overview'
+  | 'heating_nameplate'
+  | 'heating_storage'
+  | 'heating_distribution';
 
 export type CameraChip = {
   /** Chip text, max. 2 words. Also the element name the model returns. */
   name: string;
-  /** What exactly counts as visible, for the model. */
+  /** What exactly counts as visible, for the model. Achievable on site, same tolerance as the AI. */
   check: string;
   /** Fail card line when this chip was not seen: reason · action. */
   missingLine: string;
@@ -21,7 +44,7 @@ export type CameraChip = {
 
 export type CameraGuide = {
   kind: CameraPartKind;
-  /** Short part name for the top chip and the pass card ("Dach"). */
+  /** Short part name for the top chip and the pass card ("Dach Übersicht"). */
   short: string;
   /** Caption in the viewfinder (max. 4 words). */
   hint: string;
@@ -33,29 +56,48 @@ export type CameraGuide = {
   croppedLine: string;
   /** Fail line when details are unreadable and no chip says more. */
   unreadableLine: string;
+  /** Example photo for this shot ("so fotografieren"). */
+  exampleKey?: ExamplePhotoKey;
+  /** Which shot the live check judges (`target.shot`), when a part has more than one kind. */
+  shot?: CameraShotKey;
+  /** Step of a point that can be skipped (not every house has it). */
+  optional?: boolean;
+  /** File name tag, so the analysis routes the photo (e.g. "typenschild"). */
+  fileTag?: string;
+  /**
+   * Several photos for one checklist point, in order: roof (overview, tile) when the visit has
+   * no own tile point, heating (room, nameplate, storage, distribution), meter cabinet
+   * (overview, meter) when the visit has no own meter reading point.
+   */
+  shots?: CameraGuide[];
 };
 
-const GUIDES: Record<CameraPartKind, Omit<CameraGuide, 'kind'>> = {
+type GuideDef = Omit<CameraGuide, 'kind' | 'shots'>;
+
+const GUIDES: Record<CameraPartKind, GuideDef> = {
   nameplate: {
     short: 'Typenschild',
     frameShape: 'plate',
-    hint: 'Formatfüllend, leicht schräg',
-    requirement: 'Modell, Seriennummer und Baujahr formatfüllend und lesbar',
+    hint: 'Nah ran, leicht schräg',
+    requirement:
+      'Typenschild als Hauptmotiv, Schrift lesbar; leicht schräg gegen Spiegelung ist gut, es muss nicht das ganze Foto füllen',
+    exampleKey: 'nameplate',
     chips: [
       {
         name: 'Modell',
-        check: 'Modellbezeichnung lesbar',
+        check: 'Modellbezeichnung oder Typ lesbar',
         missingLine: 'Modell unlesbar · näher ran',
       },
       {
         name: 'Seriennummer',
-        check: 'Seriennummer lesbar',
+        check: 'Seriennummer oder Fabriknummer lesbar',
         missingLine: 'Seriennummer unlesbar · näher ran',
       },
       {
         name: 'Baujahr',
-        check: 'Baujahr oder Herstelldatum lesbar',
-        missingLine: 'Baujahr unlesbar · näher ran',
+        check:
+          'Baujahr oder Herstelldatum lesbar; steht auf dem Schild keins, true sobald das ganze Schild lesbar ist',
+        missingLine: 'Baujahr unlesbar · ganzes Schild zeigen',
       },
     ],
     croppedLine: 'Schild abgeschnitten · Schritt zurück',
@@ -66,21 +108,23 @@ const GUIDES: Record<CameraPartKind, Omit<CameraGuide, 'kind'>> = {
     frameShape: 'tall',
     hint: 'Geschlossen mit Plombe zeigen',
     requirement:
-      'Geschlossener, verplombter Kasten komplett im Bild; Abdeckung bleibt zu, Sicherungswert und Zuleitung sichtbar',
+      'Geschlossener Kasten ganz im Bild, Deckel bleibt zu; Plombe zu sehen, Aufdruck mit Sicherungswert lesbar, falls einer drauf ist',
+    exampleKey: 'hak',
     chips: [
       {
         name: 'Geschlossen',
-        check: 'Kasten geschlossen und ganz im Bild',
+        check: 'Kasten geschlossen und ganz im Bild, auch leicht schräg von unten',
         missingLine: 'Kasten abgeschnitten · Schritt zurück',
       },
       {
         name: 'Plombe',
-        check: 'Plombe, Plombendraht oder Verschluss am Deckel zu sehen',
+        check: 'Plombe, Plombendraht oder Verschluss am Deckel zu sehen; klein reicht',
         missingLine: 'Plombe nicht sichtbar · näher ran',
       },
       {
-        name: 'Typenschild',
-        check: 'Aufdruck oder Schild mit dem Sicherungswert lesbar',
+        name: 'Aufdruck',
+        check:
+          'Aufdruck oder Schild mit dem Sicherungswert lesbar; hat der Kasten außen gar keins, true sobald der geschlossene Kasten ganz zu sehen ist',
         missingLine: 'Aufdruck unlesbar · näher ran',
       },
     ],
@@ -90,48 +134,53 @@ const GUIDES: Record<CameraPartKind, Omit<CameraGuide, 'kind'>> = {
   meter: {
     short: 'Zählerschrank',
     frameShape: 'tall',
-    hint: 'Tür offen, komplett zeigen',
-    requirement: 'Schranktür offen: Zählerfeld, Sicherungen und unterer Anschlussraum komplett',
+    hint: 'Tür offen, von vorn',
+    requirement:
+      'Schranktür offen, Zählerfeld und Sicherungen von vorn oder leicht schräg; Beschriftung muss nicht lesbar sein',
+    exampleKey: 'meter_cabinet',
+    shot: 'meter_overview',
     chips: [
       {
         name: 'Tür offen',
-        check: 'Schranktür offen, Innenleben von vorn zu sehen',
+        check: 'Schranktür offen, Innenleben von vorn oder leicht schräg zu sehen',
         missingLine: 'Tür zu · Schranktür öffnen',
       },
       {
-        name: 'Zählerfeld',
-        check: 'Stromzähler im Zählerfeld zu sehen',
+        name: 'Zähler',
+        check: 'Mindestens ein Stromzähler zu sehen, Zählerstand muss nicht lesbar sein',
         missingLine: 'Zähler fehlt · Schritt zurück',
       },
       {
         name: 'Sicherungen',
-        check: 'Sicherungen oder Sicherungsautomaten zu sehen',
+        check: 'Reihe mit Sicherungen oder Sicherungsautomaten zu sehen, Aufdruck egal',
         missingLine: 'Sicherungen fehlen · Schritt zurück',
       },
     ],
     croppedLine: 'Schrank abgeschnitten · Schritt zurück',
-    unreadableLine: 'Sicherungen unlesbar · näher ran',
+    unreadableLine: 'Schrank unklar · näher ran',
   },
   outdoor: {
     short: 'Aufstellort',
     frameShape: 'wide',
-    hint: 'Wand und Grenze zeigen',
-    requirement: 'Aufstellfläche mit Wandabstand und Richtung Nachbargrenze zusammen im Bild',
+    hint: 'Platz an der Wand zeigen',
+    requirement:
+      'Geplanter Platz am Boden direkt an der Hauswand, Richtung Nachbargrenze mit im Bild, auch nur am Rand',
+    exampleKey: 'outdoor_location',
     chips: [
       {
         name: 'Stellfläche',
         check:
-          'Bestimmter Platz für das Gerät am Boden (Kiesbett, Platten, Fundament oder Markierung)',
+          'Bodenfläche für das Gerät direkt an der Hauswand (Rasen, Kies, Platten, Fundament oder Markierung)',
         missingLine: 'Stellfläche fehlt · Boden mit zeigen',
       },
       {
         name: 'Hauswand',
-        check: 'Hauswand neben dem Platz',
+        check: 'Hauswand direkt neben dem Platz',
         missingLine: 'Hauswand fehlt · Schritt zurück',
       },
       {
         name: 'Nachbargrenze',
-        check: 'Richtung Nachbargrenze: Zaun, Hecke, Mauer oder Nachbarhaus',
+        check: 'Richtung Nachbargrenze: Zaun, Hecke, Mauer oder Nachbarhaus, auch nur am Bildrand',
         missingLine: 'Grenze fehlt · zum Nachbarn schwenken',
       },
     ],
@@ -139,55 +188,142 @@ const GUIDES: Record<CameraPartKind, Omit<CameraGuide, 'kind'>> = {
     unreadableLine: 'Platz unklar · Schritt zurück',
   },
   roof: {
-    short: 'Dach',
+    short: 'Dach Übersicht',
     frameShape: 'wide',
-    hint: 'Fläche und Ziegel zeigen',
-    requirement: 'Dachfläche mit erkennbarem Ziegelprofil bzw. Dacheindeckung',
+    hint: 'Von unten, viel Dach',
+    requirement:
+      'Dach von unten oder von der Straße, so viel Fläche wie sichtbar; eine Teilansicht von unten genügt',
+    exampleKey: 'roof_overview',
+    shot: 'roof_overview',
     chips: [
       {
-        name: 'Ganze Fläche',
-        check: 'Dachfläche ist Hauptmotiv und ganz im Bild',
-        missingLine: 'Dach abgeschnitten · Schritt zurück',
-      },
-      {
-        name: 'Ziegel erkennbar',
-        check: 'Eindeckung oder Ziegelprofil erkennbar',
-        missingLine: 'Ziegel nicht erkennbar · näher ran',
+        name: 'Dachfläche',
+        check:
+          'Dachfläche als Hauptmotiv zu sehen, auch nur teilweise oder schräg von unten; die ganze Fläche ist nicht nötig',
+        missingLine: 'Kaum Dach im Bild · Handy höher halten',
       },
       {
         name: 'Dachfenster, Kamin',
         check:
-          'Aufbauten wie Dachfenster, Kamin oder Gauben sind mit im Bild; hat die Fläche keine, ist es true, sobald die ganze Fläche zu sehen ist',
-        missingLine: 'Aufbauten fehlen · Schritt zurück',
+          'Aufbauten auf dem sichtbaren Dach wie Dachfenster, Kamin oder Gauben; hat das sichtbare Dach keine, true sobald die Dachfläche zu sehen ist',
+        missingLine: 'Aufbauten fehlen · weiter zurück gehen',
       },
     ],
-    croppedLine: 'Dach abgeschnitten · Schritt zurück',
-    unreadableLine: 'Ziegel nicht erkennbar · näher ran',
+    croppedLine: 'Kaum Dach im Bild · Handy höher halten',
+    unreadableLine: 'Dach unklar · weiter zurück gehen',
   },
-  heating: {
-    short: 'Heizung',
-    frameShape: 'tall',
-    hint: 'Komplett mit Rohranschlüssen',
-    requirement: 'Heizkessel oder Therme und vorhandener Speicher komplett mit Rohranschlüssen',
+  roof_tile: {
+    short: 'Ziegel nah',
+    frameShape: 'plate',
+    hint: 'Ziegel nah, Zoom erlaubt',
+    requirement:
+      'Nahaufnahme der Eindeckung mit erkennbarem Ziegelprofil; Zoom vom Boden, Blick aus dem Fenster, von der Leiter oder ein Ersatzziegel genügen',
+    exampleKey: 'roof_tile',
+    shot: 'roof_tile',
     chips: [
       {
-        name: 'Kessel komplett',
-        check: 'Heizkessel oder Therme ganz im Bild',
-        missingLine: 'Kessel abgeschnitten · Schritt zurück',
+        name: 'Ziegel nah',
+        check:
+          'Einzelne Ziegel oder Platten füllen einen großen Teil des Bildes; Zoom, Fenster, Leiter oder ein lose liegender Ersatzziegel zählen',
+        missingLine: 'Ziegel zu weit weg · näher ran oder zoomen',
       },
       {
-        name: 'Rohranschlüsse',
-        check: 'Rohranschlüsse am Gerät zu sehen',
-        missingLine: 'Rohre fehlen · Anschlüsse mit zeigen',
+        name: 'Profil erkennbar',
+        check: 'Form und Profil der Ziegel klar erkennbar (Welle, Falz, Biberschwanz, flach)',
+        missingLine: 'Profil unklar · schärfer zoomen',
+      },
+    ],
+    croppedLine: 'Ziegel zu weit weg · näher ran oder zoomen',
+    unreadableLine: 'Profil unklar · schärfer zoomen',
+  },
+  heating: {
+    short: 'Heizraum',
+    frameShape: 'wide',
+    hint: 'Ganzen Heizraum zeigen',
+    requirement:
+      'Heizraum Übersicht: Kessel oder Therme mit Speicher und Rohren zusammen, Platz daneben erkennbar; im engen Raum darf ein Rand fehlen',
+    exampleKey: 'heating_system',
+    shot: 'heating_overview',
+    chips: [
+      {
+        name: 'Wärmeerzeuger',
+        check:
+          'Heizkessel oder Therme zu sehen, möglichst ganz; im engen Raum darf ein Rand fehlen',
+        missingLine: 'Kessel fehlt · Schritt zurück',
       },
       {
-        name: 'Typenschild',
-        check: 'Typenschild am Gerät zu sehen, muss hier nicht lesbar sein',
-        missingLine: 'Typenschild fehlt · Schildseite zeigen',
+        name: 'Platz daneben',
+        check: 'Wand oder Boden neben dem Gerät zu sehen, so dass der freie Platz erkennbar ist',
+        missingLine: 'Platz fehlt · weiter zurück gehen',
       },
     ],
     croppedLine: 'Kessel abgeschnitten · Schritt zurück',
-    unreadableLine: 'Gerät unklar · näher ran',
+    unreadableLine: 'Raum unklar · Licht einschalten',
+  },
+  meter_reading: {
+    short: 'Zähler nah',
+    frameShape: 'plate',
+    hint: 'Zähler nah, lesbar',
+    requirement: 'Stromzähler nah: Zählernummer und Zählerstand 1.8.0 lesbar',
+    exampleKey: 'meter_cabinet',
+    shot: 'meter_reading',
+    fileTag: 'zaehler-1-8-0',
+    chips: [
+      {
+        name: 'Zählernummer',
+        check: 'Zählernummer oder Eigentumsnummer auf dem Zähler lesbar',
+        missingLine: 'Nummer unlesbar · näher ran',
+      },
+      {
+        name: 'Zählerstand',
+        check: 'Zählerstand im Display oder Zählwerk lesbar (1.8.0)',
+        missingLine: 'Stand unlesbar · näher ran',
+      },
+    ],
+    croppedLine: 'Zähler zu klein · näher ran',
+    unreadableLine: 'Zähler unlesbar · näher ran',
+  },
+  indoor: {
+    short: 'Innengerät',
+    frameShape: 'tall',
+    hint: 'Platz innen zeigen',
+    requirement:
+      'Geplanter Platz für das Innengerät: freie Wand oder Bodenfläche mit Rohren oder Leitungen in der Nähe',
+    chips: [
+      {
+        name: 'Stellfläche',
+        check: 'Freie Wand oder Bodenfläche, an die das Innengerät kommen soll',
+        missingLine: 'Stellfläche fehlt · Schritt zurück',
+      },
+      {
+        name: 'Anschlüsse',
+        check: 'Rohre, Leitungen oder vorhandene Heizung in der Nähe des Platzes',
+        missingLine: 'Anschlüsse fehlen · weiter schwenken',
+      },
+    ],
+    croppedLine: 'Platz abgeschnitten · Schritt zurück',
+    unreadableLine: 'Platz unklar · Licht einschalten',
+  },
+  wall: {
+    short: 'Durchführung',
+    frameShape: 'wide',
+    hint: 'Bohrstelle mit Umgebung',
+    requirement:
+      'Stelle der geplanten Wanddurchführung, innen oder außen, mit Umgebung zur Einordnung',
+    chips: [
+      {
+        name: 'Wandstelle',
+        check: 'Die Wandstelle der geplanten Bohrung oder Durchführung ist zu sehen',
+        missingLine: 'Wandstelle fehlt · neu ausrichten',
+      },
+      {
+        name: 'Umgebung',
+        check: 'Boden, Fenster, Rohre oder Ecke daneben zur Einordnung zu sehen',
+        missingLine: 'Umgebung fehlt · Schritt zurück',
+      },
+    ],
+    croppedLine: 'Wandstelle abgeschnitten · Schritt zurück',
+    unreadableLine: 'Wandstelle unklar · Schritt zurück',
   },
   generic: {
     short: '',
@@ -211,14 +347,120 @@ const GUIDES: Record<CameraPartKind, Omit<CameraGuide, 'kind'>> = {
   },
 };
 
+/** Heating: steps after the room overview. The nameplate gives model, power and year. */
+const HEATING_STEPS: GuideDef[] = [
+  {
+    short: 'Typenschild nah',
+    frameShape: 'plate',
+    hint: 'Schild formatfüllend',
+    requirement:
+      'Typenschild des Wärmeerzeugers nah und lesbar: Hersteller und Modell, Nennleistung in kW, Baujahr',
+    exampleKey: 'nameplate',
+    shot: 'heating_nameplate',
+    fileTag: 'typenschild',
+    chips: [
+      {
+        name: 'Modell',
+        check: 'Hersteller und Modellbezeichnung auf dem Schild lesbar',
+        missingLine: 'Schild zu klein · näher ran',
+      },
+      {
+        name: 'Leistung kW',
+        check: 'Nennleistung oder Wärmeleistung in kW lesbar',
+        missingLine: 'Leistung unlesbar · näher ran',
+      },
+      {
+        name: 'Baujahr',
+        check:
+          'Baujahr oder Herstelldatum lesbar; steht keins drauf, true sobald das ganze Schild lesbar ist',
+        missingLine: 'Baujahr unlesbar · ganzes Schild zeigen',
+      },
+    ],
+    croppedLine: 'Schild zu klein · näher ran',
+    unreadableLine: 'Schrift unlesbar · näher ran',
+  },
+  {
+    short: 'Speicher',
+    frameShape: 'tall',
+    hint: 'Speicher mit Schild',
+    requirement: 'Warmwasserspeicher ganz im Bild, Liter-Angabe auf Schild oder Aufkleber lesbar',
+    exampleKey: 'heating_system',
+    shot: 'heating_storage',
+    optional: true,
+    chips: [
+      {
+        name: 'Speicher',
+        check: 'Warmwasserspeicher zu sehen, im engen Raum darf ein Rand fehlen',
+        missingLine: 'Speicher fehlt · Schritt zurück',
+      },
+      {
+        name: 'Liter-Angabe',
+        check:
+          'Inhalt in Litern auf Schild oder Aufkleber lesbar; gibt es keins, true sobald der ganze Speicher zu sehen ist',
+        missingLine: 'Liter unlesbar · näher ran',
+      },
+    ],
+    croppedLine: 'Speicher abgeschnitten · Schritt zurück',
+    unreadableLine: 'Liter unlesbar · näher ran',
+  },
+  {
+    short: 'Verteiler',
+    frameShape: 'wide',
+    hint: 'Pumpen und Heizkreise',
+    requirement: 'Heizungsverteiler: Umwälzpumpen, Mischer und abgehende Heizkreise im Bild',
+    shot: 'heating_distribution',
+    optional: true,
+    chips: [
+      {
+        name: 'Pumpen',
+        check: 'Mindestens eine Umwälzpumpe oder ein Mischer zu sehen',
+        missingLine: 'Pumpen fehlen · weiter schwenken',
+      },
+      {
+        name: 'Heizkreise',
+        check: 'Abgehende Heizkreis-Rohre mit Ventilen oder Verteilerbalken zu sehen',
+        missingLine: 'Heizkreise fehlen · Schritt zurück',
+      },
+    ],
+    croppedLine: 'Verteiler abgeschnitten · Schritt zurück',
+    unreadableLine: 'Verteiler unklar · Licht einschalten',
+  },
+];
+
+/** Walking order of the assisted tour: cellar first, then outside. */
+const ROUTE_ORDER: CameraPartKind[] = [
+  'hak',
+  'meter',
+  'meter_reading',
+  'heating',
+  'nameplate',
+  'indoor',
+  'roof',
+  'roof_tile',
+  'outdoor',
+  'wall',
+  'generic',
+];
+
+/** Position of a part on the walk through the house (lower comes first). */
+export function cameraRouteRank(kind: CameraPartKind): number {
+  return ROUTE_ORDER.indexOf(kind);
+}
+
 export function inferCameraPartKind(item: { id: string; label: string }): CameraPartKind {
   const s = `${item.id} ${item.label}`.toLowerCase();
   if (s.includes('nameplate') || s.includes('typenschild')) return 'nameplate';
+  if (/wall[\s_-]*penetration|wanddurchführung|kernbohrung/.test(s)) return 'wall';
+  if (/indoor unit|innengerät|inneneinheit|aufstellort innen/.test(s)) return 'indoor';
+  if (/1\.8\.0|meter reading|zählerstand|photo of meter\b|foto vom zähler\b/.test(s)) {
+    return 'meter_reading';
+  }
   if (s.includes('hak') || s.includes('hausanschluss') || s.includes('service connection')) {
     return 'hak';
   }
   if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) return 'meter';
   if (s.includes('outdoor') || s.includes('aufstellort') || s.includes('nachbar')) return 'outdoor';
+  if (/roof[\s_-]*tile|dachziegel|ziegel nah|ziegelprofil/.test(s)) return 'roof_tile';
   if (s.includes('roof') || s.includes('dach') || s.includes('garag')) return 'roof';
   if (/water|warmwasser|boiler|tank|heating|heizung|kessel|therme|speicher/.test(s)) {
     return 'heating';
@@ -241,21 +483,69 @@ function shortFromLabel(label: string): string {
 /**
  * Per checklist point: caption, requirement, frame shape and the element chips.
  * `hint` is the caption in the viewfinder (max. 4 words), `requirement` the full expectation.
+ * A roof point in a visit without its own roof tile point gets two shots: overview, then tile.
  */
-export function inferCameraGuideForItem(item: {
-  id: string;
-  label: string;
-  zoneId?: string;
-  note?: string;
-}): CameraGuide {
+export type CameraGuideContext = {
+  /** The visit has its own roof tile photo point. */
+  hasRoofTileSlot?: boolean;
+  /** The visit has its own meter reading photo point ("Photo of meter 1.8.0"). */
+  hasMeterReadingSlot?: boolean;
+};
+
+export function inferCameraGuideForItem(
+  item: { id: string; label: string; zoneId?: string; note?: string },
+  context: CameraGuideContext = {},
+): CameraGuide {
   const kind = inferCameraPartKind(item);
   const guide = GUIDES[kind];
-  return { kind, ...guide, short: guide.short || shortFromLabel(item.label) };
+  const base: CameraGuide = { kind, ...guide, short: guide.short || shortFromLabel(item.label) };
+  if (kind === 'roof' && !context.hasRoofTileSlot) {
+    return { ...base, shots: [base, { kind: 'roof_tile', ...GUIDES.roof_tile }] };
+  }
+  if (kind === 'meter' && !context.hasMeterReadingSlot) {
+    return { ...base, shots: [base, { kind: 'meter_reading', ...GUIDES.meter_reading }] };
+  }
+  if (kind === 'heating') {
+    return { ...base, shots: [base, ...HEATING_STEPS.map((step) => ({ kind, ...step }))] };
+  }
+  return base;
+}
+
+/** Which split points a visit has, so a point does not repeat a photo another point asks for. */
+export function cameraGuideContext(items: { id: string; label: string }[]): CameraGuideContext {
+  const kinds = new Set(items.map((it) => inferCameraPartKind(it)));
+  return {
+    hasRoofTileSlot: kinds.has('roof_tile'),
+    hasMeterReadingSlot: kinds.has('meter_reading'),
+  };
+}
+
+/** The guide of one shot of a point (the point itself when it has only one). */
+export function cameraShotGuide(guide: CameraGuide, index: number): CameraGuide {
+  const shots = guide.shots;
+  if (!shots?.length) return guide;
+  return shots[Math.max(0, Math.min(index, shots.length - 1))];
+}
+
+/** How many photos the camera guides for this point. */
+export function cameraShotCount(guide: Pick<CameraGuide, 'shots'>): number {
+  return guide.shots?.length || 1;
+}
+
+/** True when a list of checklist points has its own roof tile photo point. */
+export function hasRoofTilePoint(items: { id: string; label: string }[]): boolean {
+  return items.some((it) => inferCameraPartKind(it) === 'roof_tile');
 }
 
 /** The chips as the live check expects them (`target.elements`). */
 export function liveFrameElements(guide: Pick<CameraGuide, 'chips'>) {
   return guide.chips.map((c) => ({ name: c.name, check: c.check }));
+}
+
+/** Part noun for short lines ("Dach", not "Dach Übersicht"). */
+export function cameraPartName(guide: Pick<CameraGuide, 'kind' | 'short'>): string {
+  if (guide.kind === 'roof') return 'Dach';
+  return (guide.short || 'Bauteil').split(' ')[0];
 }
 
 export type CameraFailInput = {
@@ -304,7 +594,7 @@ export function cameraFailLine(input: CameraFailInput): CameraFailLine {
     };
   }
   if (reasons.includes('wrong_subject')) {
-    const name = guide.short || 'Bauteil';
+    const name = cameraPartName(guide);
     return {
       line: input.otherShort
         ? `${input.otherShort} erkannt · ${name} suchen`

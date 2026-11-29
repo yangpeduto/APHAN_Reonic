@@ -974,6 +974,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: calc(100% - 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: apc-review-pop 200ms var(--apc-ease);
 }
 
@@ -1163,4 +1166,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+/* Testkamera: the test file is shown whole, so what is checked is what is on screen. */
+.apc-media.is-test-file {
+  object-fit: contain;
+  background: #000;
 }

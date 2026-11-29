@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TransformWrapper,
   TransformComponent,
@@ -7,8 +7,7 @@ import {
 import { Camera, ImageOff, ScanSearch } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
 import {
-  computeDetectionTagPlacement,
-  computeTagStageStyle,
+  computeTagScreenPosition,
   shortenDetectionTag,
 } from './detectionTagPlacement';
 import { localizePhotoObservation } from './visitCaseHelpers';
@@ -482,7 +481,6 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
-  const tagPlacement = box2d ? computeDetectionTagPlacement(box2d) : null;
   const localizedCaption = localizePhotoObservation(boxLabel);
 
   // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
@@ -542,20 +540,62 @@ export function ZoomablePhotoStage({
     };
   }, [src]);
 
-  // Measured: pixel position on the whole stage, so the tag may use the dark bars beside a
-  // portrait photo. Before the photo is measured: percent position inside the photo.
-  const tagStageStyle =
-    box2d && photoRect
-      ? computeTagStageStyle(
-          box2d,
-          photoRect,
-          {
-            width: photoRect.stageWidth,
-            height: photoRect.stageHeight,
-          },
-          detectionTag,
-        )
-      : null;
+  // On-screen tag: measured after every layout change and every zoom or drag step.
+  const tagRef = useRef<HTMLSpanElement>(null);
+  const [tagPos, setTagPos] = useState<{ left: number; top: number } | null>(null);
+  const tagFrameRef = useRef<number | null>(null);
+  const placeTag = useCallback(() => {
+    const shell = shellRef.current;
+    const tag = tagRef.current;
+    const boxEl = document.getElementById(`bbox-${evidenceKey}`);
+    if (!shell || !tag || !boxEl) return;
+    const shellBox = shell.getBoundingClientRect();
+    const b = boxEl.getBoundingClientRect();
+    if (!shellBox.width || !b.width) return;
+    const controls = shell.querySelector('.ap-stage-overlay-controls')?.getBoundingClientRect();
+    const next = computeTagScreenPosition({
+      box: {
+        left: b.left - shellBox.left,
+        top: b.top - shellBox.top,
+        right: b.right - shellBox.left,
+        bottom: b.bottom - shellBox.top,
+      },
+      stage: { width: shellBox.width, height: shellBox.height },
+      tag: { width: tag.offsetWidth, height: tag.offsetHeight },
+      avoid: controls
+        ? {
+            left: controls.left - shellBox.left,
+            top: controls.top - shellBox.top,
+            right: controls.right - shellBox.left,
+            bottom: controls.bottom - shellBox.top,
+          }
+        : null,
+    });
+    setTagPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+  }, [evidenceKey]);
+  const scheduleTagPlacement = useCallback(() => {
+    if (tagFrameRef.current !== null) return;
+    tagFrameRef.current = requestAnimationFrame(() => {
+      tagFrameRef.current = null;
+      placeTag();
+    });
+  }, [placeTag]);
+  useEffect(() => {
+    setTagPos(null);
+    scheduleTagPlacement();
+    const shell = shellRef.current;
+    const ro =
+      shell && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleTagPlacement) : null;
+    if (shell) ro?.observe(shell);
+    // The zoom animation runs for a moment after the last transform event.
+    const settle = window.setTimeout(scheduleTagPlacement, 320);
+    return () => {
+      ro?.disconnect();
+      window.clearTimeout(settle);
+      if (tagFrameRef.current !== null) cancelAnimationFrame(tagFrameRef.current);
+      tagFrameRef.current = null;
+    };
+  }, [evidenceKey, detectionTag, photoRect, overlayInset, box2d, scheduleTagPlacement]);
 
   useEffect(() => {
     setFocused(false);
@@ -596,7 +636,16 @@ export function ZoomablePhotoStage({
 
   return (
     <div className="ap-stage-shell" ref={shellRef}>
-      <TransformWrapper ref={zoomRef} minScale={1} maxScale={4} centerOnInit>
+      <TransformWrapper
+        ref={zoomRef}
+        minScale={1}
+        maxScale={4}
+        centerOnInit
+        onInit={scheduleTagPlacement}
+        onTransform={scheduleTagPlacement}
+        onZoomStop={scheduleTagPlacement}
+        onPanningStop={scheduleTagPlacement}
+      >
         {({ resetTransform }) => (
           <>
             <TransformComponent
@@ -613,7 +662,7 @@ export function ZoomablePhotoStage({
                     if (hasCustomImage) setImgFailed(true);
                   }}
                 />
-                {box2d && tagPlacement && (
+                {box2d && (
                   <>
                     <div
                       className="ap-bbox-frame"
@@ -648,73 +697,28 @@ export function ZoomablePhotoStage({
                         />
                       </svg>
                     </div>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        // Above the box, else below it, else inside its top edge: the tag never
-                        // leaves the stage, also when the box fills the photo.
-                        ...(tagStageStyle
-                          ? {
-                              top: tagStageStyle.top,
-                              bottom: tagStageStyle.bottom,
-                              left: tagStageStyle.left,
-                              right: tagStageStyle.right,
-                              maxWidth: tagStageStyle.maxWidth,
-                            }
-                          : tagPlacement.vertical === 'above'
-                            ? { bottom: `calc(${(tagPlacement.bottom ?? 0) / 10}% + 6px)` }
-                            : tagPlacement.vertical === 'below'
-                              ? { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 6px)` }
-                              : { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 8px)` }),
-                        // Anchored on the side the box sits on and bounded by the stage on both
-                        // sides, so a long observation wraps instead of running out of the frame.
-                        ...(tagStageStyle
-                          ? {}
-                          : {
-                              [tagPlacement.horizontal]:
-                                tagPlacement.vertical === 'inside'
-                                  ? `calc(${tagPlacement.inset / 10}% + 8px)`
-                                  : `max(8px, ${tagPlacement.inset / 10}%)`,
-                              maxWidth: 'min(calc(100% - 16px), 300px)',
-                            }),
-                        display: 'inline-flex',
-                        alignItems: 'flex-start',
-                        gap: 6,
-                        padding: '4px 10px',
-                        borderRadius: 12,
-                        background: 'rgba(17, 17, 19, 0.88)',
-                        color: '#ffffff',
-                        border: '1px solid rgba(255, 255, 255, 0.28)',
-                        backdropFilter: 'blur(8px)',
-                        WebkitBackdropFilter: 'blur(8px)',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        letterSpacing: '0.01em',
-                        lineHeight: 1.25,
-                        whiteSpace: 'normal',
-                        // Break only words that do not fit on a line at all, never "Hausanschlus|skasten".
-                        overflowWrap: 'break-word',
-                        pointerEvents: 'none',
-                        boxSizing: 'border-box',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          background: '#ffffff',
-                          flexShrink: 0,
-                          marginTop: 5,
-                        }}
-                      />
-                      <span>{detectionTag}</span>
-                    </span>
                   </>
                 )}
               </div>
             </TransformComponent>
+
+            {/* The tag lives outside the zoom layer: it keeps its size while the photo is zoomed
+                and is placed from measured positions, so it is always completely visible. */}
+            {box2d && (
+              <span
+                ref={tagRef}
+                aria-hidden="true"
+                className="ap-stage-tag"
+                style={
+                  tagPos
+                    ? { left: tagPos.left, top: tagPos.top }
+                    : { left: 12, top: 12, visibility: 'hidden' }
+                }
+              >
+                <span className="ap-stage-tag-dot" />
+                <span>{detectionTag}</span>
+              </span>
+            )}
 
             {/* Only a caption that tells something (video second, demo, illustration); a plain
                 original photo needs no "Originalaufnahme" line. */}
