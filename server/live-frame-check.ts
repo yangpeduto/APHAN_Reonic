@@ -59,9 +59,9 @@ const LIVE_FRAME_SHOTS: readonly LiveFrameShot[] = [
 export type LiveFrameElementResult = { name: string; visible: boolean };
 
 /**
- * `walk-confirm`: the photo check of a step the live scan found during the video walk. Same
- * strict prompt, answer and model as `photo-verify`, without the separate rotation question
- * (a frame from a walking camera is upright), so a pass does not wait for it.
+ * `walk-confirm`: the photo check of a step the live scan found during the video walk. Exactly
+ * the `photo-verify` request (prompt, answer, default model, rotation copies); its own name only
+ * so the server log and the eval tell walk confirmations from shutter checks.
  */
 export type LiveFrameMode = 'video-scan' | 'photo-verify' | 'walk-confirm';
 
@@ -926,8 +926,7 @@ export async function checkLiveFrame(input: {
       ? `Gefordertes Ziel-Feld (focusItemId="${focusTarget.id}"): ${focusTarget.label}${focusTarget.requirement ? `, Anforderung: ${focusTarget.requirement}` : ''}${componentCriteria(focusTarget) ? `\nPrüfmerkmale: ${componentCriteria(focusTarget)}` : ''}${chips}\n\nAlle Checklisten-Punkte:\n${targetLines}\n\nAufgenommenes Foto:`
       : `Checklisten-Punkte:\n${targetLines}${chips}\n\nStandbild:`;
 
-  const rotationParts =
-    mode === 'photo-verify' ? await buildRotationParts(input.imageBase64) : null;
+  const rotationParts = strict ? await buildRotationParts(input.imageBase64) : null;
 
   const scan = { ...LIVE_SCAN_TUNING, ...input.tuning };
   const { data, modelUsed } = await generateGeminiJson<RawLiveFrameAnswer>({

@@ -1058,7 +1058,7 @@ export function CameraViewfinderModal({
 
   /**
    * A step the fast scan found twice in a row is confirmed by the same photo check the shutter
-   * uses (default model, `walk-confirm` skips only the rotation question) before it counts:
+   * uses (`walk-confirm` is the photo-verify request under its own name) before it counts:
    * measured 29.11.2026, it kept every true walk frame and turned down the two false ones
    * (garden view as "Aufstellort", conservatory photo). Scanning goes on meanwhile; at most
    * two checks at a time.
