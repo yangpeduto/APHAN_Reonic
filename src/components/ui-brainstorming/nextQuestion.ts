@@ -144,7 +144,7 @@ const KNOWN_QUESTION_BY_NORMALIZED_LABEL: Record<string, string> = {
   'meters need merging?': 'Sollen Zähler zusammengelegt werden?',
   'meter change needed?': 'Ist ein Zählerwechsel nötig?',
   'apply for a meter?': 'Soll ein neuer Zähler beantragt werden?',
-  'photo quality check': 'Sind alle Aufnahmen scharf und lesbar?',
+  'photo quality check': 'Fotoqualität geprüft',
   "consultant's signature": 'Können wir das Begehungsprotokoll unterschreiben?',
   signature: 'Können wir das Begehungsprotokoll unterschreiben?',
 };
@@ -279,7 +279,7 @@ function buildGenericGermanQuestion(rawLabel: string): string {
  * - Known Reonic labels/IDs map to concise German questions; generic fallback never produces "... prüfen".
  */
 const ENGLISH_LABEL_WORDS =
-  /\b(the|is|are|can|be|of|about|for|with|information|ownership|customer|desired|system|size|roof|pitch|tile|type|meter|cabinet|number|replacement|hot|water|offer|received|wishes|building|anything|else|noticeable|option|connection|date|birth|scaffolding|listed|heritage|management|thermal|dimensions|passage|neighbouring|outdoor|area)\b/i;
+  /\b(the|is|are|can|be|of|about|for|with|information|ownership|customer|desired|system|size|roof|pitch|tile|type|meter|cabinet|number|replacement|hot|water|offer|received|wishes|building|anything|else|noticeable|option|connection|date|birth|scaffolding|listed|heritage|management|thermal|dimensions|passage|neighbouring|outdoor|area|photo|quality|check)\b/i;
 
 /**
  * Reonic's own checklists come in English ("Ownership", "Can scaffolding be put up?").

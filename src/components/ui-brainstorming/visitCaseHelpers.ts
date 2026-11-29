@@ -178,9 +178,9 @@ export function buildItemDisplayLabels(items: BrainstormChecklistItem[]): Map<st
   for (const item of items) {
     const label = getItemDisplayLabel(item);
     labels.set(item.id, label);
-    if (isSignatureItem(item) || isPhotoChecklistItem(item)) {
-      repeatedGroups.set(label, [...(repeatedGroups.get(label) ?? []), item.id]);
-    }
+    // Any point that appears twice (signatures, photo slots, Reonic's per-section checks such as
+    // "Photo quality check") gets "· 1 von 2" so the two rows can be told apart.
+    repeatedGroups.set(label, [...(repeatedGroups.get(label) ?? []), item.id]);
   }
   for (const [label, ids] of repeatedGroups) {
     if (ids.length < 2) continue;
