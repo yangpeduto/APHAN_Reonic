@@ -20,6 +20,7 @@ import {
   sanitizeUiRiskTitle,
   splitVisitReason,
 } from './visitCaseHelpers';
+import { formatConsentEntryLabel, type SignedConsentRecord } from './recordingConsent';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -35,6 +36,9 @@ export type VisitSummarySheetProps = {
   /** Pending spoken proposals so implausible answers show `<answer> · nachfragen`. */
   pendingAnswers?: readonly { itemId: string; answer: string; holdReason?: string }[];
   isReconciling?: boolean;
+  /** Signed recording consent of this visit; shown as one calm row that opens it. */
+  consentRecord?: SignedConsentRecord | null;
+  onOpenConsent?: () => void;
   onBeforeCompleteVisit?: () => Promise<{
     items: BrainstormChecklistItem[];
     evidenceMap: Record<string, BrainstormEvidence>;
@@ -80,6 +84,8 @@ export function VisitSummarySheet({
   awaitingConfirmationItemIds,
   pendingAnswers,
   isReconciling = false,
+  consentRecord,
+  onOpenConsent,
   onBeforeCompleteVisit,
   onClose,
   onSelectOpenItem,
@@ -316,6 +322,20 @@ export function VisitSummarySheet({
                   <p className="ap-summary-all-clear">Alle Punkte sind mit Belegen verknüpft.</p>
                 )}
               </div>
+
+              {consentRecord && onOpenConsent && (
+                <button type="button" className="ap-summary-open-row" onClick={onOpenConsent}>
+                  <span className="ap-summary-open-copy">
+                    <span className="ap-summary-open-title">
+                      {formatConsentEntryLabel(consentRecord)}
+                    </span>
+                    <span className="ap-summary-open-meta">
+                      {consentRecord.signers.map((s) => s.name).join(' · ')}
+                    </span>
+                  </span>
+                  <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              )}
 
               {doc.risks.length > 0 && (
                 <div className="ap-summary-section">

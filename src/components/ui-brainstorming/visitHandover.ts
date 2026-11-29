@@ -8,6 +8,11 @@ import {
   type VisitScopeTag,
   type ZoneId,
 } from './brainstormingData.ts';
+import {
+  formatConsentDateTime,
+  isSignedConsentValid,
+  type RecordingConsent,
+} from './recordingConsent.ts';
 
 export type VisitHandoverMetaInput = {
   id: string;
@@ -16,7 +21,31 @@ export type VisitHandoverMetaInput = {
   visitReason: string;
   scopes: VisitScopeTag[];
   /** How the conversation was recorded; null/undefined when nothing was recorded. */
-  recordingConsent?: { mode: 'conversation' | 'solo_notes'; decidedAt: string } | null;
+  recordingConsent?: RecordingConsent | null;
+};
+
+/**
+ * Signed consent in the handover. Signature images stay on the device like photos (not embedded);
+ * names, times, the exact wording and its version travel with the handover.
+ */
+export type HandoverSignedConsent = {
+  signers: { name: string; signedAt: string; signatureStoredOnDevice: true }[];
+  signedAt: string;
+  textVersion: string;
+  text: string;
+  controllerName: string;
+  providerName: string;
+  retentionDays: number;
+  withdrawnAt: string | null;
+  voiceDataDeletedAt: string | null;
+  /** Signed by everyone, not withdrawn, wording current at handover time. */
+  valid: boolean;
+};
+
+export type HandoverRecordingConsent = {
+  mode: 'conversation' | 'solo_notes';
+  decidedAt: string;
+  signed: HandoverSignedConsent | null;
 };
 
 export type VisitHandoverInput = {
@@ -55,6 +84,8 @@ export type HandoverTranscriptEvidence = {
   speaker: string;
   timestamp: string | null;
   excerpt: string;
+  /** The customer withdrew the recording consent; the consultant should remove this quote. */
+  consentWithdrawn?: true;
 };
 
 export type HandoverEvidence = HandoverPhotoEvidence | HandoverTranscriptEvidence;
@@ -115,7 +146,7 @@ export type VisitHandoverMeta = {
   mediaEmbedded: false;
   mediaNotice: string;
   /** null = no recording was started in this visit. */
-  recordingConsent: { mode: 'conversation' | 'solo_notes'; decidedAt: string } | null;
+  recordingConsent: HandoverRecordingConsent | null;
   signatureNotice: string;
 };
 
@@ -201,6 +232,35 @@ function mapEvidenceForHandover(
   };
 }
 
+function mapRecordingConsent(
+  consent: RecordingConsent | null | undefined,
+): HandoverRecordingConsent | null {
+  if (!consent) return null;
+  const signed = consent.signed;
+  return {
+    mode: consent.mode,
+    decidedAt: consent.decidedAt,
+    signed: signed
+      ? {
+          signers: signed.signers.map((s) => ({
+            name: stripBinaryAndBlobStrings(s.name),
+            signedAt: s.signedAt,
+            signatureStoredOnDevice: true as const,
+          })),
+          signedAt: signed.signedAt,
+          textVersion: signed.textVersion,
+          text: signed.text,
+          controllerName: signed.controllerName,
+          providerName: signed.providerName,
+          retentionDays: signed.retentionDays,
+          withdrawnAt: signed.withdrawnAt ?? null,
+          voiceDataDeletedAt: signed.voiceDataDeletedAt ?? null,
+          valid: isSignedConsentValid(signed),
+        }
+      : null,
+  };
+}
+
 function inferDataOrigin(sourceLabel: string): 'example-case' | 'pipeline' {
   return /\b(beispielfall|beispiel|demo)\b/i.test(sourceLabel) ? 'example-case' : 'pipeline';
 }
@@ -215,6 +275,7 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
   const pendingByItemId = new Map((input.pendingAnswers ?? []).map((p) => [p.itemId, p]));
   for (const p of pendingByItemId.values()) awaitingIds.add(p.itemId);
 
+  const consentWithdrawn = Boolean(input.visit.recordingConsent?.signed?.withdrawnAt);
   const items: HandoverChecklistItem[] = input.items.map((item) => {
     const evidence: HandoverEvidence[] = [];
     for (const evId of item.evidenceIds) {
@@ -222,6 +283,7 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
       if (!rawEv) continue;
       const mapped = mapEvidenceForHandover(rawEv, input.localFileNamesByUrl);
       if (mapped.type === 'photo') photoEvidenceCount += 1;
+      if (mapped.type === 'transcript' && consentWithdrawn) mapped.consentWithdrawn = true;
       evidence.push(mapped);
     }
 
@@ -386,12 +448,7 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
       dataOrigin: inferDataOrigin(normalizedSourceLabel),
       mediaEmbedded: false,
       mediaNotice,
-      recordingConsent: input.visit.recordingConsent
-        ? {
-            mode: input.visit.recordingConsent.mode,
-            decidedAt: input.visit.recordingConsent.decidedAt,
-          }
-        : null,
+      recordingConsent: mapRecordingConsent(input.visit.recordingConsent),
       signatureNotice:
         'Unterschriften werden niemals automatisch gesetzt und bleiben bis zur persönlichen Unterzeichnung offen.',
     },
@@ -431,6 +488,35 @@ export function buildHandoverFileName(doc: VisitHandoverDocument): string {
   const dateMatch = /^(\d{4}-\d{2}-\d{2})/.exec(doc.meta.generatedAt);
   const dateSlug = dateMatch ? dateMatch[1] : new Date().toISOString().slice(0, 10);
   return `aphan-uebergabe-${customerSlug}-${dateSlug}.json`;
+}
+
+function recordingConsentSummaryLines(consent: HandoverRecordingConsent | null): string[] {
+  const signed = consent?.signed ?? null;
+  const lines: string[] = [];
+  if (signed) {
+    const names = signed.signers.map((s) => s.name).join(', ');
+    lines.push(
+      `Einwilligung zur Aufnahme: unterschrieben von ${names} am ${formatConsentDateTime(signed.signedAt)} (Fassung ${signed.textVersion}).`,
+    );
+    if (signed.withdrawnAt) {
+      lines.push(`Einwilligung widerrufen am ${formatConsentDateTime(signed.withdrawnAt)}.`);
+      lines.push(
+        signed.voiceDataDeletedAt
+          ? `Aufnahme und Mitschrift gelöscht am ${formatConsentDateTime(signed.voiceDataDeletedAt)}.`
+          : 'Mitschrift und Antworten aus dem Gespräch sind als „Einwilligung widerrufen“ markiert und sollen entfernt werden.',
+      );
+    }
+  }
+  if (!consent) {
+    lines.push('Tonaufnahme: keine.');
+  } else if (consent.mode === 'solo_notes') {
+    lines.push('Tonaufnahme: nur eigene Notizen des Beraters aufgenommen.');
+  } else if (signed) {
+    lines.push('Tonaufnahme: Gespräch mit unterschriebener Einwilligung aufgenommen.');
+  } else {
+    lines.push('Tonaufnahme: keine unterschriebene Einwilligung vorhanden.');
+  }
+  return lines;
 }
 
 export function buildHandoverSummaryText(doc: VisitHandoverDocument): string {
@@ -478,13 +564,7 @@ export function buildHandoverSummaryText(doc: VisitHandoverDocument): string {
   }
 
   lines.push('');
-  lines.push(
-    meta.recordingConsent
-      ? meta.recordingConsent.mode === 'conversation'
-        ? 'Tonaufnahme: Gespräch mit Einwilligung des Kunden aufgenommen.'
-        : 'Tonaufnahme: nur eigene Notizen des Beraters aufgenommen.'
-      : 'Tonaufnahme: keine.',
-  );
+  lines.push(...recordingConsentSummaryLines(meta.recordingConsent));
   lines.push(`Hinweis: ${meta.mediaNotice}`);
 
   return lines.join('\n');

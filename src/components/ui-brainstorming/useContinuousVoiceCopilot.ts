@@ -5,6 +5,7 @@ import {
   enqueueVoiceChunk,
   listPendingVoiceChunks,
   removeVoiceChunk,
+  removeVoiceChunksForVisit,
   type QueuedVoiceChunk,
 } from './voiceChunkStore.ts';
 import {
@@ -45,6 +46,7 @@ import {
   isLiveSttStreamingSwitchedOff,
   type LiveSttStreamPost,
 } from './liveSttStreamer.ts';
+import { pickSoloNoteQuestion, planAnswerFlush } from './soloNotesTap.ts';
 import { isSpokenRetractionOnly } from './spokenCorrection.ts';
 import { markVoiceTiming } from './voiceTiming.ts';
 
@@ -75,6 +77,8 @@ const MAX_RECONNECT_RETRY_MS = 2800;
 const MEDIA_RECORDER_BITRATE_BPS = 32_000;
 const MEDIA_RECORDER_TIMESLICE_MS = 2500;
 const RECORDER_STOP_TIMEOUT_MS = 1500;
+/** A tap-flush waits for the next audio frame (the last syllable); this long at most. */
+const ANSWER_FLUSH_MAX_WAIT_MS = 200;
 
 /** The live caption under the question card fades once nobody has spoken for this long. */
 const INTERIM_PREVIEW_IDLE_MS = 6000;
@@ -246,7 +250,7 @@ export type VisitRecordingApi = {
   ) => Promise<ResolvedRecordingPlayback | null>;
   getPartPlaybackSource: (partIndex: number) => Promise<ResolvedRecordingPlayback | null>;
   downloadRecording: (fileLabel?: string) => Promise<boolean>;
-  deleteRecording: () => Promise<void>;
+  deleteRecording: (options?: { silent?: boolean }) => Promise<void>;
 };
 
 class HttpTurnError extends Error {
@@ -483,8 +487,15 @@ export function useContinuousVoiceCopilot(params: {
   isOffline: boolean;
   getChecklistSnapshot: () => LiveVoiceChecklistSnapshot[];
   getActiveQuestion?: () => ActiveQuestionContext | null;
+  /** Own notes: is this question still unanswered? Binds a note to the question it began on. */
+  isQuestionStillOpen?: (itemId: string) => boolean;
   /** Consent mode of a visit; `solo_notes` makes every turn a consultant note. */
   getRecordingMode?: (visitId: string) => VoiceRecordingMode | undefined;
+  /**
+   * Hard gate before the microphone opens (signed consent or own notes). Without it nothing is
+   * recorded; there is no silent recording.
+   */
+  canStartListening?: (visitId: string) => boolean;
   /** Richer view of the displayed question for the in-speech instant matcher. */
   getInstantQuestionTarget?: () => ActiveQuestionTarget | null;
   /**
@@ -575,6 +586,7 @@ export function useContinuousVoiceCopilot(params: {
     fallbackWaveTimer: number;
     flushCurrentUtterance: (() => void) | null;
     flushReadyPauseUtterance: (() => void) | null;
+    flushAnswerWindow: (() => void) | null;
     speechRecognition: BrowserSpeechRecognitionInstance | null;
     speechRestartTimer: number;
     cancelSttStream: (() => void) | null;
@@ -592,6 +604,7 @@ export function useContinuousVoiceCopilot(params: {
     fallbackWaveTimer: 0,
     flushCurrentUtterance: null,
     flushReadyPauseUtterance: null,
+    flushAnswerWindow: null,
     speechRecognition: null,
     speechRestartTimer: 0,
     cancelSttStream: null,
@@ -1241,6 +1254,16 @@ export function useContinuousVoiceCopilot(params: {
 
             const nextChunk = pending[0];
             markVoiceTiming('submit', { chunkId: nextChunk.id, queued: pending.length });
+            const currentQuestion = paramsRef.current.getActiveQuestion?.() ?? null;
+            // Own notes: the note answers the question it began on while that is still open.
+            const turnQuestion =
+              nextChunk.recordingMode === 'solo_notes' && paramsRef.current.isQuestionStillOpen
+                ? pickSoloNoteQuestion(
+                    nextChunk.askedQuestion,
+                    currentQuestion,
+                    paramsRef.current.isQuestionStillOpen,
+                  )
+                : currentQuestion;
             const audioBase64 = await blobToBase64(nextChunk.wavBlob);
             const turnOut = await submitSingleTurnPayload({
               targetVisitId: nextChunk.visitId,
@@ -1252,7 +1275,7 @@ export function useContinuousVoiceCopilot(params: {
               recordingMode: nextChunk.recordingMode,
               overrideChecklist: workingChecklist,
               overrideRecent: workingRecent,
-              overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
+              overrideActiveQuestion: turnQuestion,
               signal: abortCtrl.signal,
               timingKey: nextChunk.id,
               sttStreamId: nextChunk.sttStreamId,
@@ -1397,6 +1420,7 @@ export function useContinuousVoiceCopilot(params: {
       recordingMeta?: { partId: string | null; offsetInPartSec: number },
       timing?: { lastVoiceAtMs: number; sealedAtMs: number },
       sttStreamId?: string,
+      askedQuestion?: ActiveQuestionContext | null,
     ) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
       const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
@@ -1417,6 +1441,15 @@ export function useContinuousVoiceCopilot(params: {
         offsetInPartSec: recordingMeta?.offsetInPartSec,
         recordingMode: paramsRef.current.getRecordingMode?.(capturedVisitId),
         ...(sttStreamId ? { sttStreamId } : {}),
+        ...(askedQuestion
+          ? {
+              askedQuestion: {
+                itemId: askedQuestion.itemId,
+                label: askedQuestion.label,
+                question: askedQuestion.question,
+              },
+            }
+          : {}),
       };
 
       markVoiceTiming('seal', {
@@ -1478,6 +1511,7 @@ export function useContinuousVoiceCopilot(params: {
       }
       res.flushCurrentUtterance = null;
       res.flushReadyPauseUtterance = null;
+      res.flushAnswerWindow = null;
       res.cancelSttStream?.();
       res.cancelSttStream = null;
 
@@ -1583,6 +1617,15 @@ export function useContinuousVoiceCopilot(params: {
     if (params.isOffline) stopBrowserSpeechRecognition();
   }, [params.isOffline, stopBrowserSpeechRecognition]);
 
+  /**
+   * Own notes: the tap on the card while recording. Seals what was said since the last cut and
+   * evaluates it now; the recording keeps running. Silence: nothing happens.
+   */
+  const flushAnswerNow = useCallback(() => {
+    if (!isListeningRef.current) return;
+    audioResourcesRef.current.flushAnswerWindow?.();
+  }, []);
+
   const stopListening = useCallback(() => {
     if (!isListeningRef.current) return;
     isListeningRef.current = false;
@@ -1593,6 +1636,12 @@ export function useContinuousVoiceCopilot(params: {
   const startListening = useCallback(async () => {
     if (isListeningRef.current) return;
     const sessionVisitId = paramsRef.current.visitId;
+    if (
+      paramsRef.current.canStartListening &&
+      !paramsRef.current.canStartListening(sessionVisitId)
+    ) {
+      return;
+    }
     isListeningRef.current = true;
     setIsListening(true);
     setVisitBadge(sessionVisitId, 'Hört live mit · klare Antworten werden sofort abgehakt');
@@ -1837,6 +1886,15 @@ export function useContinuousVoiceCopilot(params: {
       let utterancePeakRms = 0;
       let utteranceMinRms = 1;
       let lastVoiceFrameAt = 0;
+      // The card question when this note began (own notes bind the answer to it, `soloNotesTap.ts`).
+      let speechQuestion: ActiveQuestionContext | null = null;
+      let speechOnsetAtMs = 0;
+      // A tap asked to evaluate now: the next audio frame (the last syllable) seals the note.
+      let answerFlushRequested = false;
+      let answerFlushTimer = 0;
+      const captureSpeechQuestion = () => {
+        speechQuestion = paramsRef.current.getActiveQuestion?.() ?? null;
+      };
       // Speech-to-text during speech: the same frames that go into the sealed WAV, in order.
       const sttStreamer = createLiveSttStreamer({
         visitId: sessionVisitId,
@@ -1904,6 +1962,7 @@ export function useContinuousVoiceCopilot(params: {
         const capturedPartId = audioResourcesRef.current.activeRecordingPartId;
         const capturedOffsetInPart = Math.max(0, capturedStart - sessionStartOffsetSec);
         const sttStreamId = sttStreamer.end();
+        const capturedQuestion = speechQuestion;
 
         if (keepOverlapTail) {
           const tailLen = Math.min(merged.length, Math.round(TARGET_SAMPLE_RATE * 0.2));
@@ -1915,6 +1974,7 @@ export function useContinuousVoiceCopilot(params: {
           silenceMs = 0;
           utterancePeakRms = 0;
           utteranceMinRms = 1;
+          captureSpeechQuestion();
         } else {
           resetUtteranceTracking();
         }
@@ -1926,6 +1986,7 @@ export function useContinuousVoiceCopilot(params: {
           { partId: capturedPartId, offsetInPartSec: capturedOffsetInPart },
           { lastVoiceAtMs: lastVoiceFrameAt, sealedAtMs: performance.now() },
           sttStreamId,
+          capturedQuestion,
         );
       };
 
@@ -1941,6 +2002,29 @@ export function useContinuousVoiceCopilot(params: {
         if (inSpeech && activeSampleCount >= MIN_SPEECH_SAMPLES && silenceMs >= 200) {
           sealCurrentUtterance(false);
         }
+      };
+
+      // Own notes, tap while recording: evaluate what was said since the last cut right now,
+      // without waiting for a pause. Silence: nothing happens and the pre-roll stays.
+      const runAnswerFlush = () => {
+        answerFlushRequested = false;
+        window.clearTimeout(answerFlushTimer);
+        const plan = planAnswerFlush({
+          inSpeech,
+          heldSamples: activeSampleCount,
+          minSpeechSamples: MIN_SPEECH_SAMPLES,
+          msSinceSpeechOnset: performance.now() - speechOnsetAtMs,
+        });
+        markVoiceTiming('tap_flush', { plan, audioMs: Math.round(activeSampleCount / 16) });
+        if (plan === 'seal') sealCurrentUtterance(false);
+        else if (plan === 'drop') resetUtteranceTracking();
+      };
+      audioResourcesRef.current.flushAnswerWindow = () => {
+        if (answerFlushRequested) return;
+        answerFlushRequested = true;
+        answerFlushTimer = window.setTimeout(() => {
+          if (answerFlushRequested && isListeningRef.current) runAnswerFlush();
+        }, ANSWER_FLUSH_MAX_WAIT_MS);
       };
 
       // Field dictation is the consultant filling a form, not a customer statement: while it
@@ -1989,12 +2073,16 @@ export function useContinuousVoiceCopilot(params: {
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
               activeSampleCount = preRoll.length + pcm16.length;
               sttStreamer.begin(activeChunks);
+              captureSpeechQuestion();
+              speechOnsetAtMs = performance.now();
+              if (answerFlushRequested) runAnswerFlush();
               return;
             }
           } else {
             speechHoldMs = Math.max(0, speechHoldMs - frameDurationMs * 0.5);
           }
           pushToPreRoll(pcm16);
+          if (answerFlushRequested) runAnswerFlush();
           return;
         }
 
@@ -2011,7 +2099,9 @@ export function useContinuousVoiceCopilot(params: {
           silenceMs += frameDurationMs;
         }
 
-        if (
+        if (answerFlushRequested) {
+          runAnswerFlush();
+        } else if (
           (utteranceSec >= 0.42 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
           (utteranceSec >= BREATH_PAUSE_AFTER_SEC && silenceMs >= BREATH_PAUSE_SILENCE_MS)
         ) {
@@ -2320,22 +2410,53 @@ export function useContinuousVoiceCopilot(params: {
     [flushActiveRecordingSlice, refreshVisitRecordingSummary],
   );
 
-  const deleteRecording = useCallback(async (): Promise<void> => {
+  /**
+   * Consent withdrawn: stops at once without sealing the current utterance and deletes the audio
+   * of this visit that was buffered but not processed yet. Returns the number of deleted chunks.
+   */
+  const stopAndDiscardPendingAudio = useCallback(async (): Promise<number> => {
     const targetVisitId = paramsRef.current.visitId;
     if (isListeningRef.current) {
-      stopListening();
+      isListeningRef.current = false;
+      setIsListening(false);
+      teardownAudio(false);
     }
     await lastRecorderStopRef.current;
-    await deleteVisitRecording(targetVisitId);
-    const empty = createEmptyRecordingSummary(targetVisitId);
-    if (paramsRef.current.visitId === targetVisitId) {
-      recordingSummaryRef.current = empty;
-      setRecordingSummary(empty);
-      elapsedRef.current = 0;
-      setElapsedSeconds(0);
-    }
-    paramsRef.current.onNotify?.('Aufnahme gelöscht');
-  }, [stopListening]);
+    const removed = await removeVoiceChunksForVisit(targetVisitId);
+    if (paramsRef.current.visitId === targetVisitId) setQueuedOfflineCount(0);
+    return removed;
+  }, [teardownAudio]);
+
+  /** Removes the live transcript lines ("Verlauf") of one visit. */
+  const clearVisitTranscript = useCallback((targetVisitId: string) => {
+    setAllTranscriptHistory((prev) => prev.filter((h) => h.visitId !== targetVisitId));
+    setStatusBadgeByVisit((prev) => {
+      if (!(targetVisitId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetVisitId];
+      return next;
+    });
+  }, []);
+
+  const deleteRecording = useCallback(
+    async (options?: { silent?: boolean }): Promise<void> => {
+      const targetVisitId = paramsRef.current.visitId;
+      if (isListeningRef.current) {
+        stopListening();
+      }
+      await lastRecorderStopRef.current;
+      await deleteVisitRecording(targetVisitId);
+      const empty = createEmptyRecordingSummary(targetVisitId);
+      if (paramsRef.current.visitId === targetVisitId) {
+        recordingSummaryRef.current = empty;
+        setRecordingSummary(empty);
+        elapsedRef.current = 0;
+        setElapsedSeconds(0);
+      }
+      if (!options?.silent) paramsRef.current.onNotify?.('Aufnahme gelöscht');
+    },
+    [stopListening],
+  );
 
   const recording = useMemo<VisitRecordingApi>(
     () => ({
@@ -2407,10 +2528,13 @@ export function useContinuousVoiceCopilot(params: {
     recording,
     startListening,
     stopListening,
+    flushAnswerNow,
     injectSimulatedUtterance,
     /** Current position on the visit recording timeline in seconds. */
     getCurrentTimelineSeconds: getCurrentTimelineSec,
     flushAndSyncPendingAudio,
+    stopAndDiscardPendingAudio,
+    clearVisitTranscript,
   };
 }
 

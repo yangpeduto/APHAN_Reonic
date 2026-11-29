@@ -130,8 +130,14 @@ export function evaluateCapturedPhotoDecision(params: {
   }
 
   const reasonTags = (liveResult.rejectReasons ?? []).map((r) => REJECT_REASON_LABELS[r]);
+  // The title already names the reason: "Passt nicht · Schief" + "Schief: Handy gerade halten"
+  // would say it twice (runde 5, F-99).
+  const hintWithoutTitleReason =
+    reasonTags[0] && liveResult.hint.toLowerCase().startsWith(`${reasonTags[0].toLowerCase()}:`)
+      ? capitalize(liveResult.hint.slice(reasonTags[0].length + 1).trim())
+      : liveResult.hint;
   const detail =
-    liveResult.hint ||
+    hintWithoutTitleReason ||
     (reasonTags.length > 0
       ? `${reasonTags.join(' · ')}: bitte neu aufnehmen`
       : 'Wichtige Details fehlen: bitte neu aufnehmen');
@@ -148,6 +154,10 @@ export function evaluateCapturedPhotoDecision(params: {
     reasons: liveResult.rejectReasons ?? [],
     matchedItemId: liveResult.matchedItemId,
   };
+}
+
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
 export async function requestLiveFrameCheck(

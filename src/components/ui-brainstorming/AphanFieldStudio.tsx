@@ -90,6 +90,7 @@ import {
   NextQuestionCheckButton,
   settlePendingAudioEvidence,
 } from './NextQuestionCard';
+import { decideQuestionCardTap, isNoteQuestionStillOpen } from './soloNotesTap.ts';
 import {
   AnswerProposalPanel,
   expandTradeAbbreviations,
@@ -112,11 +113,23 @@ import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManua
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
+  ConsentRecordSheet,
   RecordingConsentSheet,
   formatActiveConsentMode,
   type RecordingConsent,
-  type RecordingConsentMode,
 } from './RecordingConsentSheet';
+import {
+  applySignedConsent,
+  canStartRecording,
+  chooseSoloNotes,
+  clearVisitVoiceData,
+  decideRecordingStart,
+  formatConsentEntryLabel,
+  markVoiceDataDeleted,
+  sanitizeRecordingConsents,
+  withdrawRecordingConsent,
+  type SignedConsentRecord,
+} from './recordingConsent';
 import {
   CONNECTED_CASE_PRESETS,
   analyzeUploadedPayloadsForUi,
@@ -302,6 +315,7 @@ export function AphanFieldStudio({
   const [resigningItemId, setResigningItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
   const [consentSheetOpen, setConsentSheetOpen] = useState(false);
+  const [consentRecordOpen, setConsentRecordOpen] = useState(false);
   // The recording choice is asked once per opening of a visit; to change it, go back to the
   // appointments and open the visit again (no extra control in the card).
   const [consentAskedForVisitId, setConsentAskedForVisitId] = useState<string | null>(null);
@@ -1288,9 +1302,19 @@ export function AphanFieldStudio({
     isOffline,
     getChecklistSnapshot: buildVoiceChecklistSnapshot,
     getActiveQuestion: computeLiveActiveQuestion,
+    isQuestionStillOpen: (itemId) =>
+      isNoteQuestionStillOpen(
+        itemsRef.current.find((it) => it.id === itemId),
+        pendingAnswersRef.current.some(
+          (p) => p.visitId === activeAppointmentIdRef.current && p.itemId === itemId,
+        ),
+      ),
     getInstantQuestionTarget: computeInstantQuestionTarget,
     onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
+    // No silent recording: the microphone opens only with a signed consent or for own notes.
+    canStartListening: (targetVisitId) =>
+      canStartRecording(recordingConsentsRef.current[targetVisitId]),
     onTurnEvaluated: (targetVisitId, turn, meta) => {
       const labels = applyEvaluatedVoiceTurn(targetVisitId, turn, meta);
       tickDisplayedQuestionFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
@@ -1510,7 +1534,9 @@ export function AphanFieldStudio({
       setCompletedAppointmentIds(restored.completedAppointmentIds);
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
-      setRecordingConsents(restored.recordingConsents ?? {});
+      const restoredConsents = sanitizeRecordingConsents(restored.recordingConsents);
+      recordingConsentsRef.current = restoredConsents;
+      setRecordingConsents(restoredConsents);
       setTestCaseOverrides(sanitizeTestCaseOverrides(restored.testCaseOverrides));
     },
     onStorageError: notify,
@@ -1720,6 +1746,13 @@ export function AphanFieldStudio({
   }
 
   function handleMarkQuestionPendingEvidence(itemId: string) {
+    // Own notes: the answer just spoken goes out first, bound to this question.
+    if (
+      voiceCopilot.isListening &&
+      recordingConsentsRef.current[activeAppointmentIdRef.current]?.mode === 'solo_notes'
+    ) {
+      voiceCopilot.flushAnswerNow();
+    }
     const atSeconds = voiceCopilot.getCurrentTimelineSeconds();
     const nextItems = markQuestionAnsweredPendingEvidence(itemsRef.current, itemId, atSeconds);
     if (nextItems === itemsRef.current) return;
@@ -1831,30 +1864,89 @@ export function AphanFieldStudio({
   const nextQuestionHeadline = nextOpenQuestion ? questionCard.headline : questionCard.headline;
   const activeConsent = recordingConsents[activeAppointment.id];
 
+  const activeSignedConsent = activeConsent?.signed ?? null;
+
   function handleQuestionCardRecordingToggle() {
-    if (voiceCopilot.isListening) {
+    const tap = decideQuestionCardTap({
+      isListening: voiceCopilot.isListening,
+      recordingMode: activeConsent?.mode,
+    });
+    if (tap === 'flush_answer') {
+      // Own notes: evaluate the answer now, the recording keeps running (`soloNotesTap.ts`).
+      voiceCopilot.flushAnswerNow();
+      return;
+    }
+    if (tap === 'stop') {
       voiceCopilot.stopListening();
       return;
     }
-    if (!activeConsent || consentAskedForVisitId !== activeAppointment.id) {
+    const decision = decideRecordingStart(activeConsent, {
+      soloChosenThisOpening: consentAskedForVisitId === activeAppointment.id,
+    });
+    if (decision === 'ask_consent') {
       setConsentSheetOpen(true);
       return;
     }
     void voiceCopilot.startListening();
   }
 
-  function handleSelectRecordingConsent(mode: RecordingConsentMode) {
-    setRecordingConsents((prev) => ({
-      ...prev,
-      [activeAppointment.id]: {
-        mode,
-        decidedAt: new Date().toISOString(),
-      },
-    }));
+  /** Writes the consent of the active visit to state and to the ref the recording gate reads. */
+  function storeActiveConsent(next: RecordingConsent) {
+    const visitId = activeAppointment.id;
+    const nextAll = { ...recordingConsentsRef.current, [visitId]: next };
+    recordingConsentsRef.current = nextAll;
+    setRecordingConsents(nextAll);
+  }
+
+  function handleConsentSigned(record: SignedConsentRecord) {
+    storeActiveConsent(applySignedConsent(record));
     setConsentSheetOpen(false);
     setConsentAskedForVisitId(activeAppointment.id);
-    if (!voiceCopilot.isListening) {
-      void voiceCopilot.startListening();
+    if (!voiceCopilot.isListening) void voiceCopilot.startListening();
+  }
+
+  /**
+   * Own notes only: no customer signature. Only the consultant's own voice is meant to be
+   * recorded here; everything said counts as a consultant note, never as a customer statement
+   * (`soloNotes` in the matcher, `recordingMode: 'solo_notes'` on the server).
+   */
+  function handleChooseSoloNotes() {
+    storeActiveConsent(chooseSoloNotes(activeConsent));
+    setConsentSheetOpen(false);
+    setConsentAskedForVisitId(activeAppointment.id);
+    if (!voiceCopilot.isListening) void voiceCopilot.startListening();
+  }
+
+  /** Stops at once, marks the consent withdrawn, deletes audio that was not processed yet. */
+  function handleWithdrawConsent() {
+    if (!activeConsent?.signed) return;
+    storeActiveConsent(withdrawRecordingConsent(activeConsent));
+    void voiceCopilot.stopAndDiscardPendingAudio();
+  }
+
+  /** Clears audio, transcript and voice evidence of this visit; manual values stay. */
+  async function handleDeleteVoiceData() {
+    const visitId = activeAppointment.id;
+    const consent = recordingConsentsRef.current[visitId];
+    await voiceCopilot.stopAndDiscardPendingAudio();
+    await voiceCopilot.recording.deleteRecording({ silent: true });
+    voiceCopilot.clearVisitTranscript(visitId);
+    const cleared = clearVisitVoiceData(visitId, {
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      voiceNotes: voiceNotesRef.current,
+      pendingAnswers: pendingAnswersRef.current,
+    });
+    itemsRef.current = cleared.items;
+    evidenceMapRef.current = cleared.evidenceMap;
+    voiceNotesRef.current = cleared.voiceNotes;
+    pendingAnswersRef.current = cleared.pendingAnswers;
+    setItems(cleared.items);
+    setEvidenceMap(cleared.evidenceMap);
+    setVoiceNotes(cleared.voiceNotes);
+    setPendingAnswers(cleared.pendingAnswers);
+    if (consent && activeAppointmentIdRef.current === visitId) {
+      storeActiveConsent(markVoiceDataDeleted(consent));
     }
   }
 
@@ -1942,12 +2034,30 @@ export function AphanFieldStudio({
     setDemoPhotoPickerOpen(true);
   }
 
-  function openGuidedCamera(preferredItemId?: string) {
+  // The camera walks one area of the house at a time (Dach, Keller …): the area chosen in the
+  // tabs, or the area of the point it was opened from. Test camera and tour use every point.
+  const [cameraZone, setCameraZone] = useState<ZoneId | 'all'>('all');
+  const cameraZoneByItemId = useMemo(
+    () => new Map(scopedItems.map((it) => [it.id, it.zoneId] as const)),
+    [scopedItems],
+  );
+  const slotsOfZone = (zone: ZoneId | 'all') =>
+    zone === 'all'
+      ? cameraTargetSlots
+      : cameraTargetSlots.filter((s) => cameraZoneByItemId.get(s.id) === zone);
+  const cameraSlotsInView = slotsOfZone(cameraZone);
+  const activeZoneHasPhotoPoints = activeZone !== 'all' && slotsOfZone(activeZone).length > 0;
+
+  function openGuidedCamera(preferredItemId?: string, zoneOverride?: ZoneId | 'all') {
+    const zone: ZoneId | 'all' =
+      zoneOverride ?? (preferredItemId ? (cameraZoneByItemId.get(preferredItemId) ?? 'all') : activeZone);
+    const slots = slotsOfZone(zone).length > 0 ? slotsOfZone(zone) : cameraTargetSlots;
+    setCameraZone(slots === cameraTargetSlots ? 'all' : zone);
     const target =
-      (preferredItemId && cameraTargetSlots.find((s) => s.id === preferredItemId)?.id) ||
-      cameraTargetSlots.find((s) => s.status === 'missing')?.id ||
-      cameraTargetSlots.find((s) => s.id === selectedItem?.id)?.id ||
-      cameraTargetSlots[0]?.id;
+      (preferredItemId && slots.find((s) => s.id === preferredItemId)?.id) ||
+      slots.find((s) => s.status === 'missing')?.id ||
+      slots.find((s) => s.id === selectedItem?.id)?.id ||
+      slots[0]?.id;
     setCameraSlotId(target);
     setCameraTour(false);
     setCameraOpen(true);
@@ -1961,7 +2071,7 @@ export function AphanFieldStudio({
       (feed.part === 'roof_tile' ? cameraTargetSlots.find((s) => partOf(s) === 'roof') : undefined);
     setTestCameraPickerOpen(false);
     setDemoCameraFeed(feed);
-    openGuidedCamera(target?.id);
+    openGuidedCamera(target?.id, 'all');
   }
 
   // Office test: test-case photos run through the viewfinder, each frame is checked live.
@@ -1974,6 +2084,7 @@ export function AphanFieldStudio({
     setCameraSlotId(
       cameraTargetSlots.find((s) => s.status !== 'filled')?.id ?? cameraTargetSlots[0].id,
     );
+    setCameraZone('all');
     setCameraTour(true);
     setCameraOpen(true);
   }
@@ -3220,7 +3331,9 @@ export function AphanFieldStudio({
                   aria-pressed={voiceCopilot.isListening}
                   aria-label={
                     voiceCopilot.isListening
-                      ? `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
+                      ? activeConsent?.mode === 'solo_notes'
+                        ? 'Antwort jetzt auswerten (Nur eigene Notizen)'
+                        : `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
                       : 'Tippen, um Sprachaufnahme zu starten'
                   }
                   onClick={handleQuestionCardRecordingToggle}
@@ -3417,13 +3530,26 @@ export function AphanFieldStudio({
                     key={activeAppointment.id}
                     entries={voiceCopilot.transcriptHistory}
                     offlineQueued={isOffline ? voiceCopilot.queuedOfflineCount : 0}
+                    consentLabel={
+                      activeSignedConsent ? formatConsentEntryLabel(activeSignedConsent) : null
+                    }
+                    consentWithdrawn={Boolean(activeSignedConsent?.withdrawnAt)}
+                    onOpenConsent={() => setConsentRecordOpen(true)}
                   />
                 </div>
                 <RecordingConsentSheet
                   open={consentSheetOpen}
-                  currentMode={activeConsent?.mode}
-                  onSelect={handleSelectRecordingConsent}
-                  onCancel={() => setConsentSheetOpen(false)}
+                  customerName={activeAppointment.customerName}
+                  onConsent={handleConsentSigned}
+                  onDecline={() => setConsentSheetOpen(false)}
+                  onSoloNotes={handleChooseSoloNotes}
+                />
+                <ConsentRecordSheet
+                  open={consentRecordOpen}
+                  record={activeSignedConsent}
+                  onClose={() => setConsentRecordOpen(false)}
+                  onWithdraw={handleWithdrawConsent}
+                  onDeleteVoiceData={() => void handleDeleteVoiceData()}
                 />
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
@@ -3489,17 +3615,20 @@ export function AphanFieldStudio({
                   </div>
                 </div>
 
-                {/* Sticky Top Kamera Action Bar (Foto & Video inside viewfinder) */}
-                <div className="ap-sticky-camera-bar">
-                  <button
-                    type="button"
-                    className="ap-camera-cta"
-                    onClick={() => openGuidedCamera()}
-                  >
-                    <Camera size={20} strokeWidth={1.9} />
-                    <span>Kamera</span>
-                  </button>
-                </div>
+                {/* Kamera only inside one area (Dach, Keller …): it then walks exactly the photo
+                    points of that area. With "Alle" the list starts right under the header. */}
+                {activeZoneHasPhotoPoints && (
+                  <div className="ap-sticky-camera-bar">
+                    <button
+                      type="button"
+                      className="ap-camera-cta"
+                      onClick={() => openGuidedCamera(undefined, activeZone)}
+                    >
+                      <Camera size={20} strokeWidth={1.9} />
+                      <span>Kamera</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="ap-list">
                   {videoAnalyzing && !caseLoading && !caseLoadError && (
@@ -4209,6 +4338,8 @@ export function AphanFieldStudio({
         awaitingConfirmationItemIds={awaitingConfirmationIds}
         pendingAnswers={visitPendingAnswers}
         isReconciling={isReconcilingFinish}
+        consentRecord={activeSignedConsent}
+        onOpenConsent={() => setConsentRecordOpen(true)}
         canRequestFromCustomer={(item) =>
           isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
         }
@@ -4274,7 +4405,7 @@ export function AphanFieldStudio({
         targetLabel={selectedItem?.label}
         isOffline={isOffline}
         tour={cameraTour}
-        targetSlots={cameraTargetSlots}
+        targetSlots={cameraSlotsInView}
         activeSlotId={cameraSlotId}
         visitId={activeAppointment.id}
         hotWaterTank={hotWaterTank}
