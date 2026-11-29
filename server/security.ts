@@ -280,6 +280,8 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   }[];
   recentSegments: { timestamp: string; speaker: string; text: string }[];
   activeQuestion?: { itemId: string; label: string; question: string };
+  /** Two-phase NDJSON answer (deterministic early line, then the LLM-verified line). */
+  stream: boolean;
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
@@ -356,6 +358,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     checklistItems,
     recentSegments,
     activeQuestion,
+    stream: body.stream === true,
   };
 }
 

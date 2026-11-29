@@ -45,9 +45,11 @@ import {
 import {
   useContinuousVoiceCopilot,
   type ActiveQuestionContext,
+  type LiveTurnPhaseMeta,
   type LiveTurnServerResponse,
   type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
+import type { ActiveQuestionTarget, InstantQuestionMatchResult } from './liveRollingTranscript';
 import {
   AppointmentsHome,
   DEFAULT_APPOINTMENT,
@@ -166,6 +168,12 @@ function isStrictPhotoOnlySlot(item: BrainstormChecklistItem): boolean {
   );
 }
 
+/** "Steht das Gebäude unter Denkmalschutz? Nein" / "Hauptsicherung: 63 A" */
+function formatTickFeedback(label: string, value: string): string {
+  const cleanLabel = label.trim();
+  return /[?:]$/.test(cleanLabel) ? `${cleanLabel} ${value}` : `${cleanLabel}: ${value}`;
+}
+
 function buildInitialDemoItems(): BrainstormChecklistItem[] {
   return [
     INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
@@ -198,6 +206,20 @@ export function AphanFieldStudio({
   const [risks, setRisks] = useState<BrainstormRisk[]>([]);
   // Answers heard in the conversation wait here until the consultant confirms them.
   const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
+  // Short confirmation in the question card when a spoken answer was ticked off instantly.
+  const [instantTickFeedback, setInstantTickFeedback] = useState<{
+    visitId: string;
+    itemId: string;
+    evidenceId: string;
+    text: string;
+    timestamp: string;
+  } | null>(null);
+  // Answers ticked before the LLM looked at them (in-speech instant match or the server's
+  // deterministic early phase). Until verified, the verifying turn may silently correct them;
+  // a newer statement owns the item and an older verification never overwrites it.
+  const provisionalVoiceTicksRef = useRef<
+    Map<string, { segmentId: string; source: 'instant' | 'early'; atMs: number }>
+  >(new Map());
   const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
   const [resigningItemId, setResigningItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
@@ -313,6 +335,18 @@ export function AphanFieldStudio({
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  // Provisional ticks belong to one visit (item ids repeat across visits).
+  useEffect(() => {
+    provisionalVoiceTicksRef.current.clear();
+    setInstantTickFeedback(null);
+  }, [activeAppointment.id]);
+
+  useEffect(() => {
+    if (!instantTickFeedback) return;
+    const t = window.setTimeout(() => setInstantTickFeedback(null), 5200);
+    return () => window.clearTimeout(t);
+  }, [instantTickFeedback]);
+
   function notify(msg: string) {
     setToast(msg);
   }
@@ -348,16 +382,163 @@ export function AphanFieldStudio({
     };
   }
 
+  /** The displayed question for the in-speech instant matcher (same rules as above). */
+  function computeInstantQuestionTarget(): ActiveQuestionTarget | null {
+    const active = computeLiveActiveQuestion();
+    if (!active) return null;
+    const item = itemsRef.current.find((it) => it.id === active.itemId);
+    if (!item || item.humanEdited) return null;
+    const photoEv = item.evidenceIds
+      .map((id) => evidenceMapRef.current[id])
+      .find((e) => e?.type === 'photo');
+    return {
+      id: item.id,
+      label: item.label,
+      questionText: active.question,
+      zoneId: item.zoneId,
+      itemType: item.itemType,
+      status: item.status,
+      value: item.value,
+      hasPhotoEvidence: Boolean(photoEv),
+      requiresPhoto: isStrictPhotoOnlySlot(item),
+      photoProposal: item.photoProposal || (photoEv ? item.value.join(', ') : undefined),
+      transcriptProposal: item.transcriptProposal,
+      humanEdited: item.humanEdited,
+    };
+  }
+
+  /**
+   * In-speech instant tick of the displayed question (browser recognition, before the server
+   * roundtrip). Only open questions: replacing an existing answer still goes through the
+   * confirmation proposal of the server turn. Never photo slots, signatures or human edits.
+   */
+  function applyInstantQuestionMatch(
+    targetVisitId: string,
+    match: InstantQuestionMatchResult,
+    segmentId: string,
+  ): void {
+    if (targetVisitId !== activeAppointmentIdRef.current) return;
+    const target = itemsRef.current.find((i) => i.id === match.itemId);
+    if (!target || target.humanEdited) return;
+    if (isSignatureItem(target) || isStrictPhotoOnlySlot(target)) return;
+    const isReAsked = askAgainItemIdRef.current === target.id;
+    if (target.status !== 'missing' && !isReAsked) return;
+
+    const evId = `ev-${segmentId}-${target.id}`;
+    const evidence: BrainstormEvidence = {
+      id: evId,
+      type: 'transcript',
+      title: `${match.speakerRole} · Live-Gespräch (sofort erkannt)`,
+      slotLabel: `Ton ${match.timestamp}`,
+      timestamp: match.timestamp,
+      speaker: match.speakerRole,
+      excerpt: `„${match.verbatimQuote}“`,
+      highlightPhrase: match.verbatimQuote,
+    };
+    evidenceMapRef.current = { ...evidenceMapRef.current, [evId]: evidence };
+    setEvidenceMap((prev) => {
+      const next = { ...prev, [evId]: evidence };
+      evidenceMapRef.current = next;
+      return next;
+    });
+
+    const proposed = expandTradeAbbreviations(match.proposedValue);
+    const short = expandTradeAbbreviations(match.shortValue || match.proposedValue);
+    const nextItems = itemsRef.current.map((it) => {
+      if (it.id !== target.id) return it;
+      const hasPhoto = it.evidenceIds.some((id) => evidenceMapRef.current[id]?.type === 'photo');
+      const preservedPhotoProposal =
+        it.photoProposal || (hasPhoto ? it.value.join(', ') : undefined);
+      return {
+        ...it,
+        status: match.nextStatus,
+        shortValue: short,
+        value:
+          match.nextStatus === 'conflict' && preservedPhotoProposal
+            ? [preservedPhotoProposal, proposed]
+            : [proposed],
+        evidenceIds: [evId, ...it.evidenceIds.filter((id) => id !== evId)],
+        photoProposal: preservedPhotoProposal,
+        transcriptProposal: proposed,
+        note: match.note,
+      };
+    });
+    const settled = settlePendingAudioEvidence(nextItems, new Set([target.id]));
+    itemsRef.current = settled;
+    setItems(settled);
+    provisionalVoiceTicksRef.current.set(target.id, {
+      segmentId,
+      source: 'instant',
+      atMs: Date.now(),
+    });
+    if (match.nextStatus === 'filled') {
+      setRisks((prev) => prev.filter((r) => r.relatedItemId !== target.id));
+    }
+    setPendingAnswers((prev) =>
+      prev.filter((x) => !(x.visitId === targetVisitId && x.itemId === target.id)),
+    );
+    if (isReAsked) {
+      askAgainItemIdRef.current = null;
+      setAskAgainItemId(null);
+    }
+    if (!mobileDrawerOpenRef.current) {
+      setSelectedItemId(target.id);
+      setActiveEvidenceId(evId);
+    }
+    setInstantTickFeedback({
+      visitId: targetVisitId,
+      itemId: target.id,
+      evidenceId: evId,
+      text: formatTickFeedback(target.label, short),
+      timestamp: match.timestamp,
+    });
+  }
+
   function applyEvaluatedVoiceTurn(
     targetVisitId: string,
-    turn: LiveTurnServerResponse,
-    options?: { replay?: boolean },
+    incomingTurn: LiveTurnServerResponse,
+    options?: { replay?: boolean } & LiveTurnPhaseMeta,
   ): string[] {
-    if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
-    const seg = turn.segment;
+    if (!incomingTurn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
+    const seg = incomingTurn.segment;
+    const phase = options?.phase ?? incomingTurn.phase;
+    // `final`: the LLM verification of a segment whose early (deterministic) result is applied
+    // already. Like a replay it adds no transcript line and does not move the selection.
+    const isVerification = phase === 'final';
     // `replay`: an already transcribed segment is re-checked against `✓` pre-checked questions.
     // It is not a new statement, so it adds no transcript line and does not move the selection.
-    const isReplay = Boolean(options?.replay);
+    const isReplay = Boolean(options?.replay) || isVerification;
+
+    // Provisional ticks (instant match / early phase) may be corrected silently by the turn
+    // that verifies them; an older verification never overwrites a newer statement.
+    const provisional = provisionalVoiceTicksRef.current;
+    const nowMs = Date.now();
+    for (const [itemId, tick] of provisional) {
+      if (tick.source === 'instant' && nowMs - tick.atMs > 30_000) provisional.delete(itemId);
+    }
+    const silentCorrectionIds = new Set<string>();
+    const turn: LiveTurnServerResponse = {
+      ...incomingTurn,
+      patches: incomingTurn.patches.filter((p) => {
+        const tick = provisional.get(p.itemId);
+        if (!tick) return true;
+        if (isVerification) {
+          // A newer early tick from another segment wins; an in-speech instant tick is the
+          // least certain source, so any server verification may correct it.
+          if (tick.source === 'early' && tick.segmentId !== seg.id) return false;
+          silentCorrectionIds.add(p.itemId);
+          return true;
+        }
+        if (tick.source === 'instant') silentCorrectionIds.add(p.itemId);
+        return true;
+      }),
+    };
+    if (isVerification) {
+      for (const [itemId, tick] of provisional) {
+        if (tick.segmentId === seg.id || silentCorrectionIds.has(itemId))
+          provisional.delete(itemId);
+      }
+    }
 
     // Open points (`missing`) and explicitly re-asked questions (`askAgainItemId`) tick off
     // immediately when a verified answer arrives so the conversation flows briskly.
@@ -369,6 +550,7 @@ export function AphanFieldStudio({
       const target = itemsBeforeTurn.get(p.itemId);
       if (!target || target.humanEdited) return false;
       if (p.nextStatus !== 'filled' || p.protectedHumanEdit || p.photoStillRequired) return false;
+      if (silentCorrectionIds.has(p.itemId)) return false;
       const repeatsCurrentAnswer =
         target.status === 'filled' &&
         (target.value.some((v) => sameText(v, p.proposedValue)) ||
@@ -553,6 +735,26 @@ export function AphanFieldStudio({
       itemsRef.current = settledItems;
       setItems(settledItems);
 
+      if (phase === 'early') {
+        for (const itemId of autoTickedItemIds) {
+          provisional.set(itemId, { segmentId: seg.id, source: 'early', atMs: nowMs });
+        }
+      }
+      if (!isVerification && autoTickedItemIds.size > 0) {
+        const firstTicked = turn.patches.find((p) => autoTickedItemIds.has(p.itemId));
+        const tickedItem = firstTicked ? currentById.get(firstTicked.itemId) : undefined;
+        if (firstTicked && tickedItem) {
+          const extra = autoTickedItemIds.size > 1 ? ` (+${autoTickedItemIds.size - 1})` : '';
+          setInstantTickFeedback({
+            visitId: targetVisitId,
+            itemId: firstTicked.itemId,
+            evidenceId: `ev-${seg.id}-${firstTicked.itemId}`,
+            text: `${formatTickFeedback(tickedItem.label, expandTradeAbbreviations(firstTicked.shortValue || firstTicked.proposedValue))}${extra}`,
+            timestamp: seg.timestamp,
+          });
+        }
+      }
+
       if (autoTickedItemIds.size > 0) {
         setPendingAnswers((prev) =>
           prev.filter((x) => !(x.visitId === targetVisitId && autoTickedItemIds.has(x.itemId))),
@@ -563,11 +765,26 @@ export function AphanFieldStudio({
         }
       }
 
+      if (isVerification) {
+        // The LLM verdict on a point supersedes the early proposal of the same segment
+        // (e.g. it found a photo conflict instead of a plain new answer).
+        const supersededEvidenceIds = new Set(
+          turn.patches
+            .filter((p) => !proposalItemIds.has(p.itemId))
+            .map((p) => `ev-${seg.id}-${p.itemId}`),
+        );
+        if (supersededEvidenceIds.size > 0) {
+          setPendingAnswers((prev) =>
+            prev.filter(
+              (x) => !(x.visitId === targetVisitId && supersededEvidenceIds.has(x.evidenceId)),
+            ),
+          );
+        }
+      }
+
       if (proposalPatches.length > 0) {
-        setPendingAnswers((prev) => [
-          // A newer statement about the same point replaces the older proposal.
-          ...prev.filter((x) => !(x.visitId === targetVisitId && proposalItemIds.has(x.itemId))),
-          ...proposalPatches.map((p) => ({
+        setPendingAnswers((prev) => {
+          const fresh: PendingAnswer[] = proposalPatches.map((p) => ({
             visitId: targetVisitId,
             itemId: p.itemId,
             question: formatConciseQuestion(itemsBeforeTurn.get(p.itemId)!),
@@ -587,8 +804,25 @@ export function AphanFieldStudio({
             speakerLabel: seg.speakerLabel,
             timestamp: seg.timestamp,
             evidenceId: `ev-${seg.id}-${p.itemId}`,
-          })),
-        ]);
+          }));
+          if (isVerification) {
+            // Verification of the same statement: refine the waiting proposal in place, so the
+            // card does not jump to another question.
+            const freshById = new Map(fresh.map((f) => [f.itemId, f]));
+            const kept = prev.map((x) =>
+              x.visitId === targetVisitId && freshById.has(x.itemId) ? freshById.get(x.itemId)! : x,
+            );
+            const keptIds = new Set(
+              kept.filter((x) => x.visitId === targetVisitId).map((x) => x.itemId),
+            );
+            return [...kept, ...fresh.filter((f) => !keptIds.has(f.itemId))];
+          }
+          // A newer statement about the same point replaces the older proposal.
+          return [
+            ...prev.filter((x) => !(x.visitId === targetVisitId && proposalItemIds.has(x.itemId))),
+            ...fresh,
+          ];
+        });
         setAskAgainItemId((id) => (id && proposalItemIds.has(id) ? null : id));
       }
 
@@ -640,6 +874,8 @@ export function AphanFieldStudio({
     isOffline,
     getChecklistSnapshot: buildVoiceChecklistSnapshot,
     getActiveQuestion: computeLiveActiveQuestion,
+    getInstantQuestionTarget: computeInstantQuestionTarget,
+    onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
@@ -2184,6 +2420,34 @@ export function AphanFieldStudio({
                           <span key={i} style={{ height: `${h}px` }} />
                         ))}
                       </div>
+
+                      {voiceCopilot.isListening && voiceCopilot.interimPreview ? (
+                        <p className="ap-live-rolling-preview" aria-live="polite">
+                          „{voiceCopilot.interimPreview}“
+                        </p>
+                      ) : null}
+
+                      {instantTickFeedback &&
+                      instantTickFeedback.visitId === activeAppointment.id ? (
+                        <button
+                          type="button"
+                          className="ap-instant-match-pill"
+                          aria-label={`Beantwortet: ${instantTickFeedback.text}, Beleg bei ${instantTickFeedback.timestamp} öffnen`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedItemId(instantTickFeedback.itemId);
+                            setActiveCaptureId(null);
+                            setActiveEvidenceId(instantTickFeedback.evidenceId);
+                            if (deviceView === 'handy') setMobileDrawerOpen(true);
+                          }}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <Check size={13} strokeWidth={2.6} aria-hidden="true" />
+                          <span>
+                            {instantTickFeedback.text} · Beleg {instantTickFeedback.timestamp}
+                          </span>
+                        </button>
+                      ) : null}
                     </>
                   )}
 

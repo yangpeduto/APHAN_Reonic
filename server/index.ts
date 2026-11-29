@@ -350,9 +350,35 @@ export function createApiServer(): http.Server {
 
       if (req.method === 'POST' && url.pathname === '/api/voice-live-turn') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
-        const body = validateVoiceLiveTurnBody(rawBody);
-        const out = await processLiveVoiceTurn(body);
-        sendJson(res, 200, out);
+        const { stream, ...body } = validateVoiceLiveTurnBody(rawBody);
+        if (!stream) {
+          sendJson(res, 200, await processLiveVoiceTurn(body));
+          return;
+        }
+        // Two-phase NDJSON: line 1 = deterministic result right after STT, line 2 = LLM-verified
+        // result for the same segment. Headers go out with the first line, so errors before it
+        // still reach the normal JSON error path below.
+        const writeLine = (turn: unknown) => {
+          if (!res.headersSent) {
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Accel-Buffering': 'no',
+              ...SECURITY_HEADERS,
+            });
+          }
+          res.write(`${JSON.stringify(turn)}\n`);
+        };
+        try {
+          const out = await processLiveVoiceTurn({ ...body, onEarlyResult: writeLine });
+          writeLine(out);
+          res.end();
+        } catch (err) {
+          if (!res.headersSent) throw err;
+          // The early answer is already applied on the client; the verification just ends here.
+          console.warn(`[voice-live-turn] verification failed after early result: ${String(err)}`);
+          res.end();
+        }
         return;
       }
 
