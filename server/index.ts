@@ -465,11 +465,14 @@ export function createApiServer(options?: {
       // Refuse DNS-rebinding requests that name a foreign host (loopback, or the exact
       // configured public host when the optional public deployment is enabled).
       const publicDeployment = getPublicDeployment();
-      // The hosting platform's health probe reaches the container under an internal host name;
-      // `/api/health` only returns boolean readiness flags, so it is exempt in public mode.
-      const isPublicHealthProbe =
-        Boolean(publicDeployment) && req.method === 'GET' && url.pathname === '/api/health';
-      if (!isAllowedHost(req.headers.host) && !isPublicHealthProbe) {
+      // Platform health probe (public mode only): reaches the container under an internal host
+      // name, so it bypasses the host guard. It returns a constant body, touches no state, runs no
+      // ffmpeg check and shares no rate-limit bucket, so nobody can starve it from outside.
+      if (publicDeployment && req.method === 'GET' && url.pathname === '/healthz') {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (!isAllowedHost(req.headers.host)) {
         sendJson(res, 403, { error: 'Unbekannter Host.' });
         return;
       }
@@ -575,7 +578,17 @@ export function createApiServer(options?: {
           });
           return;
         }
-        const sessionLimit = GET_ROUTE_LIMITS['/api/session'];
+        const baseSessionLimit = GET_ROUTE_LIMITS['/api/session'];
+        // All judges share one access code, so its bootstrap bucket must not be the local
+        // single-user cap; per-session and global spend limits still bound every API call.
+        const sessionLimit =
+          baseSessionLimit && accessOk
+            ? {
+                ...baseSessionLimit,
+                perSession: Math.max(baseSessionLimit.perSession, 300),
+                global: Math.max(baseSessionLimit.global, 300),
+              }
+            : baseSessionLimit;
         if (
           sessionLimit &&
           !allowScopedRequest(
@@ -1314,6 +1327,11 @@ const isDirectRun =
 if (isDirectRun) {
   const server = createApiServer({ persistLaunchSecretPort: PORT });
   const publicDeployment = getPublicDeployment();
+  if (!publicDeployment && (process.env.APHAN_PUBLIC_ORIGIN || process.env.APHAN_ACCESS_CODE)) {
+    console.warn(
+      '[deploy] Öffentlicher Modus AUS: APHAN_PUBLIC_ORIGIN muss eine exakte https-Origin sein und APHAN_ACCESS_CODE mind. 12 Zeichen haben. Server bindet nur 127.0.0.1.',
+    );
+  }
   // Only the explicit public deployment (origin + access code) listens beyond loopback.
   const bindHost = publicDeployment ? '0.0.0.0' : '127.0.0.1';
   server.listen(PORT, bindHost, () => {

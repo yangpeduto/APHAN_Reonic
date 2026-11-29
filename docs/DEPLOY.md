@@ -4,7 +4,7 @@ Ein Docker-Image, ein Node-Prozess: Die API (`server/index.ts`) liefert in Produ
 
 ## Auf Render deployen
 
-1. Render-Dashboard → **New → Blueprint** → GitHub-Repo wählen, Branch auswählen. Render liest `render.yaml` (Webservice `aphan-reonic`, Docker, Plan `free`, Region Frankfurt, Health-Check `/api/health`).
+1. Render-Dashboard → **New → Blueprint** → GitHub-Repo wählen, Branch auswählen. Render liest `render.yaml` (Webservice `aphan-reonic`, Docker, Plan `free`, Region Frankfurt, Health-Check `/healthz`).
 2. Beim Anlegen fragt Render alle Variablen mit `sync: false` ab. Mindestens setzen:
    - `APHAN_PUBLIC_ORIGIN` = die öffentliche URL, z. B. `https://aphan-reonic.onrender.com` (schaltet den öffentlichen Modus ein; Server bindet dann `0.0.0.0:$PORT`).
    - `APHAN_ACCESS_CODE` = frei gewählter Zugangscode, **mind. 12 Zeichen** (sonst bleibt der öffentliche Modus aus), nur an Jury/Team weitergeben. Jury-Link: `https://<host>/#access=<code>` – der Code steht im URL-Fragment, geht also an keinen Server-Log und keinen Referer; die App entfernt ihn sofort aus der Adresszeile.

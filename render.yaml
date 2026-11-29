@@ -7,7 +7,7 @@ services:
     plan: free
     region: frankfurt
     dockerfilePath: ./Dockerfile
-    healthCheckPath: /api/health
+    healthCheckPath: /healthz
     autoDeploy: false
     envVars:
       # Nicht geheim: Port, auf den Render routet und den der Server bindet.

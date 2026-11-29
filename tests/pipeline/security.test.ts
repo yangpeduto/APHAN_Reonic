@@ -3180,8 +3180,11 @@ test('Public demo mode: off without a strong access code; exact public host/orig
         'X-Aphan-Access': 'a-strong-judge-code',
       });
       assert.equal(foreignHostApi.status, 403);
-      const probe = await call('/api/health', { Host: '10.0.0.7:8787' });
+      const probe = await call('/healthz', { Host: '10.0.0.7:8787' });
       assert.equal(probe.status, 200, 'platform health probe works under an internal host');
+      assert.equal(probe.body, '{"ok":true}', 'probe exposes nothing but a constant');
+      const richHealthForeign = await call('/api/health', { Host: '10.0.0.7:8787' });
+      assert.equal(richHealthForeign.status, 403, '/api/health keeps the host guard');
 
       const noCode = await call('/api/session', pubHeaders);
       assert.equal(noCode.status, 401);
