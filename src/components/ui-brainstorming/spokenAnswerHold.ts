@@ -358,6 +358,15 @@ const SHORT_FEEDBACK_LABELS: [RegExp, string][] = [
   [/wärmeverteilung|heat\s+distribution/i, 'Wärmeverteilung'],
   [/gerüst|scaffolding/i, 'Gerüst'],
   [/ladeleistung|charging\s+power/i, 'Ladeleistung'],
+  [/geburtsdatum|date\s+of\s+birth/i, 'Geburtsdatum'],
+  [/umgesetzt|carried\s+out/i, 'Umsetzung'],
+  [/eigentum|eigentümer|ownership/i, 'Eigentum'],
+  [/energiemanagement|energy\s+management/i, 'Energiemanagement'],
+  [/vergleichsangebot|competing\s+offer/i, 'Vergleichsangebot'],
+  [/solarthermie|solar\s+thermal/i, 'Solarthermie'],
+  [/anlagengröße|system\s+size/i, 'Anlagengröße'],
+  [/dachneigung|roof\s+pitch/i, 'Dachneigung'],
+  [/14a/i, '§ 14a'],
 ];
 
 function clip(text: string, max: number): string {
