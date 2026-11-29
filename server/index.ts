@@ -31,9 +31,9 @@ import {
   hasOfficialReonicSchema,
   listOfficialReonicPhotos,
   loadAllServerSchemas,
-  loadOfficialReonicPhotoSubset,
+  loadOfficialReonicPhotoSubsetAsync,
   loadOfficialReonicTranscript,
-  resolveSafeOfficialReonicPhotoPath,
+  openSafeOfficialReonicPhoto,
   resolveServerSchema,
 } from './reonic-loader.ts';
 import {
@@ -66,9 +66,12 @@ import {
   validateVoiceWarningBody,
 } from './security.ts';
 import {
+  findGroundTruthTestCaseMetadata,
   inspectJpegBuffer,
+  listGroundTruthTestCaseMetadata,
   loadGroundTruthTestCases,
-  resolveSafeTestCasePhotoPath,
+  loadTestCasePhotosByDirAsync,
+  openSafeTestCasePhoto,
 } from './test-case-loader.ts';
 import { BusyError, ingestVideo } from './video-ingest.ts';
 
@@ -148,17 +151,30 @@ function sendJson(
   res.end(body);
 }
 
-function sendImageFile(res: http.ServerResponse, fullPath: string): void {
-  const ext = path.extname(fullPath).toLowerCase();
-  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-  const buf = fs.readFileSync(fullPath);
+function sendOpenedImageFile(
+  res: http.ServerResponse,
+  opened: { fd: number; size: number; mime: string },
+): void {
   res.writeHead(200, {
-    'Content-Type': mime,
-    'Content-Length': String(buf.length),
+    'Content-Type': opened.mime,
+    'Content-Length': String(opened.size),
     ...SECURITY_HEADERS,
     'Cache-Control': 'private, max-age=300',
   });
-  res.end(buf);
+  // Stream directly from the already-validated O_NOFOLLOW file descriptor (no second path open).
+  const stream = fs.createReadStream('', { fd: opened.fd, autoClose: true });
+  stream.on('error', () => {
+    try {
+      fs.closeSync(opened.fd);
+    } catch {
+      // already closed
+    }
+    if (!res.writableEnded) res.destroy();
+  });
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
 }
 
 /**
@@ -322,14 +338,14 @@ export function createApiServer(): http.Server {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/test-cases') {
-        const cases = loadGroundTruthTestCases();
+        const cases = listGroundTruthTestCaseMetadata();
         sendJson(res, 200, {
           cases: cases.map((tc) => ({
             id: tc.id,
             title: tc.title,
             schemaId: tc.schemaId,
-            photoCount: tc.photos.length,
-            photos: tc.photos.map((p) => ({
+            photoCount: tc.photoFiles.length,
+            photos: tc.photoFiles.map((p) => ({
               id: p.id,
               fileName: p.fileName,
               url: `/api/test-case-photo/${encodeURIComponent(tc.id)}/${encodeURIComponent(p.fileName)}`,
@@ -347,26 +363,26 @@ export function createApiServer(): http.Server {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
           return;
         }
-        const safePath = resolveSafeTestCasePhotoPath(
+        const opened = openSafeTestCasePhoto(
           decodeURIComponent(parts[0]),
           decodeURIComponent(parts[1]),
         );
-        if (!safePath) {
+        if (!opened) {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
           return;
         }
-        sendImageFile(res, safePath);
+        sendOpenedImageFile(res, opened);
         return;
       }
 
       if (req.method === 'GET' && url.pathname.startsWith('/api/reonic-photo/')) {
         const rawFile = decodeURIComponent(url.pathname.slice('/api/reonic-photo/'.length));
-        const safePath = resolveSafeOfficialReonicPhotoPath(rawFile);
-        if (!safePath) {
+        const opened = openSafeOfficialReonicPhoto(rawFile);
+        if (!opened) {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
           return;
         }
-        sendImageFile(res, safePath);
+        sendOpenedImageFile(res, opened);
         return;
       }
 
@@ -384,13 +400,47 @@ export function createApiServer(): http.Server {
         }>(req, 25 * 1024 * 1024);
         validateAnalyzeBody(body as Record<string, unknown>);
 
-        const matchedTestCase = body.testCaseId
-          ? loadGroundTruthTestCases().find(
-              (c) =>
-                c.id === body.testCaseId ||
-                c.id.toLowerCase().startsWith(`${body.testCaseId!.toLowerCase()}-`),
-            )
+        // Load ONLY test-case metadata + stat sizes first (ZERO photo bytes read before budget checks).
+        const matchedTestCaseMeta = body.testCaseId
+          ? findGroundTruthTestCaseMetadata(body.testCaseId)
           : undefined;
+
+        const rawClientPhotos = body.photos ?? [];
+        const testCasePhotoCount = matchedTestCaseMeta ? matchedTestCaseMeta.photoFiles.length : 0;
+        const testCaseEstimatedBase64Chars = matchedTestCaseMeta
+          ? matchedTestCaseMeta.photoFiles.reduce((sum, p) => sum + p.estimatedBase64Chars, 0)
+          : 0;
+        const testCaseMaxSingleBase64Chars = matchedTestCaseMeta
+          ? matchedTestCaseMeta.photoFiles.reduce(
+              (max, p) => Math.max(max, p.estimatedBase64Chars),
+              0,
+            )
+          : 0;
+        const reonicBudget = body.reonicPhotoFiles?.length
+          ? estimateOfficialReonicPhotoSubsetBudget(body.reonicPhotoFiles)
+          : { count: 0, estimatedBase64Chars: 0, maxSingleBase64Chars: 0 };
+
+        // Enforce combined photo count and base64 byte budgets BEFORE reading/base64-encoding server files.
+        const preLoadCount = testCasePhotoCount + reonicBudget.count + rawClientPhotos.length;
+        if (preLoadCount > LIMITS.maxPhotosPerVisit) {
+          throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
+        }
+        if (
+          testCaseMaxSingleBase64Chars > LIMITS.maxPhotoBase64Chars ||
+          reonicBudget.maxSingleBase64Chars > LIMITS.maxPhotoBase64Chars
+        ) {
+          throw new InputError('Foto zu groß (max. ca. 6 MB).');
+        }
+        const clientBase64Chars = rawClientPhotos.reduce(
+          (sum, p) => sum + (p.base64Data?.length ?? 0),
+          0,
+        );
+        if (
+          testCaseEstimatedBase64Chars + reonicBudget.estimatedBase64Chars + clientBase64Chars >
+          LIMITS.maxTotalPhotoBase64Chars
+        ) {
+          throw new InputError('Alle Fotos zusammen sind zu groß.');
+        }
 
         const loadedTranscript = body.reonicTranscriptFile
           ? (loadOfficialReonicTranscript(body.reonicTranscriptFile)?.segments ?? [])
@@ -398,8 +448,8 @@ export function createApiServer(): http.Server {
         // Segments without words (e.g. from a silent voice note) are never analysed.
         // Client-supplied transcript segments are always tagged `source: 'client'` (never trusted as server/dataset).
         const transcript: InputTranscriptSegment[] = dropEmptyTranscriptSegments([
-          ...(matchedTestCase
-            ? matchedTestCase.transcript.map((s) => ({ ...s, source: 'dataset' as const }))
+          ...(matchedTestCaseMeta
+            ? matchedTestCaseMeta.transcript.map((s) => ({ ...s, source: 'dataset' as const }))
             : []),
           ...loadedTranscript.map((s) => ({ ...s, source: 'dataset' as const })),
           ...(body.transcript ?? []).map((s) => ({ ...s, source: 'client' as const })),
@@ -415,39 +465,78 @@ export function createApiServer(): http.Server {
           });
         }
 
-        // Enforce combined photo count and base64 byte budgets BEFORE reading/base64-encoding server files.
-        const clientPhotos = body.photos ?? [];
-        const testCasePhotos = matchedTestCase ? matchedTestCase.photos : [];
-        const reonicBudget = body.reonicPhotoFiles?.length
-          ? estimateOfficialReonicPhotoSubsetBudget(body.reonicPhotoFiles)
-          : { count: 0, estimatedBase64Chars: 0 };
-        const preLoadCount = testCasePhotos.length + reonicBudget.count + clientPhotos.length;
-        if (preLoadCount > LIMITS.maxPhotosPerVisit) {
-          throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
-        }
-        const existingBase64Chars =
-          testCasePhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0) +
-          clientPhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0);
-        if (
-          existingBase64Chars + reonicBudget.estimatedBase64Chars >
-          LIMITS.maxTotalPhotoBase64Chars
-        ) {
-          throw new InputError('Alle Fotos zusammen sind zu groß.');
-        }
+        // Only AFTER all media budgets pass: asynchronously read ONLY the chosen test case / subset photos.
+        const [testCasePhotos, loadedPhotos] = await Promise.all([
+          matchedTestCaseMeta
+            ? loadTestCasePhotosByDirAsync(matchedTestCaseMeta.dirName)
+            : Promise.resolve<InputPhoto[]>([]),
+          body.reonicPhotoFiles?.length
+            ? loadOfficialReonicPhotoSubsetAsync(body.reonicPhotoFiles)
+            : Promise.resolve<InputPhoto[]>([]),
+        ]);
 
-        const loadedPhotos = body.reonicPhotoFiles?.length
-          ? loadOfficialReonicPhotoSubset(body.reonicPhotoFiles)
-          : [];
+        // Strip caller-supplied visualCaptionHint and neutralize client fileName during analysis
+        // so attacker-controlled filenames/captions can NEVER serve as evidence for values or risks.
+        const neutralToOriginalFileName = new Map<string, string>();
+        const clientPhotos: InputPhoto[] = rawClientPhotos.map((p, idx) => {
+          const mimeLower = p.mimeType.toLowerCase();
+          const ext =
+            mimeLower === 'image/png'
+              ? '.png'
+              : mimeLower === 'image/webp'
+                ? '.webp'
+                : mimeLower === 'image/heic' || mimeLower === 'image/heif'
+                  ? '.heic'
+                  : '.jpg';
+          const neutralName = `client-upload-${idx + 1}${ext}`;
+          neutralToOriginalFileName.set(neutralName, p.fileName);
+          return {
+            id: p.id,
+            fileName: neutralName,
+            mimeType: p.mimeType,
+            base64Data: (p.base64Data ?? '').replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, ''),
+            ...(p.quality ? { quality: p.quality } : {}),
+            ...(p.capturedAt ? { capturedAt: p.capturedAt } : {}),
+            ...(p.videoSource ? { videoSource: p.videoSource } : {}),
+          };
+        });
+
         const combinedPhotos: InputPhoto[] = [...testCasePhotos, ...loadedPhotos, ...clientPhotos];
         validateCombinedPhotos(combinedPhotos);
-        const schema = resolveServerSchema(body.schemaId ?? matchedTestCase?.schemaId);
+        const schema = resolveServerSchema(body.schemaId ?? matchedTestCaseMeta?.schemaId);
         const result = await runSiteVisitPipeline({
-          visitId: body.visitId || matchedTestCase?.id || `visit-${Date.now()}`,
+          visitId: body.visitId || matchedTestCaseMeta?.id || `visit-${Date.now()}`,
           schema,
           photos: combinedPhotos,
           transcript,
           hooks: createLiveServerHooks({ useCache: body.useCache }),
         });
+
+        // Restore original client display filenames ONLY after triage, extraction, verification,
+        // and risk-radar have completed so local UI blob URLs resolve without affecting evidence.
+        if (neutralToOriginalFileName.size > 0) {
+          for (const tr of result.photoTriage) {
+            const orig = neutralToOriginalFileName.get(tr.fileName);
+            if (orig) tr.fileName = orig;
+          }
+          for (const ev of result.evidence) {
+            if (ev.type === 'photo' && ev.file) {
+              const orig = neutralToOriginalFileName.get(ev.file);
+              if (orig) ev.file = orig;
+            }
+          }
+          for (const item of result.items) {
+            if (item.type === 'Image') {
+              item.value = item.value.map((v) => neutralToOriginalFileName.get(v) ?? v);
+            }
+            for (const ev of item.evidence) {
+              if (ev.type === 'photo' && ev.file) {
+                const orig = neutralToOriginalFileName.get(ev.file);
+                if (orig) ev.file = orig;
+              }
+            }
+          }
+        }
 
         // Fire-and-forget ClickHouse telemetry so cold Cloud wakeups NEVER stall stage response!
         void logVisitSummaryToClickHouse({

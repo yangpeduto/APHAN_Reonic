@@ -52,6 +52,39 @@ jobs:
             echo "ERROR: Protected Reonic challenge dataset content detected in git history!"
             exit 1
           fi
+          # Hash-based guard: catch renamed copies of ANY protected Reonic challenge file
+          # (including binary images) across tracked files, staged index blobs, and full git history.
+          hash_file=".github/reonic-dataset-sha256.txt"
+          if [ ! -s "$hash_file" ]; then
+            echo "ERROR: Missing or empty Reonic dataset SHA-256 manifest ($hash_file)!"
+            exit 1
+          fi
+          declare -A blocked_hashes=()
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            [[ "$line" =~ ^[0-9a-f]{64}$ ]] && blocked_hashes["$line"]=1
+          done < "$hash_file"
+          if [ "${#blocked_hashes[@]}" -eq 0 ]; then
+            echo "ERROR: Reonic dataset SHA-256 manifest ($hash_file) contains no valid hashes!"
+            exit 1
+          fi
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            h="$(sha256sum -- "$f" | awk '{print $1}')"
+            h="${h#\\}"
+            if [ -n "${blocked_hashes[$h]+x}" ]; then
+              echo "ERROR: Protected Reonic challenge file (SHA-256 match) tracked in git: $f"
+              exit 1
+            fi
+          done < <(git ls-files -z)
+          while IFS= read -r oid; do
+            [ -n "$oid" ] || continue
+            h="$(git cat-file blob "$oid" | sha256sum | awk '{print $1}')"
+            if [ -n "${blocked_hashes[$h]+x}" ]; then
+              echo "ERROR: Protected Reonic challenge file (SHA-256 match) exists in git index or history (blob $oid)!"
+              exit 1
+            fi
+          done < <({ git ls-files -s | awk '{print $2}'; git rev-list --objects --all | awk '{print $1}'; } | sort -u | git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="blob"{print $2}')
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

@@ -452,14 +452,33 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
     if (typeof p.mimeType !== 'string' || !LIMITS.allowedImageMime.test(p.mimeType)) {
       throw new InputError('Nur JPEG, PNG, WebP oder HEIC erlaubt.');
     }
-    if (p.base64Data !== undefined) {
-      if (typeof p.base64Data !== 'string' || p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
-        throw new InputError('Foto zu groß (max. ca. 6 MB).');
-      }
-      totalBase64 += p.base64Data.length;
-      if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
-        throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
-      }
+    if (typeof p.base64Data !== 'string' || !p.base64Data.trim()) {
+      throw new InputError('Foto ohne gültige Bilddaten (base64Data) wird nicht akzeptiert.');
+    }
+    if (p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
+      throw new InputError('Foto zu groß (max. ca. 6 MB).');
+    }
+    const cleanBase64 = p.base64Data.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (
+      cleanBase64.length < 16 ||
+      cleanBase64.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)
+    ) {
+      throw new InputError('Foto enthält kein gültiges Base64.');
+    }
+    const buf = Buffer.from(cleanBase64, 'base64');
+    if (buf.length < 12) {
+      throw new InputError('Foto-Bilddaten sind zu kurz oder beschädigt.');
+    }
+    const sniffed = sniffImageMime(buf);
+    const declared =
+      p.mimeType.toLowerCase() === 'image/heif' ? 'image/heic' : p.mimeType.toLowerCase();
+    if (!sniffed || sniffed !== declared) {
+      throw new InputError('Foto-Bilddaten passen nicht zum angegebenen mimeType.');
+    }
+    totalBase64 += p.base64Data.length;
+    if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
+      throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
     }
   }
 
