@@ -4,8 +4,15 @@
 Built for the **Reonic track** at **Big Berlin Hack 2026**, the live extraction, deterministic verifier, and Euro Risk Radar run schema-agnostically across any Reonic checklist template while enforcing strict guardrails so the AI never guesses behind sealed covers or fabricates citations.
 
 > **Team docs (German):** what we build, hard rules, product decisions and a map of the code live in [`docs/README.md`](docs/README.md).
->
-> **Submission Assets (completed before 13:00 CET):** Live Studio UI screenshots below (synthetic `TC-03` & `TC-04`, zero Reonic original data). Final 2-minute walkthrough video link and post-public Aikido Security `0/0/0/0` report screenshot will be attached at code freeze / public switch.
+
+### Try It Live — No API Keys Needed
+
+- **Hosted demo:** [`aphan-reonic.onrender.com`](https://aphan-reonic.onrender.com) — the **access code / ready-to-open judge link is in our submission form** (kept out of this public repo so nobody can burn our API quota). Works on phone and laptop; open it in Safari/Chrome, not inside a messenger's in-app browser.
+- **Judges need no keys of their own:** all partner keys (Gemini, Gradium, Tavily, Vonage, ClickHouse) live only as server-side environment variables on the host. The browser never sees them.
+- **First open can take ~50 s:** the free Render instance sleeps after 15 min idle. After waking, the server pre-warms the five demo cases `TC-01`–`TC-05` so their checklists load fast.
+- **Honest labels:** results analysed by Gemini show **`Live`**. If the AI is unavailable, the UI says **`Demo (ohne KI)`** / `Demo-Modus · ohne KI` and falls back to the rule-based demo matcher. We never present demo output as live AI.
+- **2-minute demo video:** _link added at submission_ · **Aikido report:** see [Partner Technologies](#4-partner-technologies).
+- **Run it yourself:** see [Setup](#6-setup) (Node 24+, `npm ci && npm start`; works without keys in demo mode).
 
 ### Live Studio UI Preview (Synthetic Cases `TC-04` & `TC-03`)
 
@@ -276,6 +283,7 @@ Implemented in [`server/security.ts`](server/security.ts), [`server/partners/von
 4. **Cold live latency (7–16 s uncached):** Combined Vision + parallel Transcript calls plus live Tavily norm lookups take ~7–16 s uncached per site visit (and ~19 s end-to-end for a 30 s walkthrough video); SHA-256 disk caching (`.cache/gemini/`, `.cache/gradium/`) reduces repeated runs to `< 50 ms`.
 5. **In-memory rate limits and 2FA tickets:** Rate-limit buckets (`server/security.ts`) and Vonage 2FA follow-up tickets (`server/partners/vonage.ts`) live in process memory (`Map`) rather than Redis/Postgres, so they reset on server restart.
 6. **Local browser storage & no Reonic production write-back:** Offline media and visit drafts persist in browser IndexedDB (`src/storage.ts`) for basement offline resilience, not in a multi-tenant encrypted cloud backend, and checklist export is JSON-based rather than writing back into Reonic's proprietary production API.
+7. **Free-tier hosting:** The hosted demo runs on one Render free instance in Frankfurt (Docker, non-root, ffmpeg included). It sleeps after 15 min idle (cold start ~50 s), keeps its Gemini/Gradium disk cache only until the next deploy, and Vonage SMS are always redirected to the team's own test number (`SMS_REDIRECT_TO`), never to real homeowners. Deployment details: [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
