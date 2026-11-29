@@ -203,7 +203,7 @@ import { VisitSummarySheet } from './VisitSummarySheet';
 import { TranscriptHistory } from './TranscriptHistory';
 import { PendingAnswerNotice } from './PendingAnswerNotice';
 import {
-  detectDeviceView,
+  detectStudioDevtoolsMode,
   useActiveRowInView,
   useDeviceLayout,
   type DeviceView,
@@ -215,6 +215,7 @@ import './designDirections.css';
 import './designA.sheets.css';
 import './designA.camera.css';
 import './designA.misc.css';
+import './nativeViewport.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 
@@ -302,11 +303,15 @@ export function AphanFieldStudio({
   variant: StudioThemeVariant;
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
-  const [chosenDeviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
+  const [studioMode] = useState<boolean>(detectStudioDevtoolsMode);
+  const [manualDeviceView, setManualDeviceView] = useState<DeviceView | null>(null);
   // On a real phone the Handy/Tablet/PC simulation makes no sense: always the phone layout.
   const isRealPhone = useMediaQuery(REAL_PHONE_QUERY);
-  const deviceView: DeviceView = isRealPhone ? 'handy' : chosenDeviceView;
-  const deviceLayout = useDeviceLayout(deviceView);
+  const deviceLayout = useDeviceLayout({
+    studioMode,
+    manualDeviceView: isRealPhone ? 'handy' : manualDeviceView,
+  });
+  const deviceView: DeviceView = deviceLayout.deviceView;
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
   const [activeAppointment, setActiveAppointment] = useState<FieldAppointment>(DEFAULT_APPOINTMENT);
@@ -452,19 +457,14 @@ export function AphanFieldStudio({
   const visitSessionRef = useRef<string>(crypto.randomUUID().slice(0, 8));
   const [toast, setToast] = useState('');
 
+  const prevLayoutKeyRef = useRef(`${deviceView}:${deviceLayout.layout ?? 'phone'}`);
   useEffect(() => {
-    let wasMobile = window.innerWidth < 768;
-    const onResize = () => {
-      const nowMobile = window.innerWidth < 768;
-      if (nowMobile !== wasMobile) {
-        wasMobile = nowMobile;
-        setDeviceView(detectDeviceView());
-        setMobileDrawerOpen(false);
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    const nextKey = `${deviceView}:${deviceLayout.layout ?? 'phone'}`;
+    if (prevLayoutKeyRef.current !== nextKey) {
+      prevLayoutKeyRef.current = nextKey;
+      setMobileDrawerOpen(false);
+    }
+  }, [deviceView, deviceLayout.layout]);
 
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine);
@@ -3269,6 +3269,8 @@ export function AphanFieldStudio({
         className={`ap-app ap-${variant}`}
         data-device={deviceView}
         data-design="a"
+        data-native={studioMode ? undefined : ''}
+        data-studio={studioMode ? '' : undefined}
         aria-busy="true"
       />
     );
@@ -3279,211 +3281,219 @@ export function AphanFieldStudio({
       className={`ap-app ap-${variant}`}
       data-device={deviceView}
       data-design="a"
+      data-native={studioMode ? undefined : ''}
+      data-studio={studioMode ? '' : undefined}
       data-layout={deviceLayout.layout ?? undefined}
       data-framed={deviceLayout.framed ? '' : undefined}
       data-orientation={deviceLayout.orientation ?? undefined}
       data-screen={screenView}
     >
-      {/* Top Monochrome Design & Device Switcher */}
-      <div className="ap-design-toolbar" role="region" aria-label="Ansicht und Farbmodus">
-        <div className="ap-toolbar-brand">
-          <span>APHAN</span>
-          <span className="ap-toolbar-badge">
-            {screenView === 'visit' && dataSourceLabel ? dataSourceLabel : homeBadgeLabel}
-          </span>
-        </div>
+      {/* Studio / Devtools Switcher Bar (hidden in default product mode; enabled via ?studio=1 or ?devtools=1) */}
+      {studioMode && (
+        <div className="ap-design-toolbar" role="region" aria-label="Ansicht und Farbmodus">
+          <div className="ap-toolbar-brand">
+            <span>APHAN</span>
+            <span className="ap-toolbar-badge">
+              {screenView === 'visit' && dataSourceLabel ? dataSourceLabel : homeBadgeLabel}
+            </span>
+          </div>
 
-        <div className="ap-toolbar-center">
-          {!isRealPhone && (
-            <div className="ap-segmented ap-device-switch" role="group" aria-label="Geräteansicht">
-              <button
-                type="button"
-                aria-pressed={deviceView === 'handy'}
-                onClick={() => {
-                  setDeviceView('handy');
-                  setMobileDrawerOpen(false);
-                }}
-              >
-                <Smartphone size={14} />
-                <span>Handy</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceView === 'tablet'}
-                onClick={() => {
-                  setDeviceView('tablet');
-                  setMobileDrawerOpen(false);
-                }}
-              >
-                <Tablet size={14} />
-                <span>Tablet</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={deviceView === 'pc'}
-                onClick={() => {
-                  setDeviceView('pc');
-                  setMobileDrawerOpen(false);
-                }}
-              >
-                <Monitor size={14} />
-                <span>PC</span>
-              </button>
-            </div>
-          )}
-          {deviceLayout.canSwitchOrientation && (
-            <div className="ap-segmented ap-orient-switch" role="group" aria-label="Ausrichtung">
-              <button
-                type="button"
-                data-orient-btn="landscape"
-                aria-pressed={deviceLayout.orientation === 'landscape'}
-                onClick={() => deviceLayout.setOrientation('landscape')}
-              >
-                <RectangleHorizontal size={14} />
-                <span>Quer</span>
-              </button>
-              <button
-                type="button"
-                data-orient-btn="portrait"
-                aria-pressed={deviceLayout.orientation === 'portrait'}
-                onClick={() => deviceLayout.setOrientation('portrait')}
-              >
-                <RectangleVertical size={14} />
-                <span>Hoch</span>
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            className={`ap-toolbar-eval-btn ${evalOpen ? 'active' : ''}`}
-            aria-pressed={evalOpen}
-            onClick={() => setEvalOpen((v) => !v)}
-            title="KI-Evaluation & Benchmark für die Jury öffnen"
-          >
-            <BarChart3 size={14} />
-            <span>Eval</span>
-          </button>
-          {screenView === 'visit' && (
-            <details className="ap-demo-menu">
-              <summary>
-                <FlaskConical size={14} />
-                <span>Demo-Tests</span>
-              </summary>
+          <div className="ap-toolbar-center">
+            {!isRealPhone && (
               <div
-                className="ap-demo-menu-pop"
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest('button')) {
-                    e.currentTarget.closest('details')?.removeAttribute('open');
-                  }
-                }}
+                className="ap-segmented ap-device-switch"
+                role="group"
+                aria-label="Geräteansicht"
               >
-                <span className="ap-demo-menu-label">Foto &amp; lokaler Qualitätscheck</span>
-                <button type="button" onClick={openDemoPhotoPicker}>
-                  Demo-Foto für diesen Punkt
-                </button>
-                <button type="button" onClick={() => setTestCameraPickerOpen(true)}>
-                  Testkamera
-                </button>
-                <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
-                  Foto zu dunkel
-                </button>
-                <button type="button" onClick={() => void testOfflinePreset('blurry_plate')}>
-                  Foto unscharf
-                </button>
-                <button type="button" onClick={() => setSimulatedOffline((v) => !v)}>
-                  {isOffline ? 'Wieder online' : 'Offline im Keller'}
-                </button>
                 <button
                   type="button"
-                  disabled={simulatingVoice}
-                  onClick={() => void runSimulatedLiveDialogue()}
-                >
-                  {simulatingVoice ? 'Gespräch läuft …' : 'Live-Gespräch testen (Demo)'}
-                </button>
-                <button type="button" onClick={openLiveCheckTour}>
-                  Live-Check Testrundgang (Demo)
-                </button>
-                <button
-                  type="button"
+                  aria-pressed={deviceView === 'handy'}
                   onClick={() => {
-                    voiceCopilot.stopListening();
-                    // The reset also removes the stored conversation recordings of every visit.
-                    const visitIds = new Set([
-                      activeAppointment.id,
-                      ...Object.keys(visitStatesRef.current),
-                    ]);
-                    void Promise.allSettled(
-                      [...visitIds].map((id) => deleteVisitRecording(id)),
-                    ).then(() => visitPersistence.clearAndReset());
+                    setManualDeviceView('handy');
+                    setMobileDrawerOpen(false);
                   }}
                 >
-                  Lokale Daten löschen
+                  <Smartphone size={14} />
+                  <span>Handy</span>
                 </button>
-                <span className="ap-demo-menu-label">Testbesuch laden (Pipeline)</span>
-                {CONNECTED_CASE_PRESETS.filter((preset) => preset.id !== 'demo').map((preset) => (
+                <button
+                  type="button"
+                  aria-pressed={deviceView === 'tablet'}
+                  onClick={() => {
+                    setManualDeviceView('tablet');
+                    setMobileDrawerOpen(false);
+                  }}
+                >
+                  <Tablet size={14} />
+                  <span>Tablet</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={deviceView === 'pc'}
+                  onClick={() => {
+                    setManualDeviceView('pc');
+                    setMobileDrawerOpen(false);
+                  }}
+                >
+                  <Monitor size={14} />
+                  <span>PC</span>
+                </button>
+              </div>
+            )}
+            {deviceLayout.canSwitchOrientation && (
+              <div className="ap-segmented ap-orient-switch" role="group" aria-label="Ausrichtung">
+                <button
+                  type="button"
+                  data-orient-btn="landscape"
+                  aria-pressed={deviceLayout.orientation === 'landscape'}
+                  onClick={() => deviceLayout.setOrientation('landscape')}
+                >
+                  <RectangleHorizontal size={14} />
+                  <span>Quer</span>
+                </button>
+                <button
+                  type="button"
+                  data-orient-btn="portrait"
+                  aria-pressed={deviceLayout.orientation === 'portrait'}
+                  onClick={() => deviceLayout.setOrientation('portrait')}
+                >
+                  <RectangleVertical size={14} />
+                  <span>Hoch</span>
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={`ap-toolbar-eval-btn ${evalOpen ? 'active' : ''}`}
+              aria-pressed={evalOpen}
+              onClick={() => setEvalOpen((v) => !v)}
+              title="KI-Evaluation & Benchmark für die Jury öffnen"
+            >
+              <BarChart3 size={14} />
+              <span>Eval</span>
+            </button>
+            {screenView === 'visit' && (
+              <details className="ap-demo-menu">
+                <summary>
+                  <FlaskConical size={14} />
+                  <span>Demo-Tests</span>
+                </summary>
+                <div
+                  className="ap-demo-menu-pop"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button')) {
+                      e.currentTarget.closest('details')?.removeAttribute('open');
+                    }
+                  }}
+                >
+                  <span className="ap-demo-menu-label">Foto &amp; lokaler Qualitätscheck</span>
+                  <button type="button" onClick={openDemoPhotoPicker}>
+                    Demo-Foto für diesen Punkt
+                  </button>
+                  <button type="button" onClick={() => setTestCameraPickerOpen(true)}>
+                    Testkamera
+                  </button>
+                  <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
+                    Foto zu dunkel
+                  </button>
+                  <button type="button" onClick={() => void testOfflinePreset('blurry_plate')}>
+                    Foto unscharf
+                  </button>
+                  <button type="button" onClick={() => setSimulatedOffline((v) => !v)}>
+                    {isOffline ? 'Wieder online' : 'Offline im Keller'}
+                  </button>
                   <button
                     type="button"
-                    key={preset.id}
-                    disabled={pipelineBusy}
-                    title={preset.title}
-                    onClick={() => void loadTestVisit(preset.id)}
+                    disabled={simulatingVoice}
+                    onClick={() => void runSimulatedLiveDialogue()}
                   >
-                    {preset.shortLabel}
+                    {simulatingVoice ? 'Gespräch läuft …' : 'Live-Gespräch testen (Demo)'}
                   </button>
-                ))}
-              </div>
-            </details>
-          )}
-        </div>
+                  <button type="button" onClick={openLiveCheckTour}>
+                    Live-Check Testrundgang (Demo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      voiceCopilot.stopListening();
+                      // The reset also removes the stored conversation recordings of every visit.
+                      const visitIds = new Set([
+                        activeAppointment.id,
+                        ...Object.keys(visitStatesRef.current),
+                      ]);
+                      void Promise.allSettled(
+                        [...visitIds].map((id) => deleteVisitRecording(id)),
+                      ).then(() => visitPersistence.clearAndReset());
+                    }}
+                  >
+                    Lokale Daten löschen
+                  </button>
+                  <span className="ap-demo-menu-label">Testbesuch laden (Pipeline)</span>
+                  {CONNECTED_CASE_PRESETS.filter((preset) => preset.id !== 'demo').map((preset) => (
+                    <button
+                      type="button"
+                      key={preset.id}
+                      disabled={pipelineBusy}
+                      title={preset.title}
+                      onClick={() => void loadTestVisit(preset.id)}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
 
-        <div className="ap-toolbar-right">
-          {screenView === 'visit' && (
-            <div
-              className="ap-segmented"
-              role="group"
-              aria-label="Verbindung simulieren (Demo)"
-              title="Simuliert nur die Verbindung, das echte Netz bleibt unverändert"
-            >
+          <div className="ap-toolbar-right">
+            {screenView === 'visit' && (
+              <div
+                className="ap-segmented"
+                role="group"
+                aria-label="Verbindung simulieren (Demo)"
+                title="Simuliert nur die Verbindung, das echte Netz bleibt unverändert"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!isOffline}
+                  disabled={!online}
+                  onClick={() => setSimulatedOffline(false)}
+                >
+                  <Wifi size={14} />
+                  <span>Online</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isOffline}
+                  onClick={() => setSimulatedOffline(true)}
+                >
+                  <WifiOff size={14} />
+                  <span>Offline</span>
+                </button>
+              </div>
+            )}
+            <div className="ap-segmented" role="group" aria-label="Schwarz oder Weiß">
               <button
                 type="button"
-                aria-pressed={!isOffline}
-                disabled={!online}
-                onClick={() => setSimulatedOffline(false)}
+                aria-pressed={variant === 'mono-dark'}
+                onClick={() => onSwitchVariant('mono-dark')}
               >
-                <Wifi size={14} />
-                <span>Online</span>
+                <Moon size={14} />
+                <span>Schwarz</span>
               </button>
               <button
                 type="button"
-                aria-pressed={isOffline}
-                onClick={() => setSimulatedOffline(true)}
+                aria-pressed={variant === 'mono-light'}
+                onClick={() => onSwitchVariant('mono-light')}
               >
-                <WifiOff size={14} />
-                <span>Offline</span>
+                <Sun size={14} />
+                <span>Weiß</span>
               </button>
             </div>
-          )}
-          <div className="ap-segmented" role="group" aria-label="Schwarz oder Weiß">
-            <button
-              type="button"
-              aria-pressed={variant === 'mono-dark'}
-              onClick={() => onSwitchVariant('mono-dark')}
-            >
-              <Moon size={14} />
-              <span>Schwarz</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={variant === 'mono-light'}
-              onClick={() => onSwitchVariant('mono-light')}
-            >
-              <Sun size={14} />
-              <span>Weiß</span>
-            </button>
           </div>
         </div>
-      </div>
+      )}
 
       <div className="ap-container">
         {/* ================= LEFT COLUMN: Appointments Home OR Field Capture & Checklist ================= */}
@@ -4132,7 +4142,11 @@ export function AphanFieldStudio({
         <aside
           className={`ap-right-pane ${mobileDrawerOpen ? 'open' : ''}`}
           aria-label={screenView === 'appointments' ? 'Terminvorschau' : 'Belegansicht'}
-          inert={deviceView === 'handy' && !mobileDrawerOpen ? true : undefined}
+          inert={
+            (deviceView === 'handy' || deviceLayout.layout === 'portrait') && !mobileDrawerOpen
+              ? true
+              : undefined
+          }
         >
           <div
             className="ap-backdrop"
