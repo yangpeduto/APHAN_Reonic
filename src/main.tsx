@@ -1,5 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import {
+  bindCustomerRequestInitToRegisteredVisit,
+  rememberAnalyzedVisitId,
+} from './pipeline/client.ts';
 import './styles.css';
 
 const nativeFetch = window.fetch.bind(window);
@@ -60,11 +64,18 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   }
 
   const retryRequest = input instanceof Request ? input.clone() : null;
-  const mergedInit: RequestInit = init
+  const baseInit: RequestInit = init
     ? { ...init, credentials: init.credentials ?? 'same-origin' }
     : { credentials: 'same-origin' };
+  const method = (
+    baseInit.method ?? (input instanceof Request ? input.method : 'GET')
+  ).toUpperCase();
+  const mergedInit =
+    pathname === '/api/customer-request' && method === 'POST'
+      ? (bindCustomerRequestInitToRegisteredVisit(baseInit) ?? baseInit)
+      : baseInit;
 
-  const res = await nativeFetch(input, mergedInit);
+  let res = await nativeFetch(input, mergedInit);
   if (
     res.status === 401 &&
     pathname !== '/api/customer-request/verify' &&
@@ -72,8 +83,23 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   ) {
     const refreshed = await ensureApiSession(true);
     if (refreshed) {
-      return nativeFetch(retryRequest ?? input, mergedInit);
+      res = await nativeFetch(retryRequest ?? input, mergedInit);
     }
+  }
+  if (res.ok && pathname === '/api/analyze' && method === 'POST') {
+    void res
+      .clone()
+      .json()
+      .then((data: unknown) => {
+        if (
+          data &&
+          typeof data === 'object' &&
+          typeof (data as { visitId?: unknown }).visitId === 'string'
+        ) {
+          rememberAnalyzedVisitId((data as { visitId: string }).visitId);
+        }
+      })
+      .catch(() => {});
   }
   return res;
 };

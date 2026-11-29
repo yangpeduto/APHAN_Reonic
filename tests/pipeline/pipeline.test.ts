@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { openTestSession, registerVisitViaAnalyze } from './test-auth.ts';
 import { hasOfficialReonicSchema, loadAllServerSchemas } from '../../server/reonic-loader.ts';
 import { loadGroundTruthTestCases } from '../../server/test-case-loader.ts';
 import { mergeProposals } from '../../src/domain.ts';
@@ -247,9 +248,7 @@ test('POST /api/analyze HTTP endpoint returns filled checklist with inline evide
   const addr = server.address() as { port: number };
 
   try {
-    const sess = await fetch(`http://127.0.0.1:${addr.port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, addr.port);
 
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
@@ -438,9 +437,7 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
   const { port } = server.address() as { port: number };
 
   try {
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     const analyticsRes = await fetch(`http://127.0.0.1:${port}/api/analytics/summary`, {
       headers: { Cookie: cookie },
@@ -469,6 +466,7 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
     assert.equal(evalReport.overallAccuracy, 1);
 
     // 2FA follow-up + JPEG quality gate on uploaded customer photo (using real TC-05 blurry photo!)
+    await registerVisitViaAnalyze(port, cookie, 'v-upload-test');
     const reqRes = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },

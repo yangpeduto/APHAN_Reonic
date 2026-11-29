@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { flattenChecklistItems } from '../../src/pipeline/schema.ts';
 import { getServerConfig } from '../env.ts';
 import { loadAllServerSchemas } from '../reonic-loader.ts';
+import { isSessionVisitRegistered, resetSessionVisits } from '../security.ts';
 
 export type CustomerFollowUpTicket = {
   token: string;
@@ -170,7 +171,7 @@ export async function createCustomerMissingItemRequest(params: {
   visitId: string;
   itemId: string;
   itemLabel?: string;
-  sessionId?: string;
+  sessionId: string;
 }): Promise<CustomerFollowUpTicket> {
   const now = Date.now();
   sweepState(now);
@@ -181,17 +182,27 @@ export async function createCustomerMissingItemRequest(params: {
   }
 
   const cfg = getServerConfig();
-  const safeVisitId = params.visitId.trim().slice(0, 120) || 'visit-demo';
+  const safeVisitId = params.visitId.trim().slice(0, 120);
   const safeItemId = params.itemId.trim().slice(0, 120);
   // Never trust client-supplied free text in SMS: always resolve from server-side checklist schema.
   const safeLabel = resolveServerItemLabel(safeItemId);
-  const safeSessionId = params.sessionId?.trim().slice(0, 120) || 'default-session';
+  const safeSessionId = params.sessionId?.trim().slice(0, 120) ?? '';
+  if (
+    !safeSessionId ||
+    !safeVisitId ||
+    !isSessionVisitRegistered(safeSessionId, safeVisitId, now)
+  ) {
+    throw new FollowUpError(
+      'Unbekannte oder nicht registrierte visitId für diese Sitzung. Bitte zuerst eine Analyse ausführen.',
+    );
+  }
+  const visitQuotaKey = JSON.stringify([safeSessionId, safeVisitId]);
 
   const cleanPhone = cfg.smsRedirectTo ? cfg.smsRedirectTo.replace(/[^\d]/g, '') : '';
   const recipientHash = hashRecipientTarget(cleanPhone ? `phone:${cleanPhone}` : 'demo-outbox');
 
   // Validate ALL quotas before mutating any counter.
-  if (activeCount(requestsPerVisit, safeVisitId, now) >= MAX_REQUESTS_PER_VISIT) {
+  if (activeCount(requestsPerVisit, visitQuotaKey, now) >= MAX_REQUESTS_PER_VISIT) {
     throw new FollowUpError(
       `Für diesen Besuch wurden schon ${MAX_REQUESTS_PER_VISIT} Anfragen gesendet.`,
     );
@@ -220,7 +231,7 @@ export async function createCustomerMissingItemRequest(params: {
     );
   }
 
-  incrementCounter(requestsPerVisit, safeVisitId, now);
+  incrementCounter(requestsPerVisit, visitQuotaKey, now);
   incrementCounter(requestsPerRecipient, recipientHash, now);
   incrementCounter(requestsPerSession, safeSessionId, now);
 
@@ -291,13 +302,14 @@ export async function createCustomerMissingItemRequest(params: {
   return ticket;
 }
 
-/** Test helper: clears tickets, per-visit/recipient/session counters and the live SMS budget. */
+/** Test helper: clears tickets, session-visit registrations, per-visit/recipient/session counters and the live SMS budget. */
 export function resetFollowUpState(): void {
   tickets.clear();
   requestsPerVisit.clear();
   requestsPerRecipient.clear();
   requestsPerSession.clear();
   liveSmsWindow = { count: 0, resetAt: 0 };
+  resetSessionVisits();
 }
 
 export function verifyCustomerFollowUp2FA(token: string, code: string): CustomerFollowUpTicket {

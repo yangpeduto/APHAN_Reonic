@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { openTestSession } from './test-auth.ts';
 import {
   normalizeLiveFrameAnswer,
   validateLiveFrameBody,
@@ -133,9 +134,7 @@ test('POST /api/live-frame without a Gemini key reports "unavailable" instead of
   const { port } = server.address() as { port: number };
 
   try {
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     const res = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
       method: 'POST',

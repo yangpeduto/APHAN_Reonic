@@ -39,6 +39,11 @@ export type RouteRateLimit = {
   windowMs: number;
 };
 
+export type GlobalRateLimit = {
+  global: number;
+  windowMs: number;
+};
+
 function pruneBucketsIfNeeded(now: number): void {
   if (buckets.size < MAX_BUCKETS) return;
   for (const [k, v] of buckets) {
@@ -125,37 +130,48 @@ export function isScopedRateLimitExhausted(
   );
 }
 
+/** Pure global fixed-window limiter (used for unauthenticated endpoints without IP bucketing). */
+export function allowGlobalRequest(
+  route: string,
+  limit: GlobalRateLimit,
+  now = Date.now(),
+): boolean {
+  const globalBucketKey = `${route}|global`;
+  if (wouldExceedBucket(globalBucketKey, limit.global, now)) {
+    return false;
+  }
+  incrementBucket(globalBucketKey, limit.windowMs, now);
+  return true;
+}
+
+/** Read-only check whether a pure global rate-limit bucket is already exhausted. */
+export function isGlobalRateLimitExhausted(
+  route: string,
+  limit: GlobalRateLimit,
+  now = Date.now(),
+): boolean {
+  return wouldExceedBucket(`${route}|global`, limit.global, now);
+}
+
 export function resetRateLimits(): void {
   buckets.clear();
 }
 
 /**
- * Direct socket peer address only. `X-Forwarded-For` / `X-Real-IP` are NEVER trusted because
- * callers can spoof them to bypass rate limits.
+ * Rate-limit subject identifier strictly keyed on an authenticated session ID.
+ * Never falls back to socket peer IPs and never trusts `X-Forwarded-For`.
  */
-export function clientKey(req: http.IncomingMessage): string {
-  return req.socket.remoteAddress || 'unknown';
+export function sessionRateLimitKey(sessionId: string): string {
+  return `session:${sessionId}`;
 }
 
-/**
- * Rate-limit subject identifier: prefers the verified authenticated `sessionId` so distinct
- * users behind a shared proxy (e.g. Vite dev proxy on 127.0.0.1) do not collapse into one bucket.
- * Falls back to the direct socket peer address only for unauthenticated endpoints (never X-Forwarded-For).
- */
-export function rateLimitSubjectKey(req: http.IncomingMessage, sessionId?: string | null): string {
-  if (sessionId) return `session:${sessionId}`;
-  return `addr:${clientKey(req)}`;
-}
-
-/** Route → per-session + global caps. Every cost-bearing or state-changing POST route MUST be listed here. */
+/** Route → per-session (or per-token) + global caps. Every cost-bearing or state-changing POST route MUST be listed here. */
 export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/analyze': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/eval/run': { perSession: 6, global: 18, windowMs: 60 * 60_000 },
   '/api/customer-request': { perSession: 10, global: 20, windowMs: 60 * 60_000 },
   '/api/customer-request/verify': { perSession: 10, global: 120, windowMs: 10 * 60_000 },
-  '/api/customer-request/verify:invalid': { perSession: 10, global: 30, windowMs: 10 * 60_000 },
   '/api/customer-request/upload': { perSession: 6, global: 80, windowMs: 10 * 60_000 },
-  '/api/customer-request/upload:invalid': { perSession: 8, global: 24, windowMs: 10 * 60_000 },
   '/api/voice-note': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/voice-live-turn': { perSession: 120, global: 360, windowMs: 10 * 60_000 },
   '/api/voice-live-turn-batch': { perSession: 60, global: 180, windowMs: 10 * 60_000 },
@@ -164,12 +180,110 @@ export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/voice-warning': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
 };
 
-/** Rate-limited GET routes (session bootstrap + ClickHouse analytics queries). */
+/** Rate-limited GET routes (launch-secret-keyed session bootstrap + per-session analytics queries). */
 export const GET_ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/session': { perSession: 30, global: 120, windowMs: 10 * 60_000 },
   '/api/eval/history': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/analytics/summary': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
 };
+
+/**
+ * Pure global ceilings for unauthenticated routes and invalid-credential buckets
+ * (no socket-IP bucketing so callers behind a shared proxy do not collapse into IP buckets).
+ */
+export const GLOBAL_ROUTE_LIMITS: Record<string, GlobalRateLimit> = {
+  'GET:/api/health': { global: 240, windowMs: 10 * 60_000 },
+  'GET:/api/session:invalid': { global: 30, windowMs: 10 * 60_000 },
+  '/api/customer-request/verify:invalid': { global: 10, windowMs: 10 * 60_000 },
+  '/api/customer-request/upload:invalid': { global: 8, windowMs: 10 * 60_000 },
+};
+
+/** Maximum distinct `visitId`s a single authenticated session may register per hour. */
+export const MAX_VISITS_PER_SESSION_PER_HOUR = 5;
+const VISIT_REGISTRATION_WINDOW_MS = 60 * 60_000;
+const MAX_TRACKED_VISIT_SESSIONS = 1024;
+
+type SessionVisitRecord = {
+  visitIds: Set<string>;
+  newCount: number;
+  windowResetAt: number;
+};
+
+const sessionRegisteredVisits = new Map<string, SessionVisitRecord>();
+
+function pruneSessionVisitsIfNeeded(now: number): void {
+  if (sessionRegisteredVisits.size < MAX_TRACKED_VISIT_SESSIONS) return;
+  for (const [sid, rec] of sessionRegisteredVisits) {
+    if (rec.windowResetAt <= now) sessionRegisteredVisits.delete(sid);
+  }
+  while (sessionRegisteredVisits.size >= MAX_TRACKED_VISIT_SESSIONS) {
+    const oldest = sessionRegisteredVisits.keys().next().value;
+    if (oldest === undefined) break;
+    sessionRegisteredVisits.delete(oldest);
+  }
+}
+
+/**
+ * Binds a `visitId` to an authenticated `sessionId` (called after `/api/analyze` succeeds or via
+ * explicit server registration). Re-registering an already registered `visitId` in the same session
+ * is idempotent; registering more than `MAX_VISITS_PER_SESSION_PER_HOUR` distinct visits in one hour
+ * is rejected so callers cannot rotate `visitId` to bypass per-visit quotas.
+ */
+export function registerSessionVisit(
+  sessionId: string,
+  visitId: string,
+  now = Date.now(),
+): { registered: boolean; visitId: string; isNew: boolean; limitExceeded: boolean } {
+  const cleanSession = sessionId.trim().slice(0, LIMITS.maxIdChars);
+  const cleanVisit = visitId.trim().slice(0, LIMITS.maxIdChars);
+  if (!cleanSession || !cleanVisit) {
+    return { registered: false, visitId: '', isNew: false, limitExceeded: false };
+  }
+
+  let record = sessionRegisteredVisits.get(cleanSession);
+  if (!record || record.windowResetAt <= now) {
+    if (!record) pruneSessionVisitsIfNeeded(now);
+    record = {
+      visitIds: new Set<string>(),
+      newCount: 0,
+      windowResetAt: now + VISIT_REGISTRATION_WINDOW_MS,
+    };
+    sessionRegisteredVisits.set(cleanSession, record);
+  }
+
+  if (record.visitIds.has(cleanVisit)) {
+    return { registered: true, visitId: cleanVisit, isNew: false, limitExceeded: false };
+  }
+  if (record.newCount >= MAX_VISITS_PER_SESSION_PER_HOUR) {
+    return { registered: false, visitId: cleanVisit, isNew: false, limitExceeded: true };
+  }
+  record.visitIds.add(cleanVisit);
+  record.newCount += 1;
+  return { registered: true, visitId: cleanVisit, isNew: true, limitExceeded: false };
+}
+
+/** Returns true ONLY if `visitId` was server-registered for `sessionId` within the active window. */
+export function isSessionVisitRegistered(
+  sessionId: string,
+  visitId: string,
+  now = Date.now(),
+): boolean {
+  const cleanSession = sessionId.trim().slice(0, LIMITS.maxIdChars);
+  const cleanVisit = visitId.trim().slice(0, LIMITS.maxIdChars);
+  if (!cleanSession || !cleanVisit) return false;
+  const record = sessionRegisteredVisits.get(cleanSession);
+  if (!record) return false;
+  if (record.windowResetAt <= now) {
+    sessionRegisteredVisits.delete(cleanSession);
+    return false;
+  }
+  return record.visitIds.has(cleanVisit);
+}
+
+/** Test helper: clears all session-bound visit registrations. */
+export function resetSessionVisits(): void {
+  sessionRegisteredVisits.clear();
+}
 
 export const SESSION_COOKIE_NAME = 'aphan_session';
 const SESSION_TTL_MS = 12 * 60 * 60_000; // 12 hours
@@ -942,7 +1056,7 @@ export function validateCustomerRequestBody(body: Record<string, unknown>): {
   itemId: string;
   itemLabel?: string;
 } {
-  const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-demo';
+  const visitId = requiredString(body.visitId, LIMITS.maxIdChars, 'visitId');
   const itemId = requiredString(body.itemId, LIMITS.maxIdChars, 'itemId');
   const itemLabel = shortString(body.itemLabel, LIMITS.maxLabelChars, 'itemLabel');
   return { visitId, itemId, itemLabel };
@@ -977,6 +1091,7 @@ export function redactSecrets(msg: string): string {
   return msg
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
     .replace(/tvly-[0-9A-Za-z_-]{10,}/g, '[REDACTED_TAVILY_KEY]')
+    .replace(/(x-aphan-launch|APHAN_LAUNCH_SECRET)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]')
     .replace(/(api_key|api_secret|key|password|token)=([^&\s]+)/gi, '$1=[REDACTED]');
 }
 

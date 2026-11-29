@@ -8,6 +8,15 @@ import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.t
 import { getServerConfig } from './env.ts';
 import { createLiveServerHooks } from './gemini-hooks.ts';
 import {
+  LAUNCH_SECRET_ENV,
+  LAUNCH_SECRET_HEADER,
+  generateLaunchSecret,
+  hashLaunchSecret,
+  isValidLaunchSecretFormat,
+  persistLaunchSecretForPort,
+  verifyLaunchSecret,
+} from './launch-secret.ts';
+import {
   LIVE_FRAME_MAX_BODY_BYTES,
   checkLiveFrame,
   validateLiveFrameBody,
@@ -41,23 +50,26 @@ import {
 } from './reonic-loader.ts';
 import {
   GET_ROUTE_LIMITS,
+  GLOBAL_ROUTE_LIMITS,
   InputError,
   LIMITS,
   ROUTE_LIMITS,
   SECURITY_HEADERS,
+  allowGlobalRequest,
   allowScopedRequest,
   baseMimeType,
   checkRequestOrigin,
   checkSessionBootstrapRequest,
   checkStateChangingRequest,
-  clientKey,
   createSessionManager,
   dropEmptyTranscriptSegments,
   getAllowedOriginPorts,
+  isGlobalRateLimitExhausted,
   isLoopbackHost,
-  isScopedRateLimitExhausted,
-  rateLimitSubjectKey,
+  isSessionVisitRegistered,
   redactSecrets,
+  registerSessionVisit,
+  sessionRateLimitKey,
   sniffImageMime,
   validateAnalyzeBody,
   validateCombinedPhotos,
@@ -336,9 +348,34 @@ const LARGE_BODY_POST_ROUTES = new Set([
   '/api/customer-request/upload',
 ]);
 
-export function createApiServer(options?: { maxConcurrentLargeBodies?: number }): http.Server {
+const serverLaunchSecrets = new WeakMap<http.Server, string>();
+
+/** Returns the per-server launch secret (for trusted in-process test helpers; never sent to browsers). */
+export function getServerLaunchSecret(server: http.Server): string {
+  const secret = serverLaunchSecrets.get(server);
+  if (!secret) {
+    throw new Error('API-Server hat kein registriertes Launch-Secret.');
+  }
+  return secret;
+}
+
+export function createApiServer(options?: {
+  maxConcurrentLargeBodies?: number;
+  launchSecret?: string;
+  persistLaunchSecretPort?: number;
+}): http.Server {
   // Fresh 256-bit random session signing secret generated per server instance.
   const sessionManager = createSessionManager();
+  const envSecret = process.env[LAUNCH_SECRET_ENV];
+  const launchSecret = isValidLaunchSecretFormat(options?.launchSecret)
+    ? options.launchSecret.trim()
+    : isValidLaunchSecretFormat(envSecret)
+      ? envSecret.trim()
+      : generateLaunchSecret();
+  const launchSecretFingerprint = hashLaunchSecret(launchSecret);
+  if (options?.persistLaunchSecretPort !== undefined) {
+    persistLaunchSecretForPort(options.persistLaunchSecretPort, launchSecret);
+  }
   const maxConcurrentLargeBodies = Math.max(1, options?.maxConcurrentLargeBodies ?? 3);
   let inFlightLargeBodies = 0;
 
@@ -383,7 +420,13 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
       }
 
       // Public liveness endpoint (exposes only boolean partner readiness flags, no visit data).
+      // Protected by a pure global rate ceiling (never keyed by socket IP).
       if (req.method === 'GET' && url.pathname === '/api/health') {
+        const healthLimit = GLOBAL_ROUTE_LIMITS['GET:/api/health'];
+        if (healthLimit && !allowGlobalRequest('GET:/api/health', healthLimit)) {
+          sendJson(res, 429, { error: 'Zu viele Statusanfragen. Bitte kurz warten.' });
+          return;
+        }
         const cfg = getServerConfig();
         sendJson(res, 200, {
           ok: true,
@@ -402,12 +445,29 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
         return;
       }
 
-      // Same-origin session bootstrap: issues an HttpOnly, SameSite=Strict cookie signed with
-      // the server's random startup secret (verified with crypto.timingSafeEqual).
+      // Same-origin session bootstrap: requires the server-side proxy launch secret
+      // (`X-Aphan-Launch`, verified via `crypto.timingSafeEqual`) before issuing an
+      // `HttpOnly; SameSite=Strict` signed session cookie.
       if (req.method === 'GET' && url.pathname === '/api/session') {
         const bootstrapError = checkSessionBootstrapRequest(req.headers, allowedPorts);
         if (bootstrapError) {
           sendJson(res, 403, { error: bootstrapError });
+          return;
+        }
+        if (!verifyLaunchSecret(req.headers[LAUNCH_SECRET_HEADER], launchSecret)) {
+          const invalidSessionLimit = GLOBAL_ROUTE_LIMITS['GET:/api/session:invalid'];
+          if (
+            invalidSessionLimit &&
+            !allowGlobalRequest('GET:/api/session:invalid', invalidSessionLimit)
+          ) {
+            sendJson(res, 429, {
+              error: 'Zu viele ungültige Sitzungsanfragen. Bitte kurz warten.',
+            });
+            return;
+          }
+          sendJson(res, 401, {
+            error: 'Sitzungsstart erfordert den lokalen Frontend-Proxy (Launch-Nachweis fehlt).',
+          });
           return;
         }
         const existingSession = sessionManager.authenticateRequest(req);
@@ -422,7 +482,7 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
         const sessionLimit = GET_ROUTE_LIMITS['/api/session'];
         if (
           sessionLimit &&
-          !allowScopedRequest('GET:/api/session', rateLimitSubjectKey(req), sessionLimit)
+          !allowScopedRequest('GET:/api/session', `launch:${launchSecretFingerprint}`, sessionLimit)
         ) {
           sendJson(res, 429, { error: 'Zu viele Sitzungsanfragen. Bitte kurz warten.' });
           return;
@@ -457,22 +517,24 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
       }
 
       // Rate-limit per authenticated session (preventing shared-proxy bucket collapse) PLUS a
-      // global ceiling across all callers. X-Forwarded-For is never trusted.
-      // Homeowner token routes enforce their own token-hash + separate invalid-token buckets below.
-      const subjectKey = rateLimitSubjectKey(req, session?.sessionId);
-      if (req.method === 'POST' && !isHomeownerTokenRoute) {
-        const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
-          ? ROUTE_LIMITS[url.pathname]
-          : undefined;
-        if (limit && !allowScopedRequest(url.pathname, subjectKey, limit)) {
-          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
-          return;
-        }
-      } else if (req.method === 'GET' && Object.hasOwn(GET_ROUTE_LIMITS, url.pathname)) {
-        const limit = GET_ROUTE_LIMITS[url.pathname];
-        if (!allowScopedRequest(`GET:${url.pathname}`, subjectKey, limit)) {
-          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
-          return;
+      // global ceiling across all callers. Neither socket peer IP nor X-Forwarded-For is ever used.
+      // Homeowner token routes enforce their own token-hash + pure global invalid-token buckets below.
+      if (!isHomeownerTokenRoute) {
+        const subjectKey = sessionRateLimitKey(session!.sessionId);
+        if (req.method === 'POST') {
+          const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
+            ? ROUTE_LIMITS[url.pathname]
+            : undefined;
+          if (limit && !allowScopedRequest(url.pathname, subjectKey, limit)) {
+            sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+            return;
+          }
+        } else if (req.method === 'GET' && Object.hasOwn(GET_ROUTE_LIMITS, url.pathname)) {
+          const limit = GET_ROUTE_LIMITS[url.pathname];
+          if (!allowScopedRequest(`GET:${url.pathname}`, subjectKey, limit)) {
+            sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+            return;
+          }
         }
       }
 
@@ -731,6 +793,10 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
           }
         }
 
+        // Bind the analyzed visitId to this authenticated session (subject to the hourly cap
+        // MAX_VISITS_PER_SESSION_PER_HOUR) so `/api/customer-request` only accepts server-known visits.
+        registerSessionVisit(session!.sessionId, result.visitId);
+
         // Fire-and-forget ClickHouse telemetry so cold Cloud wakeups NEVER stall stage response!
         void logVisitSummaryToClickHouse({
           visitId: result.visitId,
@@ -828,6 +894,11 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
       if (req.method === 'POST' && url.pathname === '/api/customer-request') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
         const body = validateCustomerRequestBody(rawBody);
+        if (!isSessionVisitRegistered(session!.sessionId, body.visitId)) {
+          throw new FollowUpError(
+            'Unbekannte oder nicht registrierte visitId für diese Sitzung. Bitte zuerst eine Analyse ausführen.',
+          );
+        }
         const ticket = await createCustomerMissingItemRequest({
           ...body,
           sessionId: session!.sessionId,
@@ -848,14 +919,10 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
         const body = validateCustomerVerifyBody(rawBody);
         const tokenState = inspectCustomerFollowUpToken(body.token);
         if (!tokenState.exists || tokenState.expired) {
-          const invalidLimit = ROUTE_LIMITS['/api/customer-request/verify:invalid'];
+          const invalidLimit = GLOBAL_ROUTE_LIMITS['/api/customer-request/verify:invalid'];
           if (
             invalidLimit &&
-            !allowScopedRequest(
-              '/api/customer-request/verify:invalid',
-              `addr:${clientKey(req)}`,
-              invalidLimit,
-            )
+            !allowGlobalRequest('/api/customer-request/verify:invalid', invalidLimit)
           ) {
             throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
           }
@@ -878,8 +945,7 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
       }
 
       if (req.method === 'POST' && url.pathname === '/api/customer-request/upload') {
-        const addrBucketKey = `addr:${clientKey(req)}`;
-        const invalidUploadLimit = ROUTE_LIMITS['/api/customer-request/upload:invalid'];
+        const invalidUploadLimit = GLOBAL_ROUTE_LIMITS['/api/customer-request/upload:invalid'];
         const validUploadLimit = ROUTE_LIMITS['/api/customer-request/upload'];
         let uploadRateLimitCharged = false;
 
@@ -895,11 +961,7 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
               if (!state.exists || state.expired) {
                 if (
                   invalidUploadLimit &&
-                  !allowScopedRequest(
-                    '/api/customer-request/upload:invalid',
-                    addrBucketKey,
-                    invalidUploadLimit,
-                  )
+                  !allowGlobalRequest('/api/customer-request/upload:invalid', invalidUploadLimit)
                 ) {
                   throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
                 }
@@ -930,9 +992,8 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
             if (totalBytes >= 4096) {
               if (
                 invalidUploadLimit &&
-                isScopedRateLimitExhausted(
+                isGlobalRateLimitExhausted(
                   '/api/customer-request/upload:invalid',
-                  addrBucketKey,
                   invalidUploadLimit,
                 )
               ) {
@@ -950,11 +1011,7 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
           if (
             !uploadRateLimitCharged &&
             invalidUploadLimit &&
-            !allowScopedRequest(
-              '/api/customer-request/upload:invalid',
-              addrBucketKey,
-              invalidUploadLimit,
-            )
+            !allowGlobalRequest('/api/customer-request/upload:invalid', invalidUploadLimit)
           ) {
             throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
           }
@@ -1143,6 +1200,7 @@ export function createApiServer(options?: { maxConcurrentLargeBodies?: number })
   server.headersTimeout = 10_000;
   server.requestTimeout = 45_000;
   server.keepAliveTimeout = 5_000;
+  serverLaunchSecrets.set(server, launchSecret);
   return server;
 }
 
@@ -1150,7 +1208,7 @@ const isDirectRun =
   Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isDirectRun) {
-  const server = createApiServer();
+  const server = createApiServer({ persistLaunchSecretPort: PORT });
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`APHAN Reonic API server listening on http://127.0.0.1:${PORT}`);
   });
