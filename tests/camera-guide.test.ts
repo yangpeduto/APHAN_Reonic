@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  componentCriteria,
   normalizeLiveFrameAnswer,
   validateLiveFrameBody,
   type LiveFrameTarget,
@@ -9,7 +10,11 @@ import {
   allChipsSeen,
   cameraFailLine,
   cameraPassLine,
+  cameraShotCount,
+  cameraShotGuide,
+  hasRoofTilePoint,
   inferCameraGuideForItem,
+  inferCameraPartKind,
   liveFrameElements,
   type CameraPartKind,
 } from '../src/components/ui-brainstorming/cameraGuide.ts';
@@ -17,6 +22,7 @@ import {
 // The schema's photo points, as the camera receives them.
 const POINTS: [string, string, CameraPartKind][] = [
   ['photos_roof_surfaces', 'Fotos der Dachflächen', 'roof'],
+  ['8386b490-4831-4fd2-b8b1-2b2029872d15', 'Dachziegel', 'roof_tile'],
   ['photo_house_connection_box', 'Foto vom Hausanschlusskasten (HAK)', 'hak'],
   ['photos_meter_cabinet', 'Fotos vom Zählerschrank', 'meter'],
   ['photos_heating_system', 'Fotos der bestehenden Heizungsanlage', 'heating'],
@@ -40,14 +46,15 @@ test('camera chips: every photo point gets 2 to 3 short chips of its own part', 
     assert.ok(guide.short && guide.short.length <= 14, `${label}: short "${guide.short}"`);
   }
   const roof = inferCameraGuideForItem({ id: 'photos_roof_surfaces', label: 'Dachflächen' });
+  // From below the whole roof is rarely visible: no "Ganze Fläche" chip any more.
   assert.deepEqual(
     roof.chips.map((c) => c.name),
-    ['Ganze Fläche', 'Ziegel erkennbar', 'Dachfenster, Kamin'],
+    ['Dachfläche', 'Dachfenster, Kamin'],
   );
   const hak = inferCameraGuideForItem({ id: 'hak-photo', label: 'Hausanschlusskasten' });
   assert.deepEqual(
     hak.chips.map((c) => c.name),
-    ['Geschlossen', 'Plombe', 'Typenschild'],
+    ['Geschlossen', 'Plombe', 'Aufdruck'],
   );
   // Unknown point: 2 generic chips and a short name from the label.
   const other = inferCameraGuideForItem({ id: 'photo_misc', label: 'Foto vom Kellerfenster' });
@@ -57,7 +64,10 @@ test('camera chips: every photo point gets 2 to 3 short chips of its own part', 
 });
 
 test('camera chips: the live check gets exactly the chips the person sees', () => {
-  const guide = inferCameraGuideForItem({ id: 'photos_roof_surfaces', label: 'Dachflächen' });
+  const guide = cameraShotGuide(
+    inferCameraGuideForItem({ id: 'photos_roof_surfaces', label: 'Dachflächen' }),
+    1,
+  );
   const elements = liveFrameElements(guide);
   const body = validateLiveFrameBody({
     imageBase64: Buffer.alloc(96, 7).toString('base64'),
@@ -85,18 +95,14 @@ test('camera chips: the live check gets exactly the chips the person sees', () =
       rejectReasons: [],
       upright: true,
       textOrientation: 'none',
-      elements: [
-        { name: 'Ziegel erkennbar', visible: true },
-        { name: 'Ganze Fläche', visible: true },
-      ],
+      elements: [{ name: 'Ziegel nah', visible: true }],
     },
     [target],
     { mode: 'photo-verify', focusItemId: 'photos_roof_surfaces' },
   );
   assert.deepEqual(out.elements, [
-    { name: 'Ganze Fläche', visible: true },
-    { name: 'Ziegel erkennbar', visible: true },
-    { name: 'Dachfenster, Kamin', visible: false },
+    { name: 'Ziegel nah', visible: true },
+    { name: 'Profil erkennbar', visible: false },
   ]);
   // A chip that was not seen blocks the pass, even when the model said "check".
   assert.equal(out.verdict, 'retry');
@@ -128,26 +134,24 @@ test('camera chips: video scan ticks chips only on the point being aimed at', ()
     onPoint.elements?.filter((e) => e.visible).map((e) => e.name),
     ['Tür offen'],
   );
-  assert.equal(allChipsSeen(guide, ['Tür offen', 'Zählerfeld']), false);
-  assert.equal(allChipsSeen(guide, ['Sicherungen', 'Tür offen', 'Zählerfeld']), true);
+  assert.equal(allChipsSeen(guide, ['Tür offen', 'Zähler']), false);
+  assert.equal(allChipsSeen(guide, ['Sicherungen', 'Tür offen', 'Zähler']), true);
 });
 
 test('fail line: reason and action match the part, one short line', () => {
   const g = (id: string, label: string) => inferCameraGuideForItem({ id, label });
   const roof = g('photos_roof_surfaces', 'Dachflächen');
+  const tile = cameraShotGuide(roof, 1);
   const hak = g('photo_house_connection_box', 'Hausanschlusskasten');
   const meter = g('photos_meter_cabinet', 'Zählerschrank');
 
-  assert.deepEqual(
-    cameraFailLine({ guide: roof, reasons: ['cropped'], missing: ['Ziegel erkennbar'] }),
-    {
-      line: 'Ziegel nicht erkennbar · näher ran',
-      missingChips: ['Ziegel erkennbar'],
-    },
-  );
+  assert.deepEqual(cameraFailLine({ guide: tile, reasons: ['cropped'], missing: ['Ziegel nah'] }), {
+    line: 'Ziegel zu weit weg · näher ran oder zoomen',
+    missingChips: ['Ziegel nah'],
+  });
   assert.equal(
     cameraFailLine({ guide: roof, reasons: ['cropped'] }).line,
-    'Dach abgeschnitten · Schritt zurück',
+    'Kaum Dach im Bild · Handy höher halten',
   );
   assert.equal(
     cameraFailLine({ guide: roof, reasons: ['blurry'] }).line,
@@ -185,12 +189,13 @@ test('fail line: reason and action match the part, one short line', () => {
     reasons: ['cropped'],
     missing: ['Sicherungen'],
   });
-  assert.equal(foreignChip.line, 'Dach abgeschnitten · Schritt zurück');
+  assert.equal(foreignChip.line, 'Kaum Dach im Bild · Handy höher halten');
   assert.ok(!foreignChip.missingChips.includes('Sicherungen'));
 
   // Every line of every part: no part words of other parts, no dashes, no "&", short.
   const foreign: Record<string, RegExp> = {
     roof: /typenschild|sicherung|zähler|kessel|plombe/i,
+    roof_tile: /typenschild|sicherung|zähler|kessel|plombe|zurück/i,
     hak: /ziegel|dach|kessel/i,
     meter: /ziegel|dach|kessel|plombe/i,
     heating: /ziegel|dach|sicherung|plombe/i,
@@ -205,8 +210,12 @@ test('fail line: reason and action match the part, one short line', () => {
     ['tilted'],
     ['wrong_subject'],
   ];
-  for (const [id, label] of POINTS) {
-    const guide = g(id, label);
+  const guides = POINTS.flatMap(([id, label]) => {
+    const point = g(id, label);
+    return point.shots ?? [point];
+  });
+  for (const guide of guides) {
+    const label = guide.short;
     const lines = [
       ...reasonSets.map((reasons) => cameraFailLine({ guide, reasons }).line),
       ...guide.chips.map(
@@ -225,6 +234,80 @@ test('fail line: reason and action match the part, one short line', () => {
 
 test('pass line: short part name, offline says saved', () => {
   const roof = inferCameraGuideForItem({ id: 'photos_roof_surfaces', label: 'Dachflächen' });
-  assert.equal(cameraPassLine(roof, false), 'Passt · Dach');
-  assert.equal(cameraPassLine(roof, true), 'Gespeichert · Dach');
+  assert.equal(cameraPassLine(roof, false), 'Passt · Dach Übersicht');
+  assert.equal(cameraPassLine(roof, true), 'Gespeichert · Dach Übersicht');
+  assert.equal(cameraPassLine(cameraShotGuide(roof, 1), false), 'Passt · Ziegel nah');
+});
+
+test('roof shots: one roof point guides overview then tile; a visit with a tile point splits them', () => {
+  const single = inferCameraGuideForItem({ id: 'photos_roof_surfaces', label: 'Dachflächen' });
+  assert.equal(cameraShotCount(single), 2);
+  const [overview, tile] = [cameraShotGuide(single, 0), cameraShotGuide(single, 1)];
+  assert.equal(overview.short, 'Dach Übersicht');
+  assert.equal(overview.shot, 'roof_overview');
+  assert.equal(overview.exampleKey, 'roof_overview');
+  assert.equal(tile.short, 'Ziegel nah');
+  assert.equal(tile.shot, 'roof_tile');
+  assert.equal(tile.exampleKey, 'roof_tile');
+  assert.deepEqual(
+    tile.chips.map((c) => c.name),
+    ['Ziegel nah', 'Profil erkennbar'],
+  );
+  // Out of range stays on the last shot; a point with one shot is its own shot.
+  assert.equal(cameraShotGuide(single, 5).short, 'Ziegel nah');
+  const meter = inferCameraGuideForItem({ id: 'photos_meter_cabinet', label: 'Zählerschrank' });
+  assert.equal(cameraShotCount(meter), 1);
+  assert.equal(cameraShotGuide(meter, 1), meter);
+
+  // Reonic checklist: "Photos of the roof surfaces" and "Photo of a roof tile" are two points.
+  const visit = [
+    { id: '1aa2942f-cf3c-4dbc-bd41-354d75390a11', label: 'Dachflächen' },
+    { id: '8386b490-4831-4fd2-b8b1-2b2029872d15', label: 'Dachziegel' },
+    { id: 'photos_meter_cabinet', label: 'Zählerschrank' },
+  ];
+  assert.equal(hasRoofTilePoint(visit), true);
+  assert.equal(hasRoofTilePoint([visit[0], visit[2]]), false);
+  const surfaces = inferCameraGuideForItem(visit[0], { hasRoofTileSlot: true });
+  assert.equal(cameraShotCount(surfaces), 1);
+  assert.equal(surfaces.short, 'Dach Übersicht');
+  const tilePoint = inferCameraGuideForItem(visit[1], { hasRoofTileSlot: true });
+  assert.equal(tilePoint.kind, 'roof_tile');
+  assert.equal(tilePoint.short, 'Ziegel nah');
+  assert.equal(inferCameraPartKind({ id: 'x', label: 'Photo of a roof tile' }), 'roof_tile');
+});
+
+test('roof shots: the live check gets the shot and judges with the same tolerance', () => {
+  const point = { id: 'photos_roof_surfaces', label: 'Dachflächen' };
+  const single = inferCameraGuideForItem(point);
+  for (const [index, shot, phrase] of [
+    [0, 'roof_overview', /Teilansicht schräg von unten zählt/],
+    [1, 'roof_tile', /Zoom vom Boden, Blick aus dem Fenster/],
+  ] as const) {
+    const guide = cameraShotGuide(single, index);
+    const body = validateLiveFrameBody({
+      imageBase64: Buffer.alloc(96, 7).toString('base64'),
+      mimeType: 'image/jpeg',
+      mode: 'photo-verify',
+      focusItemId: point.id,
+      targets: [
+        { ...point, requirement: guide.requirement, elements: liveFrameElements(guide), shot },
+      ],
+    });
+    assert.equal(body.targets[0].shot, shot);
+    assert.match(componentCriteria(body.targets[0]) ?? '', phrase);
+  }
+  // Unknown shot values are dropped, the label still decides.
+  const odd = validateLiveFrameBody({
+    imageBase64: Buffer.alloc(96, 7).toString('base64'),
+    mimeType: 'image/jpeg',
+    targets: [{ id: 'roof-tile', label: 'Dachziegel', shot: 'selfie' }],
+  });
+  assert.equal(odd.targets[0].shot, undefined);
+  assert.match(componentCriteria(odd.targets[0]) ?? '', /Nahaufnahme der Eindeckung/);
+  // The overview never asks for the whole roof or a sharp tile profile.
+  const overview = cameraShotGuide(single, 0);
+  assert.doesNotMatch(
+    [overview.requirement, ...overview.chips.map((c) => `${c.name} ${c.check}`)].join(' '),
+    /ganze Fläche ist Hauptmotiv|Ganze Fläche|Ziegelprofil/,
+  );
 });

@@ -1164,3 +1164,9 @@
   align-items: center;
   gap: 5px;
 }
+
+/* Testkamera: the test file is shown whole, so what is checked is what is on screen. */
+.apc-media.is-test-file {
+  object-fit: contain;
+  background: #000;
+}

@@ -19,7 +19,7 @@ export const EXAMPLE_PHOTO_GUIDE_QUERY: Record<ExamplePhotoKey, string> = {
   meter_cabinet: 'meter',
   outdoor_location: 'outdoor',
   roof_overview: 'roof',
-  roof_tile: 'roof',
+  roof_tile: 'roof tile',
   heating_system: 'boiler',
   nameplate: 'nameplate',
 };

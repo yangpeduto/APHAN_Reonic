@@ -19,7 +19,11 @@ import {
 import {
   allChipsSeen,
   cameraFailLine,
+  cameraPartName,
   cameraPassLine,
+  cameraShotCount,
+  cameraShotGuide,
+  hasRoofTilePoint,
   inferCameraGuideForItem,
   liveFrameElements,
   type CameraGuide,
@@ -27,6 +31,7 @@ import {
 } from './cameraGuide';
 import { matchExamplePhotoKey } from './detailManualAndExampleLogic';
 import { EXAMPLE_PHOTO_URL_BY_KEY } from './examplePhotos';
+import { demoCaptureName, getDemoCameraFeed, setDemoCameraFeed } from './demoCameraSource';
 import './cameraViewfinder.css';
 
 export { inferCameraGuideForItem } from './cameraGuide';
@@ -44,7 +49,12 @@ export type CameraTargetSlot = {
 
 type InternalCameraSlot = CameraTargetSlot & {
   requirement: string;
+  /** Guide of the shot being taken now (a roof point can ask for two photos). */
   guide: CameraGuide;
+  shotIndex: number;
+  shotCount: number;
+  /** Key for the chips seen: per point and shot. */
+  chipKey: string;
   /** Real example photo ("so fotografieren"), when the point has one. */
   exampleUrl?: string;
 };
@@ -254,6 +264,11 @@ export function CameraViewfinderModal({
   const [seenChips, setSeenChips] = useState<Record<string, string[]>>({});
   const [exampleOpen, setExampleOpen] = useState(false);
   const [pointsOpen, setPointsOpen] = useState(false);
+  /** Which shot each point is on (roof: overview, then tile close-up). */
+  const [shotBySlot, setShotBySlot] = useState<Record<string, number>>({});
+  /** Testkamera: a test video or photo is the live feed. Always labelled "Demo". */
+  const [demoFeedActive, setDemoFeedActive] = useState(false);
+  const demoFeedRef = useRef<ReturnType<typeof getDemoCameraFeed>>(null);
 
   const photoReviewUrlRef = useRef<string | null>(null);
 
@@ -276,19 +291,26 @@ export function CameraViewfinderModal({
   }
   const slots = useMemo<InternalCameraSlot[]>(() => {
     const order = slotOrderRef.current;
+    const hasRoofTileSlot = hasRoofTilePoint(targetSlots);
     return [...targetSlots]
       .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
       .map((slot) => {
-        const guide = inferCameraGuideForItem(slot);
-        const exampleKey = matchExamplePhotoKey(slot);
+        const pointGuide = inferCameraGuideForItem(slot, { hasRoofTileSlot });
+        const shotCount = cameraShotCount(pointGuide);
+        const shotIndex = Math.min(shotBySlot[slot.id] ?? 0, shotCount - 1);
+        const guide = cameraShotGuide(pointGuide, shotIndex);
+        const exampleKey = guide.exampleKey ?? matchExamplePhotoKey(slot);
         return {
           ...slot,
           requirement: guide.requirement,
           guide,
+          shotIndex,
+          shotCount,
+          chipKey: `${slot.id}#${shotIndex}`,
           exampleUrl: exampleKey ? EXAMPLE_PHOTO_URL_BY_KEY[exampleKey] : undefined,
         };
       });
-  }, [targetSlots]);
+  }, [targetSlots, shotBySlot]);
   const currentSlot = useMemo(
     () => (slots.length ? (slots.find((s) => s.id === activeSlotId) ?? slots[0]) : undefined),
     [slots, activeSlotId],
@@ -377,18 +399,41 @@ export function CameraViewfinderModal({
       id: s.id,
       label: s.label,
       requirement: s.requirement,
-      ...(s.id === focusId ? { elements: liveFrameElements(s.guide) } : {}),
+      ...(s.id === focusId
+        ? { elements: liveFrameElements(s.guide), ...(s.guide.shot ? { shot: s.guide.shot } : {}) }
+        : {}),
     }));
   }
 
   function markChipsSeen(slotId: string, names: string[]) {
-    const prev = latest.current.seenChips[slotId] ?? [];
+    const key = latest.current.slots.find((s) => s.id === slotId)?.chipKey ?? slotId;
+    const prev = latest.current.seenChips[key] ?? [];
     const union = [...new Set([...prev, ...names])];
     if (union.length === prev.length) return union;
-    const next = { ...latest.current.seenChips, [slotId]: union };
+    const next = { ...latest.current.seenChips, [key]: union };
     latest.current.seenChips = next;
     setSeenChips(next);
     return union;
+  }
+
+  /** The next shot of a point that asks for several photos, if one is left. */
+  function nextShotOf(slotId: string | undefined) {
+    const slot = latest.current.slots.find((s) => s.id === slotId);
+    if (!slot || slot.shotIndex + 1 >= slot.shotCount) return undefined;
+    const pointGuide = inferCameraGuideForItem(slot, {
+      hasRoofTileSlot: hasRoofTilePoint(latest.current.slots),
+    });
+    return {
+      slot,
+      index: slot.shotIndex + 1,
+      guide: cameraShotGuide(pointGuide, slot.shotIndex + 1),
+    };
+  }
+
+  function goToShot(slotId: string, index: number) {
+    bestFrameRef.current = null;
+    setShotBySlot((prev) => ({ ...prev, [slotId]: index }));
+    selectSlot(slotId);
   }
 
   function isSlotDone(slot: { id: string; status: Status }) {
@@ -427,6 +472,12 @@ export function CameraViewfinderModal({
     setPointsOpen(false);
     bestFrameRef.current = null;
     setTourEnded(false);
+    const demoFeed = tour ? null : getDemoCameraFeed();
+    // Testkamera "Ziegel nah" on a roof point with two shots starts on the tile shot.
+    setShotBySlot(demoFeed?.part === 'roof_tile' && activeSlotId ? { [activeSlotId]: 1 } : {});
+    demoFeedRef.current = demoFeed;
+    setDemoFeedActive(Boolean(demoFeed));
+    let stopDemoFeed: (() => void) | null = null;
     probeRef.current = null;
     prevLumaRef.current = null;
     holdUntilRef.current = 0;
@@ -486,6 +537,29 @@ export function CameraViewfinderModal({
           setCameraState('none');
           setLive({ kind: 'tour-failed' });
         });
+    } else if (demoFeed) {
+      // Testkamera: the test file plays as a camera stream, everything after it is the real path.
+      void startDemoFeedStream(demoFeed)
+        .then(({ stream, stop }) => {
+          stopDemoFeed = stop;
+          if (cancelled) {
+            stop();
+            return;
+          }
+          streamRef.current = stream;
+          const video = videoRef.current;
+          if (!video) return;
+          video.srcObject = stream;
+          return video.play().then(() => {
+            if (!cancelled) setCameraState('live');
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (canvasRef.current) drawFallbackNameplate(canvasRef.current);
+          setCameraState('none');
+          showNotice('Testdatei nicht ladbar');
+        });
     } else {
       if (canvasRef.current) drawFallbackNameplate(canvasRef.current);
       const media = navigator.mediaDevices;
@@ -541,6 +615,9 @@ export function CameraViewfinderModal({
       recAudioStreamRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
+      stopDemoFeed?.();
+      if (demoFeed) setDemoCameraFeed(null);
+      demoFeedRef.current = null;
       if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
       thumbUrlRef.current = null;
       if (photoReviewUrlRef.current) URL.revokeObjectURL(photoReviewUrlRef.current);
@@ -549,7 +626,9 @@ export function CameraViewfinderModal({
   }, [open, tour]);
 
   async function flipCamera() {
-    if (tour || recordingVideo || !navigator.mediaDevices?.getUserMedia) return;
+    if (tour || demoFeedRef.current || recordingVideo || !navigator.mediaDevices?.getUserMedia) {
+      return;
+    }
     const nextFacing: 'environment' | 'user' =
       facingMode === 'environment' ? 'user' : 'environment';
     const session = sessionRef.current;
@@ -604,8 +683,9 @@ export function CameraViewfinderModal({
     let ch = src.h;
     if (src.w / src.h > aspect) cw = src.h * aspect;
     else ch = src.w / aspect;
-    // Very small webcams: keep the full frame instead of an unusable crop.
-    if (Math.min(cw, ch) < 480) {
+    // Very small webcams: keep the full frame instead of an unusable crop. The Testkamera shows
+    // its file whole (contain), so the check sees exactly what is on screen.
+    if (Math.min(cw, ch) < 480 || demoFeedRef.current) {
       cw = src.w;
       ch = src.h;
     }
@@ -677,8 +757,11 @@ export function CameraViewfinderModal({
       const visible = res.elements.filter((e) => e.visible).map((e) => e.name);
       const union = markChipsSeen(focus.id, visible);
       const best = bestFrameRef.current;
-      if (visible.length && (!best || best.slotId !== focus.id || visible.length >= best.score)) {
-        bestFrameRef.current = { slotId: focus.id, canvas: evidence, score: visible.length };
+      if (
+        visible.length &&
+        (!best || best.slotId !== focus.chipKey || visible.length >= best.score)
+      ) {
+        bestFrameRef.current = { slotId: focus.chipKey, canvas: evidence, score: visible.length };
       }
       chipsComplete = allChipsSeen(focus.guide, union);
     }
@@ -720,7 +803,7 @@ export function CameraViewfinderModal({
       return;
     }
     const best = bestFrameRef.current;
-    const still = autoStill && best?.slotId === matched.id ? best.canvas : evidence;
+    const still = autoStill && best?.slotId === matched.chipKey ? best.canvas : evidence;
     if (res.verdict === 'check')
       markChipsSeen(
         matched.id,
@@ -730,7 +813,13 @@ export function CameraViewfinderModal({
     return (async () => {
       const blob = await canvasToJpegBlob(still, 0.9);
       if (!blob || session !== sessionRef.current) return;
-      const prefix = tour ? 'demo-rundgang' : cameraState === 'live' ? 'live' : 'demo-live';
+      const prefix = tour
+        ? 'demo-rundgang'
+        : demoFeedRef.current
+          ? demoCaptureName('live')
+          : cameraState === 'live'
+            ? 'live'
+            : 'demo-live';
       const file = new File([blob], `${prefix}-${safeName(matched.id)}-${Date.now()}.jpg`, {
         type: 'image/jpeg',
       });
@@ -747,9 +836,23 @@ export function CameraViewfinderModal({
         return;
       }
 
+      const nextShot = nextShotOf(matched.id);
       latest.current.onCaptureFiles([file], matched.id);
       rememberCapture(matched.id, blob);
       bestFrameRef.current = null;
+      if (nextShot) {
+        // Same point, next photo (roof: tile close-up after the overview).
+        setLive({ kind: 'check', label: matched.label, nextLabel: nextShot.guide.short });
+        setConfirmKey((k) => k + 1);
+        setGreenFlashKey((k) => k + 1);
+        navigator.vibrate?.([30, 40, 30]);
+        holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
+        later(() => {
+          goToShot(matched.id, nextShot.index);
+          setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
+        }, LIVE_CONFIRM_HOLD_MS);
+        return;
+      }
       const next = nextOpenSlot(matched.id, [matched.id]);
       setLive({ kind: 'check', label: matched.label, nextLabel: next?.label });
       setConfirmKey((k) => k + 1);
@@ -872,6 +975,7 @@ export function CameraViewfinderModal({
     const session = sessionRef.current;
     let videoTracks: MediaStreamTrack[] = [];
     let isDemoSource = false;
+    const fromTestFile = Boolean(demoFeedRef.current);
     if (latest.current.cameraState === 'live' && streamRef.current) {
       videoTracks = streamRef.current.getVideoTracks();
     } else if (canvasRef.current && typeof canvasRef.current.captureStream === 'function') {
@@ -884,7 +988,7 @@ export function CameraViewfinderModal({
     }
 
     let audioStream: MediaStream | null = null;
-    if (!isDemoSource && navigator.mediaDevices?.getUserMedia) {
+    if (!isDemoSource && !fromTestFile && navigator.mediaDevices?.getUserMedia) {
       audioStream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
     }
     if (session !== sessionRef.current) {
@@ -922,7 +1026,7 @@ export function CameraViewfinderModal({
           return;
         }
         const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-        const prefix = isDemoSource ? 'demo-rundgang' : 'rundgang';
+        const prefix = isDemoSource || fromTestFile ? 'demo-rundgang' : 'rundgang';
         const file = new File([blob], `${prefix}-${Date.now()}.${ext}`, { type: mime });
         latest.current.onCaptureFiles([file], latest.current.currentSlot?.id);
         latest.current.onClose();
@@ -941,7 +1045,7 @@ export function CameraViewfinderModal({
   }
 
   function rememberCapture(slotId: string | undefined, blob: Blob) {
-    if (slotId) {
+    if (slotId && !nextShotOf(slotId)) {
       setCapturedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
     }
     setCaptureCount((n) => n + 1);
@@ -956,8 +1060,16 @@ export function CameraViewfinderModal({
   }
 
   function acceptCapturedPhoto(file: File, blob: Blob, slotId: string | undefined) {
+    const nextShot = nextShotOf(slotId);
     latest.current.onCaptureFiles([file], slotId);
     rememberCapture(slotId, blob);
+    if (slotId && nextShot) {
+      later(() => {
+        updatePhotoReview(null);
+        goToShot(slotId, nextShot.index);
+      }, PHOTO_PASS_HOLD_MS);
+      return;
+    }
     if (!slotId) {
       later(() => {
         updatePhotoReview(null);
@@ -990,9 +1102,11 @@ export function CameraViewfinderModal({
     if (!blob || session !== sessionRef.current) return;
     const prefix = tour
       ? 'demo-rundgang'
-      : cameraState === 'live'
-        ? (slot?.id ?? 'kamera')
-        : 'demo';
+      : demoFeedRef.current
+        ? demoCaptureName(slot?.id ?? 'kamera')
+        : cameraState === 'live'
+          ? (slot?.id ?? 'kamera')
+          : 'demo';
     const file = new File([blob], `${safeName(prefix)}-${Date.now()}.jpg`, { type: 'image/jpeg' });
 
     // Video-tour manual shutter keeps the instant QR-green capture behavior
@@ -1003,11 +1117,23 @@ export function CameraViewfinderModal({
         showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
         return;
       }
+      const nextShot = nextShotOf(slot?.id);
       latest.current.onCaptureFiles([file], slot?.id);
       rememberCapture(slot?.id, blob);
       navigator.vibrate?.([25, 35, 25]);
       if (!slot) {
         later(() => latest.current.onClose(), 450);
+        return;
+      }
+      if (nextShot) {
+        setLive({ kind: 'check', label: slot.label, nextLabel: nextShot.guide.short });
+        setConfirmKey((k) => k + 1);
+        setGreenFlashKey((k) => k + 1);
+        holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
+        later(() => {
+          goToShot(slot.id, nextShot.index);
+          setLive({ kind: 'searching' });
+        }, LIVE_CONFIRM_HOLD_MS);
         return;
       }
       const next = nextOpenSlot(slot.id, [slot.id]);
@@ -1109,7 +1235,7 @@ export function CameraViewfinderModal({
         guide,
         reasons: decision.reasons,
         missing: aiElements?.filter((e) => !e.visible).map((e) => e.name),
-        otherShort: other?.guide.short,
+        otherShort: other ? cameraPartName(other.guide) : undefined,
       });
       const showChips = Boolean(aiElements?.length) || fail.missingChips.length > 0;
       updatePhotoReview({
@@ -1234,8 +1360,10 @@ export function CameraViewfinderModal({
   }
 
   const tag = recordingVideo
-    ? formatDuration(recordSeconds)
-    : tour
+    ? demoFeedActive
+      ? `Demo · ${formatDuration(recordSeconds)}`
+      : formatDuration(recordSeconds)
+    : tour || demoFeedActive
       ? 'Demo'
       : cameraState === 'none'
         ? 'Demo-Bild'
@@ -1246,7 +1374,7 @@ export function CameraViewfinderModal({
             : null;
 
   const currentIndex = currentSlot ? slots.findIndex((s) => s.id === currentSlot.id) : -1;
-  const currentSeen = currentSlot ? (seenChips[currentSlot.id] ?? []) : [];
+  const currentSeen = currentSlot ? (seenChips[currentSlot.chipKey] ?? []) : [];
   // The chips guide this shot, also on a point that already has a photo: open until seen.
   const liveChips: ReviewChip[] = (currentSlot?.guide.chips ?? []).map((c) => ({
     name: c.name,
@@ -1280,7 +1408,7 @@ export function CameraViewfinderModal({
           ref={videoRef}
           playsInline
           muted
-          className={`apc-media ${cameraState === 'live' ? 'is-visible' : ''} ${facingMode === 'user' ? 'is-mirrored' : ''}`}
+          className={`apc-media ${cameraState === 'live' ? 'is-visible' : ''} ${facingMode === 'user' ? 'is-mirrored' : ''} ${demoFeedActive ? 'is-test-file' : ''}`}
         />
         <canvas
           ref={canvasRef}
@@ -1290,7 +1418,7 @@ export function CameraViewfinderModal({
           <img
             src={photoReview.previewUrl}
             alt={photoReview.slotLabel}
-            className="apc-media is-visible apc-frozen"
+            className={`apc-media is-visible apc-frozen ${demoFeedActive ? 'is-test-file' : ''}`}
           />
         )}
         <div className="apc-shade apc-shade-top" aria-hidden="true" />
@@ -1340,7 +1468,7 @@ export function CameraViewfinderModal({
                 {tag}
               </span>
             )}
-            {!tour && cameraState === 'live' && !recordingVideo && (
+            {!tour && !demoFeedActive && cameraState === 'live' && !recordingVideo && (
               <button
                 type="button"
                 className="apc-icon-btn"
@@ -1634,6 +1762,61 @@ function ChipRow({ chips, onCard = false }: { chips: ReviewChip[]; onCard?: bool
       ))}
     </ul>
   );
+}
+
+/**
+ * Testkamera: plays a test video (looped) or a test photo (still) as a camera stream. The file is
+ * drawn onto a canvas whose stream feeds the viewfinder, so recording and frame grabs run as with
+ * a real camera.
+ */
+async function startDemoFeedStream(feed: {
+  kind: 'video' | 'photo';
+  url: string;
+}): Promise<{ stream: MediaStream; stop: () => void }> {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx || typeof canvas.captureStream !== 'function') throw new Error('no canvas stream');
+  let source: HTMLVideoElement | HTMLImageElement;
+  if (feed.kind === 'video') {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = feed.url;
+    await video.play();
+    if (!video.videoWidth) {
+      await new Promise<void>((resolve) =>
+        video.addEventListener('loadedmetadata', () => resolve(), { once: true }),
+      );
+    }
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    source = video;
+  } else {
+    const img = new Image();
+    img.src = feed.url;
+    await img.decode();
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    source = img;
+  }
+  const draw = () => ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  draw();
+  const timer = window.setInterval(draw, feed.kind === 'video' ? 1000 / 30 : 200);
+  const stream = canvas.captureStream(feed.kind === 'video' ? 30 : 5);
+  return {
+    stream,
+    stop: () => {
+      window.clearInterval(timer);
+      stream.getTracks().forEach((t) => t.stop());
+      if (source instanceof HTMLVideoElement) {
+        source.pause();
+        source.removeAttribute('src');
+        source.load();
+      }
+    },
+  };
 }
 
 function safeName(text: string): string {
