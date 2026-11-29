@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   BarChart3,
   Camera,
@@ -199,6 +199,8 @@ import {
 import { withConversationQuestions } from './conversationQuestions';
 import './aphanFieldStudio.css';
 import './tabletLayout.css';
+import './designDirections.css';
+import { DESIGN_DIRECTIONS, useDesignDirection } from './designDirection';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 
@@ -269,6 +271,7 @@ export function AphanFieldStudio({
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
   const [deviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
+  const [designDirection, setDesignDirection] = useDesignDirection();
   const deviceLayout = useDeviceLayout(deviceView);
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
@@ -3013,13 +3016,21 @@ export function AphanFieldStudio({
   }
 
   if (!visitPersistence.ready) {
-    return <div className={`ap-app ap-${variant}`} data-device={deviceView} aria-busy="true" />;
+    return (
+      <div
+        className={`ap-app ap-${variant}`}
+        data-device={deviceView}
+        data-design={designDirection === 'current' ? undefined : designDirection}
+        aria-busy="true"
+      />
+    );
   }
 
   return (
     <div
       className={`ap-app ap-${variant}`}
       data-device={deviceView}
+      data-design={designDirection === 'current' ? undefined : designDirection}
       data-layout={deviceLayout.layout ?? undefined}
       data-framed={deviceLayout.framed ? '' : undefined}
       data-orientation={deviceLayout.orientation ?? undefined}
@@ -3032,6 +3043,20 @@ export function AphanFieldStudio({
           <span className="ap-toolbar-badge">
             {screenView === 'visit' && dataSourceLabel ? dataSourceLabel : homeBadgeLabel}
           </span>
+          <div className="ap-segmented ap-design-switch" role="group" aria-label="Design">
+            {DESIGN_DIRECTIONS.map((d) => (
+              <button
+                type="button"
+                key={d.id}
+                title={d.title}
+                aria-label={d.title}
+                aria-pressed={designDirection === d.id}
+                onClick={() => setDesignDirection(d.id)}
+              >
+                <span>{d.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="ap-toolbar-center">
@@ -3313,6 +3338,28 @@ export function AphanFieldStudio({
                 {/* Large title: customer name only — address & visit type live in the Termine list */}
                 <div className="ap-visit-title">
                   <h1>{activeAppointment.customerName}</h1>
+                  {(() => {
+                    // Design hook: one element for the progress of the whole visit (hidden in the
+                    // current design, styled per direction in designDirections.css).
+                    if (caseLoading || scopedItems.length === 0) return null;
+                    const done = scopedItems.filter(
+                      (i) =>
+                        !needsAttention(i) && !visitPendingAnswers.some((p) => p.itemId === i.id),
+                    ).length;
+                    return (
+                      <span
+                        className="dd-visit-progress"
+                        role="img"
+                        aria-label={`${done} von ${scopedItems.length} erledigt`}
+                        style={{ '--dd-progress': done / scopedItems.length } as CSSProperties}
+                      >
+                        <span className="dd-visit-progress-count" aria-hidden="true">
+                          {done}
+                          <span>/{scopedItems.length}</span>
+                        </span>
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {/* Hero Card: Tap directly to start/stop continuous live conversation & waveform */}
@@ -3562,6 +3609,7 @@ export function AphanFieldStudio({
                         aria-selected={selected}
                         aria-label={`${zone.title}: ${zDone} von ${zItems.length} erledigt`}
                         className={`ap-zone-card ${selected ? 'selected' : ''}`}
+                        style={{ '--dd-zone-weight': Math.max(1, zItems.length) } as CSSProperties}
                         onClick={() =>
                           setActiveZone((prev) => (prev === zone.id ? 'all' : zone.id))
                         }
