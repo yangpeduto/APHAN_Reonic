@@ -845,6 +845,8 @@ test('warned uploads cannot bypass the deterministic photo-evidence quality gate
         id: 'p-glare-roof',
         fileName: 'dach_frankfurt_pan.jpg',
         mimeType: 'image/jpeg',
+        base64Data:
+          '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Süddach mit Frankfurter Pfanne, Gerüst frei stellbar',
         quality: {
           sharpness: 82,
@@ -921,6 +923,8 @@ test('metadata-only photos cannot produce filled visual evidence in live mode, w
 });
 
 test('risk radar never treats incomplete required evidence as a safe 0 EUR baseline', async () => {
+  const stubJpeg =
+    '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
   const res = await runSiteVisitPipeline({
     visitId: 'v-incomplete-baseline',
     schema: PV_HEATPUMP_SCHEMA,
@@ -929,6 +933,7 @@ test('risk radar never treats incomplete required evidence as a safe 0 EUR basel
         id: 'p-roof',
         fileName: 'dach.jpg',
         mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
         visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
         quality: { sharpness: 88, brightness: 150 },
       },
@@ -936,6 +941,7 @@ test('risk radar never treats incomplete required evidence as a safe 0 EUR basel
         id: 'p-meter',
         fileName: 'zaehler.jpg',
         mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
         visualCaptionHint: 'Moderner Zählerschrank mit SLS vorhanden',
         quality: { sharpness: 88, brightness: 150 },
       },
@@ -943,6 +949,7 @@ test('risk radar never treats incomplete required evidence as a safe 0 EUR basel
         id: 'p-hak',
         fileName: 'hak_63a.jpg',
         mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
         visualCaptionHint: 'Hausanschlusskasten HAK mit Hauptsicherung 63 A lesbar',
         quality: { sharpness: 88, brightness: 150 },
       },
@@ -1164,4 +1171,294 @@ test('duplicate upload filenames map evidence by unique photoId and never displa
   });
   assert.equal(mappedNoId.evidenceMap['ev-roof'].customImageUrl, undefined);
   assert.equal(mappedNoId.evidenceMap['ev-meter'].customImageUrl, undefined);
+});
+
+test('collapsed multi-part Image item enforces required ImageParts while allowing empty optional parts', async () => {
+  const stubJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const multiPartSchema: ChecklistSchema = {
+    id: 'test-collapsed-image-parts',
+    name: 'Collapsed Multi-Part Image Schema',
+    version: '1.0',
+    source: 'custom-template',
+    blocks: [
+      {
+        id: 'b1',
+        title: 'Heizung & Dach',
+        segments: [
+          {
+            id: 's1',
+            title: 'Fotos',
+            items: [
+              {
+                id: 'heating-photos',
+                parentItemId: 'heating-photos',
+                partId: 'part-boiler',
+                label: 'Photos of the current heating system',
+                type: 'Image',
+                required: true,
+                optionParts: [
+                  { id: 'part-boiler', text: 'Current heating system', required: true },
+                  {
+                    id: 'part-nameplate',
+                    text: 'Nameplate of the current heating system',
+                    required: true,
+                  },
+                ],
+              },
+              {
+                id: 'optional-part-item',
+                parentItemId: 'optional-part-item',
+                partId: 'part-req',
+                label: 'Meter overview with optional closeup',
+                type: 'Image',
+                required: true,
+                optionParts: [
+                  { id: 'part-req', text: 'Open meter cabinet', required: true },
+                  { id: 'part-opt', text: 'Optional detail', required: false },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  // 1. Only 1 of 2 required parts provided -> MUST be needs_human (never filled!), while optional empty part stays filled
+  const partialRes = await runSiteVisitPipeline({
+    visitId: 'v-multipart-partial',
+    schema: multiPartSchema,
+    photos: [
+      {
+        id: 'p-boiler',
+        fileName: 'boiler_overview.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130 },
+      },
+      {
+        id: 'p-meter',
+        fileName: 'meter_open.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130 },
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-boiler',
+            fileName: 'boiler_overview.jpg',
+            assignedSlotItemIds: ['heating-photos'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Heizkessel Übersicht',
+          },
+          {
+            photoId: 'p-meter',
+            fileName: 'meter_open.jpg',
+            assignedSlotItemIds: ['optional-part-item'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Offener Zählerschrank',
+          },
+        ],
+        facts: [],
+      }),
+    },
+  });
+
+  const heatingPartial = partialRes.items.find((i) => i.id === 'heating-photos')!;
+  assert.equal(heatingPartial.status, 'needs_human');
+  assert.match(heatingPartial.note, /Nameplate of the current heating system/);
+  assert.deepEqual(heatingPartial.partValues?.['part-boiler'], ['boiler_overview.jpg']);
+  assert.deepEqual(heatingPartial.partValues?.['part-nameplate'], []);
+  assert.ok(partialRes.risks.some((r) => r.code === 'INCOMPLETE_REQUIRED_EVIDENCE'));
+
+  const optionalItemFilled = partialRes.items.find((i) => i.id === 'optional-part-item')!;
+  assert.equal(optionalItemFilled.status, 'filled');
+
+  // 2. Both required parts provided -> filled! And if ONLY optional part is provided -> needs_human!
+  const fullAndOptOnlyRes = await runSiteVisitPipeline({
+    visitId: 'v-multipart-complete',
+    schema: multiPartSchema,
+    photos: [
+      {
+        id: 'p-boiler',
+        fileName: 'boiler_overview.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130 },
+      },
+      {
+        id: 'p-nameplate',
+        fileName: 'boiler_nameplate.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130 },
+      },
+      {
+        id: 'p-opt-only',
+        fileName: 'detail_extra.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130 },
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-boiler',
+            fileName: 'boiler_overview.jpg',
+            assignedSlotItemIds: ['heating-photos'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Heizkessel Übersicht',
+          },
+          {
+            photoId: 'p-nameplate',
+            fileName: 'boiler_nameplate.jpg',
+            assignedSlotItemIds: ['heating-photos'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Typenschild Heizung',
+          },
+          {
+            photoId: 'p-opt-only',
+            fileName: 'detail_extra.jpg',
+            assignedSlotItemIds: ['part-opt'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Optionales Detail',
+          },
+        ],
+        facts: [],
+      }),
+    },
+  });
+
+  const heatingComplete = fullAndOptOnlyRes.items.find((i) => i.id === 'heating-photos')!;
+  assert.equal(heatingComplete.status, 'filled');
+  assert.deepEqual(heatingComplete.partValues?.['part-boiler'], ['boiler_overview.jpg']);
+  assert.deepEqual(heatingComplete.partValues?.['part-nameplate'], ['boiler_nameplate.jpg']);
+
+  const optionalOnlyMissingReq = fullAndOptOnlyRes.items.find(
+    (i) => i.id === 'optional-part-item',
+  )!;
+  assert.equal(optionalOnlyMissingReq.status, 'needs_human');
+  assert.match(optionalOnlyMissingReq.note, /Open meter cabinet/);
+
+  // 3. Direct enforceItemGuardrails defense-in-depth check
+  const evMap = new Map<string, GroundedEvidence>([
+    [
+      'ev-p1',
+      {
+        id: 'ev-p1',
+        type: 'photo',
+        photoId: 'p-boiler',
+        file: 'boiler_overview.jpg',
+        label: 'Heizung',
+      },
+    ],
+  ]);
+  const guarded = enforceItemGuardrails(
+    multiPartSchema.blocks[0].segments[0].items[0],
+    {
+      id: 'heating-photos',
+      label: 'Photos of the current heating system',
+      type: 'Image',
+      required: true,
+      value: ['boiler_overview.jpg'],
+      partValues: { 'part-boiler': ['boiler_overview.jpg'], 'part-nameplate': [] },
+      status: 'filled',
+      confidence: 0.95,
+      evidence: [],
+      evidenceIds: ['ev-p1'],
+      note: '1 Aufnahme zugeordnet.',
+      humanEdited: false,
+    },
+    evMap,
+  );
+  assert.equal(guarded.status, 'needs_human');
+  assert.match(guarded.note, /Nameplate of the current heating system/);
+});
+
+test('mergePipelineAnswersPreservingEdits and mapPipelineResultToStudioView surface later conflicts on humanEdited items', () => {
+  const humanEditedAnswers = [
+    {
+      id: 'hot_water_supply',
+      label: 'Warmwasser',
+      value: ['Warmwasserspeicher'],
+      status: 'filled' as const,
+      evidenceIds: ['ev-1'],
+      note: 'Manuell geklärt.',
+      humanEdited: true,
+    },
+  ];
+  const freshPipelineItems = [
+    {
+      id: 'hot_water_supply',
+      label: 'Warmwasser',
+      type: 'Checkbox' as const,
+      required: true,
+      value: ['Durchlauferhitzer'],
+      status: 'filled' as const,
+      confidence: 0.9,
+      evidence: [],
+      evidenceIds: ['ev-1', 'ev-new-2'],
+      note: 'Neues Foto zeigt Durchlauferhitzer.',
+      humanEdited: false,
+    },
+  ];
+
+  const merged = mergePipelineAnswersPreservingEdits(humanEditedAnswers, freshPipelineItems);
+  const hw = merged.find((a) => a.id === 'hot_water_supply')!;
+  assert.equal(hw.humanEdited, true);
+  assert.deepEqual(hw.value, ['Warmwasserspeicher']);
+  assert.equal(hw.status, 'conflict');
+  assert.deepEqual(hw.evidenceIds, ['ev-1', 'ev-new-2']);
+  assert.match(hw.note, /Neuer Konflikt aus Re-Analyse/);
+
+  const studio = mapPipelineResultToStudioView(
+    {
+      visitId: 'v-studio-conflict',
+      schemaId: PV_HEATPUMP_SCHEMA.id,
+      schemaName: PV_HEATPUMP_SCHEMA.name,
+      mode: 'demo-fallback',
+      analyzedAt: new Date().toISOString(),
+      photoTriage: [],
+      items: freshPipelineItems,
+      evidence: [],
+      risks: [],
+      totalRiskMinEur: 0,
+      totalRiskMaxEur: 0,
+      steps: [],
+    },
+    {
+      existingItems: [
+        {
+          id: 'hot_water_supply',
+          zoneId: 'heizung',
+          label: 'Warmwasser',
+          shortValue: 'Warmwasserspeicher',
+          value: ['Warmwasserspeicher'],
+          status: 'filled',
+          evidenceIds: ['ev-1'],
+          note: 'Manuell geklärt.',
+          humanEdited: true,
+        },
+      ],
+    },
+  );
+  const studioHw = studio.items.find((i) => i.id === 'hot_water_supply')!;
+  assert.equal(studioHw.humanEdited, true);
+  assert.deepEqual(studioHw.value, ['Warmwasserspeicher']);
+  assert.equal(studioHw.status, 'conflict');
+  assert.deepEqual(studioHw.evidenceIds, ['ev-1', 'ev-new-2']);
 });

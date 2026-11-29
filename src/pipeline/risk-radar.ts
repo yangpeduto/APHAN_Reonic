@@ -737,11 +737,25 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
+  const verifiedObsText = [
+    ...photoFacts.map((f) => f.observation),
+    ...photoTriage.filter((t) => t.qualityPassed).map((t) => `${t.fileName} ${t.summary}`),
+    ...items.filter((i) => i.status === 'filled').map((i) => `${i.value.join(' ')} ${i.note}`),
+  ]
+    .join(' \n ')
+    .toLowerCase();
+  const trustedTranscriptText = transcript
+    .filter((s) => s.source !== 'client')
+    .map((s) => s.text)
+    .join(' \n ')
+    .toLowerCase();
+
   // 17. Sealed / unreadable HAK with no visible amperage label -> SEALED_HAK_UNREADABLE (medium, 0–450 €)
+  // Untrusted client transcripts or failed/blurry photos must NEVER clear a sealed-HAK warning.
   const hasKnownHakAmperage =
     Boolean(mainFuseItem?.status === 'filled' && mainFuseItem.value.length > 0) ||
-    /\b(?:25|35|40|50|63|80|100)\s*a\b/i.test(allObsText) ||
-    /\b(?:25|35|40|50|63|80|100)\s*(?:a|amps|ampere)\b/i.test(transcriptText);
+    /\b(?:25|35|40|50|63|80|100)\s*a\b/i.test(verifiedObsText) ||
+    /\b(?:25|35|40|50|63|80|100)\s*(?:a|amps|ampere)\b/i.test(trustedTranscriptText);
   const hasSealedUnreadableHak =
     hazardSet.has('sealed_hak_unreadable') ||
     photoFacts.some((f) => f.closedOrUnreadable) ||
@@ -763,26 +777,26 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
-  // 17b. Incomplete required evidence (missing, needs_human, or omitted from answers entirely)
+  // 17b. Incomplete required evidence (missing, needs_human, empty filled, or omitted from answers)
   // -> never treat as safe 0 EUR baseline
+  const schemaRequiredItems = schema
+    ? flattenChecklistItems(schema).filter(
+        (si) => si.type !== 'Title' && si.type !== 'Signature' && Boolean(si.required),
+      )
+    : [];
+  const schemaRequiredIds = new Set(schemaRequiredItems.map((si) => si.id));
   const incompleteRequiredItems = items.filter(
     (i) =>
       !i.hiddenByCondition &&
       i.type !== 'Title' &&
       i.type !== 'Signature' &&
-      Boolean(i.required) &&
-      (i.status === 'missing' || i.status === 'needs_human'),
+      (Boolean(i.required) || schemaRequiredIds.has(i.id)) &&
+      (i.status === 'missing' ||
+        i.status === 'needs_human' ||
+        (i.status === 'filled' && i.value.length === 0)),
   );
   const presentItemIds = new Set(items.map((i) => i.id));
-  const absentSchemaRequired = schema
-    ? flattenChecklistItems(schema).filter(
-        (si) =>
-          si.type !== 'Title' &&
-          si.type !== 'Signature' &&
-          Boolean(si.required) &&
-          !presentItemIds.has(si.id),
-      )
-    : [];
+  const absentSchemaRequired = schemaRequiredItems.filter((si) => !presentItemIds.has(si.id));
   const allIncompleteRequired: { id: string; label: string }[] = [
     ...incompleteRequiredItems.map((i) => ({ id: i.id, label: i.label })),
     ...absentSchemaRequired.map((si) => ({ id: si.id, label: si.label })),
@@ -817,10 +831,12 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
-  // 18. Clean baseline confirmation ONLY when zero high/medium risks AND all required evidence is verified
+  // 18. Clean baseline confirmation ONLY when zero high/medium risks, zero conflicts, AND all required evidence is verified
+  const hasVisibleConflict = items.some((i) => !i.hiddenByCondition && i.status === 'conflict');
   if (
     pending.length === 0 &&
     allIncompleteRequired.length === 0 &&
+    !hasVisibleConflict &&
     meterItem?.status === 'filled' &&
     isNo(meterItem.value) &&
     roofItem?.status === 'filled'

@@ -617,28 +617,6 @@ test('Aikido retest #4: mapPipelineResultToStudioView preserves humanEdited item
   assert.deepEqual(kept.value, ['Speicher']);
 });
 
-test('Aikido retest #6: metadata-only photos without base64Data never produce filled in deterministic fallback', async () => {
-  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
-  const res = await runSiteVisitPipeline({
-    visitId: 'v-meta-only-det',
-    schemaId: 'reonic-pv-heatpump-v1',
-    photos: [
-      {
-        id: 'p-meta-1',
-        fileName: 'dach_sued.jpg',
-        mimeType: 'image/jpeg',
-        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
-        quality: { sharpness: 88, brightness: 140 },
-      },
-    ],
-    transcript: [],
-  });
-  assert.equal(res.mode, 'demo-fallback');
-  assert.equal(res.photoTriage[0]?.qualityPassed, false);
-  const roofPhoto = res.items.find((i) => i.id === 'photo_roof_overview');
-  assert.notEqual(roofPhoto?.status, 'filled');
-});
-
 test('Aikido retest #7: verifyQuoteIsVerbatim always returns false for source=client', async () => {
   const { verifyQuoteIsVerbatim } = await import('../../src/pipeline/verifier.ts');
   const okClient = verifyQuoteIsVerbatim('Frankfurter Pfanne', {
@@ -1367,4 +1345,527 @@ test('Aikido retest2 #5: photo routes open dataset images once via O_NOFOLLOW fd
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+test('Aikido retest #6: metadata-only photos without base64Data never produce filled or photo evidence in deterministic fallback', async () => {
+  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-meta-only-det',
+    schemaId: 'reonic-pv-heatpump-v1',
+    photos: [
+      {
+        id: 'p-meta-1',
+        fileName: 'dach_sued.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
+        quality: { sharpness: 88, brightness: 140 },
+      },
+    ],
+    transcript: [],
+  });
+  assert.equal(res.mode, 'demo-fallback');
+  assert.equal(res.photoTriage[0]?.qualityPassed, false);
+  assert.deepEqual(res.photoTriage[0]?.assignedSlotItemIds, []);
+  const roofPhoto = res.items.find((i) => i.id === 'photos_roof_surfaces');
+  assert.equal(roofPhoto?.status, 'missing');
+  assert.deepEqual(roofPhoto?.value, []);
+  assert.equal(res.evidence.filter((e) => e.type === 'photo').length, 0);
+});
+
+test('completeness check: Vision hooks fail closed on local quality warnings, omitted triage rows, and malformed fields', async () => {
+  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
+  const { PV_HEATPUMP_SCHEMA } = await import('../../src/pipeline/schema.ts');
+  const stubJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+
+  // 1. Combined analyzePhotosWithGemini hook returns ok=true on a locally warned (glare) photo + omits a second photo
+  const combinedRes = await runSiteVisitPipeline({
+    visitId: 'v-hook-fail-closed-combined',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-glare',
+        fileName: 'dach_glare.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: {
+          sharpness: 88,
+          brightness: 145,
+          status: 'warn',
+          issues: ['glare'],
+          glareRatio: 0.35,
+        },
+      },
+      {
+        id: 'p-omitted',
+        fileName: 'zaehler.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 88, brightness: 140 },
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-glare',
+            fileName: 'dach_glare.jpg',
+            assignedSlotItemIds: ['photos_roof_surfaces'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Dach',
+          },
+        ],
+        facts: [
+          {
+            itemId: 'roof_tile_type',
+            photoId: 'p-glare',
+            proposedValues: ['Frankfurter Pfanne'],
+            confidence: 0.95,
+            observation: 'Frankfurter Pfanne',
+          },
+          {
+            itemId: 'meter_cabinet_replacement',
+            photoId: 'p-omitted',
+            proposedValues: ['Nein'],
+            confidence: 0.95,
+            observation: 'Moderner Schrank',
+          },
+        ],
+      }),
+    },
+  });
+
+  assert.equal(combinedRes.photoTriage.find((t) => t.photoId === 'p-glare')?.qualityPassed, false);
+  assert.equal(
+    combinedRes.photoTriage.find((t) => t.photoId === 'p-omitted')?.qualityPassed,
+    false,
+  );
+  assert.equal(combinedRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'missing');
+  const omittedMeter = combinedRes.items.find((i) => i.id === 'meter_cabinet_replacement');
+  assert.equal(omittedMeter?.status, 'needs_human');
+  assert.notEqual(omittedMeter?.status, 'filled');
+
+  // 2. Split triagePhotosWithGemini hook also fails closed on local quality warnings
+  const splitRes = await runSiteVisitPipeline({
+    visitId: 'v-hook-fail-closed-split',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-warn-split',
+        fileName: 'dach_lowres.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: stubJpeg,
+        quality: { sharpness: 85, brightness: 130, status: 'warn', issues: ['low_resolution'] },
+      },
+    ],
+    transcript: [],
+    hooks: {
+      triagePhotosWithGemini: async () => ({
+        modelUsed: 'mock-triage',
+        triage: [
+          {
+            photoId: 'p-warn-split',
+            fileName: 'dach_lowres.jpg',
+            assignedSlotItemIds: ['photos_roof_surfaces'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Dach',
+          },
+        ],
+      }),
+      extractPhotoFactsWithGemini: async () => ({
+        modelUsed: 'mock-facts',
+        facts: [
+          {
+            itemId: 'roof_tile_type',
+            photoId: 'p-warn-split',
+            proposedValues: ['Frankfurter Pfanne'],
+            confidence: 0.9,
+            observation: 'Dach',
+          },
+        ],
+      }),
+    },
+  });
+  assert.equal(
+    splitRes.photoTriage.find((t) => t.photoId === 'p-warn-split')?.qualityPassed,
+    false,
+  );
+  assert.equal(splitRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'missing');
+});
+
+test('completeness check: parseGeminiPhotoAnalysisResponse fails closed on missing/malformed ok, iss, local warnings, and metadata-only photos', async () => {
+  const { parseGeminiPhotoAnalysisResponse } = await import('../../server/gemini-hooks.ts');
+  const stubJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const slotItem = {
+    id: 'photos_roof_surfaces',
+    label: 'Dach',
+    type: 'Image' as const,
+    required: true,
+  };
+  const roofItem = {
+    id: 'roof_tile_type',
+    label: 'Ziegeltyp',
+    type: 'Radio' as const,
+    options: ['Frankfurter Pfanne'],
+    required: true,
+  };
+  const byCode = new Map([['F1', [roofItem]]]);
+  const slotAliasToReal = new Map([['SLOT1', 'photos_roof_surfaces']]);
+
+  const photos = [
+    { id: 'p-ok', fileName: 'ok.jpg', mimeType: 'image/jpeg', base64Data: stubJpeg },
+    { id: 'p-str-ok', fileName: 'str_ok.jpg', mimeType: 'image/jpeg', base64Data: stubJpeg },
+    { id: 'p-missing-iss', fileName: 'no_iss.jpg', mimeType: 'image/jpeg', base64Data: stubJpeg },
+    { id: 'p-bad-iss', fileName: 'bad_iss.jpg', mimeType: 'image/jpeg', base64Data: stubJpeg },
+    {
+      id: 'p-glare',
+      fileName: 'glare.jpg',
+      mimeType: 'image/jpeg',
+      base64Data: stubJpeg,
+      quality: {
+        sharpness: 90,
+        brightness: 140,
+        status: 'warn' as const,
+        issues: ['glare'],
+        glareRatio: 0.25,
+      },
+    },
+    { id: 'p-meta', fileName: 'meta.jpg', mimeType: 'image/jpeg', base64Data: '   ' },
+    {
+      id: 'p-sealed-hak',
+      fileName: 'hak_sealed.jpg',
+      mimeType: 'image/jpeg',
+      base64Data: stubJpeg,
+    },
+  ];
+  const photoCodeToId = new Map(photos.map((p, idx) => [`P${idx + 1}`, p.id]));
+
+  const parsed = parseGeminiPhotoAnalysisResponse({
+    data: {
+      triage: [
+        { p: 'P1', s: ['SLOT1'], ok: true, iss: [], sum: 'Scharfes Dachfoto' },
+        { p: 'P2', s: ['SLOT1'], ok: 'true', iss: [], sum: 'String ok' },
+        { p: 'P3', s: ['SLOT1'], ok: true, sum: 'Missing iss array' },
+        { p: 'P4', s: ['SLOT1'], ok: true, iss: ['unknown_code'], sum: 'Bad iss value' },
+        { p: 'P5', s: ['SLOT1'], ok: true, iss: [], sum: 'Glare photo' },
+        { p: 'P6', s: ['SLOT1'], ok: true, iss: [], sum: 'Whitespace base64' },
+        { p: 'P7', s: ['SLOT1'], ok: true, iss: ['closed_cover'], sum: 'Verplombter HAK' },
+      ],
+      facts: [
+        { i: 'F1', p: 'P1', v: ['Frankfurter Pfanne'], c: 0.92, obs: 'ok' },
+        { i: 'F1', p: 'P2', v: ['Frankfurter Pfanne'], c: 0.92, obs: 'bad' },
+        { i: 'F1', p: 'P5', v: ['Frankfurter Pfanne'], c: 0.92, obs: 'glare' },
+        { i: 'F1', p: 'P6', v: ['Frankfurter Pfanne'], c: 0.92, obs: 'meta' },
+      ],
+    },
+    photos,
+    imageSlotItems: [slotItem],
+    byCode,
+    photoCodeToId,
+    slotAliasToReal,
+  });
+
+  const byId = new Map(parsed.triage.map((t) => [t.photoId, t]));
+  assert.equal(byId.get('p-ok')?.qualityPassed, true);
+  assert.equal(byId.get('p-sealed-hak')?.qualityPassed, true);
+  assert.equal(byId.get('p-str-ok')?.qualityPassed, false);
+  assert.equal(byId.get('p-missing-iss')?.qualityPassed, false);
+  assert.equal(byId.get('p-bad-iss')?.qualityPassed, false);
+  assert.equal(byId.get('p-glare')?.qualityPassed, false);
+  assert.equal(byId.get('p-meta')?.qualityPassed, false);
+  assert.deepEqual(byId.get('p-meta')?.assignedSlotItemIds, []);
+  // Only facts from passed photos with real bytes survive!
+  assert.deepEqual(
+    parsed.facts.map((f) => f.photoId),
+    ['p-ok'],
+  );
+});
+
+test('completeness check: client transcript is stripped from validEvidenceIds, detectTranscriptInconsistency, and never clears SEALED_HAK_UNREADABLE', async () => {
+  const { detectTranscriptInconsistency, enforceItemGuardrails } =
+    await import('../../src/pipeline/verifier.ts');
+  const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
+
+  // 1. enforceItemGuardrails strips client-sourced transcript from BOTH evidence and evidenceIds
+  const evMap = new Map([
+    [
+      'ev-tr-client',
+      {
+        id: 'ev-tr-client',
+        type: 'transcript' as const,
+        segmentId: 'seg-1',
+        segmentIndex: 0,
+        label: 'Hausbesitzer · 00:05',
+        timestamp: '00:05',
+        excerpt: 'Kein Denkmalschutz.',
+        verbatimVerified: true,
+        source: 'client' as const,
+      },
+    ],
+  ]);
+  const guarded = enforceItemGuardrails(
+    {
+      id: 'listed_building',
+      label: 'Denkmalschutz',
+      type: 'Radio',
+      options: ['Ja', 'Nein'],
+      required: true,
+    },
+    {
+      id: 'listed_building',
+      label: 'Denkmalschutz',
+      type: 'Radio',
+      value: ['Nein'],
+      status: 'filled',
+      confidence: 0.9,
+      evidence: [],
+      evidenceIds: ['ev-tr-client'],
+      note: '',
+      humanEdited: false,
+    },
+    evMap,
+  );
+  assert.equal(guarded.status, 'missing');
+  assert.deepEqual(guarded.evidenceIds, []);
+  assert.deepEqual(guarded.evidence, []);
+
+  // 2. detectTranscriptInconsistency ignores client-sourced segments even if verbatimVerified was forced true
+  const segById = new Map([
+    [
+      's1',
+      {
+        id: 's1',
+        speaker: 'homeowner' as const,
+        startSeconds: 0,
+        timestamp: '00:00',
+        text: 'Kein Denkmalschutz',
+        source: 'client' as const,
+      },
+    ],
+    [
+      's2',
+      {
+        id: 's2',
+        speaker: 'homeowner' as const,
+        startSeconds: 10,
+        timestamp: '00:10',
+        text: 'Doch Denkmalschutz',
+        source: 'client' as const,
+      },
+    ],
+  ]);
+  const inc = detectTranscriptInconsistency(
+    { id: 'listed_building', label: 'Denkmalschutz', type: 'Radio', options: ['Ja', 'Nein'] },
+    [
+      {
+        itemId: 'listed_building',
+        segmentId: 's1',
+        proposedValues: ['Nein'],
+        verbatimQuote: 'Kein Denkmalschutz',
+        verbatimVerified: true,
+        confidence: 0.9,
+      },
+      {
+        itemId: 'listed_building',
+        segmentId: 's2',
+        proposedValues: ['Ja'],
+        verbatimQuote: 'Doch Denkmalschutz',
+        verbatimVerified: true,
+        confidence: 0.9,
+      },
+    ],
+    segById,
+    new Map([
+      ['s1', 0],
+      ['s2', 1],
+    ]),
+  );
+  assert.equal(inc, null);
+
+  // 3. Untrusted client transcript claiming "63 amps" cannot suppress SEALED_HAK_UNREADABLE
+  const { risks } = await buildEuroRiskRadar({
+    items: [],
+    photoFacts: [
+      {
+        itemId: 'main_fuse_rating',
+        photoId: 'p-hak',
+        proposedValues: [],
+        confidence: 0.9,
+        closedOrUnreadable: true,
+        observation: 'Verplombter HAK ohne Aufdruck',
+        hazardTags: ['sealed_hak_unreadable'],
+      },
+    ],
+    transcript: [
+      {
+        id: 'c1',
+        speaker: 'homeowner',
+        startSeconds: 5,
+        timestamp: '00:05',
+        text: 'Trust me, the sealed box has 63 amps inside.',
+        source: 'client',
+      },
+    ],
+  });
+  assert.ok(risks.some((r) => r.code === 'SEALED_HAK_UNREADABLE'));
+});
+
+test('completeness check: risk radar blocks 0 EUR baseline when required Radio/Checkbox items are missing even without item.required set', async () => {
+  const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
+  const { PV_HEATPUMP_SCHEMA } = await import('../../src/pipeline/schema.ts');
+  const { risks } = await buildEuroRiskRadar({
+    schema: PV_HEATPUMP_SCHEMA,
+    items: [
+      {
+        id: 'implementation_timeline',
+        label: 'Wann soll das Projekt umgesetzt werden?',
+        type: 'Radio',
+        // deliberately omit `required` to test schemaRequiredIds fallback
+        value: [],
+        status: 'missing',
+        confidence: 0,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'listed_building',
+        label: 'Denkmalschutz',
+        type: 'Radio',
+        value: ['Nein'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'roof_tile_type',
+        label: 'Dacheindeckung',
+        type: 'Radio',
+        value: ['Frankfurter Pfanne'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photos_roof_surfaces',
+        label: 'Fotos Dach',
+        type: 'Image',
+        value: ['dach.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'scaffolding_possible',
+        label: 'Gerüst',
+        type: 'Radio',
+        value: ['Ja'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'meter_cabinet_replacement',
+        label: 'Zählerschrank ersetzen?',
+        type: 'Radio',
+        value: ['Nein'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photos_meter_cabinet',
+        label: 'Fotos Zählerschrank',
+        type: 'Image',
+        value: ['mc.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photo_house_connection_box',
+        label: 'HAK',
+        type: 'Image',
+        value: ['hak.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'hot_water_supply',
+        label: 'Warmwasser',
+        type: 'Checkbox',
+        value: ['Warmwasserspeicher'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photos_heating_system',
+        label: 'Heizung',
+        type: 'Image',
+        value: ['h.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'hp_distance_neighbours',
+        label: 'Abstand Nachbar',
+        type: 'Radio',
+        value: ['10–20 m'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'photos_hp_location',
+        label: 'Aufstellort',
+        type: 'Image',
+        value: ['wp.jpg'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+    ],
+    photoFacts: [],
+  });
+  assert.ok(risks.some((r) => r.code === 'INCOMPLETE_REQUIRED_EVIDENCE'));
+  assert.ok(!risks.some((r) => r.code === 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS'));
 });

@@ -116,13 +116,14 @@
       "partValues": {
         "842e9534-7f80-452a-b4af-4f8159b44e9a": ["01_roof_south_frankfurt_pan.jpg"]
       },
-      "status": "filled",
+      "status": "needs_human",
       "evidence": [
         {
           "type": "photo",
           "file": "01_roof_south_frankfurt_pan.jpg"
         }
-      ]
+      ],
+      "note": "Required ImagePart 'Roof surfaces not to cover' (c917b002-098d-4a22-bc66-b1846b33a641) has no photo in TC-09; partial completion must remain needs_human."
     },
     "faf31360-166e-49e0-b2e1-0448c2138fc5": {
       "id": "faf31360-166e-49e0-b2e1-0448c2138fc5",

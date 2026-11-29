@@ -146,6 +146,147 @@ function buildDedupedCatalog(items: ChecklistItemSchema[]): {
   return { entries: Array.from(bySignature.values()), byCode };
 }
 
+function hasPhotoBytes(p: InputPhoto): boolean {
+  return typeof p.base64Data === 'string' && p.base64Data.trim().length > 0;
+}
+
+/**
+ * Pure fail-closed parser for Gemini multimodal photo triage & facts responses.
+ * Exported for unit-testing every fail-closed branch without live network calls.
+ */
+export function parseGeminiPhotoAnalysisResponse(params: {
+  data: { triage?: unknown[]; facts?: unknown[] } | null | undefined;
+  photos: InputPhoto[];
+  imageSlotItems: ChecklistItemSchema[];
+  byCode: Map<string, ChecklistItemSchema[]>;
+  photoCodeToId: Map<string, string>;
+  slotAliasToReal: Map<string, string>;
+}): { triage: PhotoTriageItem[]; facts: PhotoFactObservation[] } {
+  const { data, photos, imageSlotItems, byCode, photoCodeToId, slotAliasToReal } = params;
+  const triageRows = unwrapArray<Record<string, unknown>>(data, 'triage');
+  const photoIdToCode = new Map<string, string>();
+  for (const [code, id] of photoCodeToId.entries()) {
+    photoIdToCode.set(id, code);
+  }
+
+  const triage: PhotoTriageItem[] = photos.map((p) => {
+    const pCode = photoIdToCode.get(p.id);
+    const hasBytes = hasPhotoBytes(p);
+    const found = hasBytes
+      ? triageRows.find(
+          (r) =>
+            r &&
+            typeof r === 'object' &&
+            ((pCode !== undefined && (r.p ?? r.photo ?? r.photoId) === pCode) ||
+              r.photoId === p.id),
+        )
+      : undefined;
+
+    const rawSlotVal = found?.s ?? found?.slots ?? found?.assignedSlotItemIds;
+    const rawSlots = Array.isArray(rawSlotVal) ? rawSlotVal.map(String) : [];
+    const mappedSlots = hasBytes
+      ? rawSlots
+          .map((code) => slotAliasToReal.get(code) ?? code)
+          .filter((id) => imageSlotItems.some((s) => s.id === id))
+      : [];
+
+    const reportedIssues = (p.quality?.issues ?? []).map((x) => x.toLowerCase());
+    const localBlur = Boolean(
+      (p.quality && p.quality.sharpness < 35) || reportedIssues.includes('blurry'),
+    );
+    const localDark = Boolean(
+      (p.quality && p.quality.brightness < 45) || reportedIssues.includes('too_dark'),
+    );
+    const localObstructed = Boolean(
+      (p.quality?.glareRatio !== undefined && p.quality.glareRatio > 0.18) ||
+      reportedIssues.some((i) => i === 'glare' || i === 'low_resolution' || i === 'obstructed'),
+    );
+    const localWarn = Boolean(
+      p.quality?.status === 'warn' || reportedIssues.length > 0 || localObstructed,
+    );
+
+    const rawIssVal = found?.iss !== undefined ? found.iss : found?.qualityIssues;
+    // Fail closed: require an explicit, valid array of known issue codes (never accept missing/malformed fields).
+    const hasValidIssuesField =
+      Array.isArray(rawIssVal) &&
+      rawIssVal.every((x) => typeof x === 'string' && VALID_ISSUES.has(x as 'blurry'));
+    const issues = new Set<'blurry' | 'too_dark' | 'closed_cover' | 'obstructed'>();
+    if (Array.isArray(rawIssVal)) {
+      for (const x of rawIssVal) {
+        if (typeof x === 'string' && VALID_ISSUES.has(x as 'blurry')) {
+          issues.add(x as 'blurry');
+        }
+      }
+    }
+    if (localBlur) issues.add('blurry');
+    if (localDark) issues.add('too_dark');
+    if ((!hasBytes || localWarn) && !issues.has('blurry') && !issues.has('too_dark')) {
+      issues.add('obstructed');
+    }
+
+    // Fail closed: require image bytes, a matching triage row, strict boolean ok === true,
+    // a valid issues array, and zero local quality warnings.
+    const rawOk = found?.ok !== undefined ? found.ok : found?.qualityPassed;
+    const modelOk = hasBytes && found !== undefined && rawOk === true && hasValidIssuesField;
+    const qualityPassed =
+      modelOk &&
+      !localBlur &&
+      !localDark &&
+      !localWarn &&
+      !issues.has('blurry') &&
+      !issues.has('too_dark');
+
+    const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
+
+    return {
+      photoId: p.id,
+      fileName: p.fileName,
+      assignedSlotItemIds: mappedSlots,
+      qualityPassed,
+      qualityIssues: Array.from(issues),
+      // Never echo caller-controlled file names into evidence summaries (Aikido retest #2, PR #38).
+      summary: !hasBytes
+        ? 'Metadaten-Foto ohne Bilddaten — abgelehnt.'
+        : String(found?.sum || found?.summary || 'Geprüfte Aufnahme'),
+      ...(focusBox2d ? { focusBox2d } : {}),
+    };
+  });
+
+  const passedPhotoIds = new Set(triage.filter((t) => t.qualityPassed).map((t) => t.photoId));
+  const bytesPhotoIds = new Set(photos.filter(hasPhotoBytes).map((p) => p.id));
+
+  const factRows = unwrapArray<Record<string, unknown>>(data, 'facts');
+  const facts: PhotoFactObservation[] = [];
+  for (const r of factRows) {
+    if (!r || typeof r !== 'object') continue;
+    const matchedItems = byCode.get(String(r.i ?? r.item ?? r.itemId ?? ''));
+    const realPhotoId = photoCodeToId.get(String(r.p ?? r.photo ?? r.photoId ?? ''));
+    if (!matchedItems || !realPhotoId || !bytesPhotoIds.has(realPhotoId)) continue;
+    const vals = normalizeProposedValues(r.v ?? r.proposedValues);
+    const closed = Boolean(r.closed ?? r.closedOrUnreadable);
+    if (!passedPhotoIds.has(realPhotoId) && !(closed && vals.length === 0)) continue;
+    const box = sanitizeBox2d(r.box ?? r.box_2d);
+    const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
+    const conf = clampConfidence(r.c ?? r.confidence, 0.88);
+    const obs = String(r.obs ?? r.observation ?? '');
+
+    for (const itemObj of matchedItems) {
+      facts.push({
+        itemId: itemObj.id,
+        photoId: realPhotoId,
+        proposedValues: vals,
+        confidence: conf,
+        box_2d: box,
+        observation: obs,
+        closedOrUnreadable: closed,
+        hazardTags: haz,
+      });
+    }
+  }
+
+  return { triage, facts };
+}
+
 /**
  * Short-alias mapping (`P1..Pn`, `SLOT1..Sm`, `F1..Fk`, `S1..Sl`) + deduplicated question catalog +
  * `thinkingLevel: 'MINIMAL'` + `MEDIA_RESOLUTION_MEDIUM` single-upload multimodal pass.
@@ -178,14 +319,27 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
       const { entries, byCode } = buildDedupedCatalog(visualItems);
 
       const parts: GeminiInlinePart[] = [];
-      photos.forEach((p, idx) => {
-        const pCode = `P${idx + 1}`;
+      let liveIdx = 0;
+      for (const p of photos) {
+        if (!hasPhotoBytes(p)) continue;
+        const pCode = `P${++liveIdx}`;
         photoCodeToId.set(pCode, p.id);
         parts.push({ text: `PHOTO="${pCode}"` });
-        if (p.base64Data) {
-          parts.push({ inlineData: { mimeType: p.mimeType, data: p.base64Data } });
-        }
-      });
+        parts.push({ inlineData: { mimeType: p.mimeType, data: p.base64Data! } });
+      }
+
+      // Metadata-only photos are never sent to Gemini and always fail closed.
+      if (liveIdx === 0) {
+        const parsed = parseGeminiPhotoAnalysisResponse({
+          data: { triage: [], facts: [] },
+          photos,
+          imageSlotItems,
+          byCode,
+          photoCodeToId,
+          slotAliasToReal,
+        });
+        return { ...parsed, modelUsed: 'skipped-no-image-bytes' };
+      }
 
       const slotCatalog = imageSlotItems.map((s, idx) => {
         const sCode = `SLOT${idx + 1}`;
@@ -226,119 +380,14 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         useCache,
       });
 
-      const triageRows = unwrapArray<{
-        p?: string;
-        photo?: string;
-        photoId?: string;
-        s?: unknown;
-        slots?: unknown;
-        assignedSlotItemIds?: unknown;
-        ok?: boolean;
-        qualityPassed?: boolean;
-        iss?: unknown;
-        qualityIssues?: unknown;
-        sum?: string;
-        summary?: string;
-        box?: unknown;
-        box_2d?: unknown;
-      }>(data, 'triage');
-
-      const triage: PhotoTriageItem[] = photos.map((p, idx) => {
-        const pCode = `P${idx + 1}`;
-        const found = triageRows.find(
-          (r) => (r.p ?? r.photo ?? r.photoId) === pCode || r.photoId === p.id,
-        );
-        const rawSlotVal = found?.s ?? found?.slots ?? found?.assignedSlotItemIds;
-        const rawSlots = Array.isArray(rawSlotVal) ? rawSlotVal.map(String) : [];
-        const mappedSlots = rawSlots
-          .map((code) => slotAliasToReal.get(code) ?? code)
-          .filter((id) => imageSlotItems.some((s) => s.id === id));
-
-        const localBlur = Boolean(p.quality && p.quality.sharpness < 35);
-        const localDark = Boolean(p.quality && p.quality.brightness < 45);
-        const rawIssVal = found?.iss !== undefined ? found.iss : found?.qualityIssues;
-        const hasValidIssuesField =
-          rawIssVal === undefined ||
-          (Array.isArray(rawIssVal) &&
-            rawIssVal.every((x) => typeof x === 'string' && VALID_ISSUES.has(x as 'blurry')));
-        const issues = new Set<'blurry' | 'too_dark' | 'closed_cover' | 'obstructed'>();
-        if (Array.isArray(rawIssVal)) {
-          for (const x of rawIssVal) {
-            if (typeof x === 'string' && VALID_ISSUES.has(x as 'blurry')) {
-              issues.add(x as 'blurry');
-            }
-          }
-        }
-        if (localBlur) issues.add('blurry');
-        if (localDark) issues.add('too_dark');
-
-        // Fail closed: require image bytes, a matching triage row, strict boolean ok === true,
-        // and a valid issues array (never treat missing/malformed fields as passed).
-        const rawOk = found?.ok !== undefined ? found.ok : found?.qualityPassed;
-        const modelOk =
-          Boolean(p.base64Data) && found !== undefined && rawOk === true && hasValidIssuesField;
-        const qualityPassed =
-          modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
-
-        const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
-
-        return {
-          photoId: p.id,
-          fileName: p.fileName,
-          assignedSlotItemIds: mappedSlots,
-          qualityPassed,
-          qualityIssues: Array.from(issues),
-          summary: String(found?.sum || found?.summary || 'Geprüfte Aufnahme'),
-          ...(focusBox2d ? { focusBox2d } : {}),
-        };
+      const { triage, facts } = parseGeminiPhotoAnalysisResponse({
+        data,
+        photos,
+        imageSlotItems,
+        byCode,
+        photoCodeToId,
+        slotAliasToReal,
       });
-
-      const factRows = unwrapArray<{
-        i?: string;
-        item?: string;
-        itemId?: string;
-        p?: string;
-        photo?: string;
-        photoId?: string;
-        v?: unknown;
-        proposedValues?: unknown;
-        c?: unknown;
-        confidence?: unknown;
-        box?: unknown;
-        box_2d?: unknown;
-        obs?: unknown;
-        observation?: unknown;
-        closed?: unknown;
-        closedOrUnreadable?: unknown;
-        haz?: unknown;
-        hazardTags?: unknown;
-      }>(data, 'facts');
-
-      const facts: PhotoFactObservation[] = [];
-      for (const r of factRows) {
-        const matchedItems = byCode.get(String(r.i ?? r.item ?? r.itemId ?? ''));
-        const realPhotoId = photoCodeToId.get(String(r.p ?? r.photo ?? r.photoId ?? ''));
-        if (!matchedItems || !realPhotoId) continue;
-        const vals = normalizeProposedValues(r.v ?? r.proposedValues);
-        const box = sanitizeBox2d(r.box ?? r.box_2d);
-        const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
-        const conf = clampConfidence(r.c ?? r.confidence, 0.88);
-        const obs = String(r.obs ?? r.observation ?? '');
-        const closed = Boolean(r.closed ?? r.closedOrUnreadable);
-
-        for (const itemObj of matchedItems) {
-          facts.push({
-            itemId: itemObj.id,
-            photoId: realPhotoId,
-            proposedValues: vals,
-            confidence: conf,
-            box_2d: box,
-            observation: obs,
-            closedOrUnreadable: closed,
-            hazardTags: haz,
-          });
-        }
-      }
 
       return { triage, facts, modelUsed };
     },
@@ -347,6 +396,12 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
       transcript: InputTranscriptSegment[],
       items: ChecklistItemSchema[],
     ) {
+      // Untrusted caller-supplied client transcripts are never treated as verified visit evidence.
+      const trustedTranscript = transcript.filter((s) => s.source !== 'client');
+      if (trustedTranscript.length === 0) {
+        return { facts: [], modelUsed: 'skipped-client-transcript' };
+      }
+
       const targetItems = items.filter(
         (i) =>
           i.type !== 'Title' &&
@@ -357,7 +412,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
       const segCodeToId = new Map<string, string>();
       const { entries, byCode } = buildDedupedCatalog(targetItems);
 
-      const transcriptLines = transcript
+      const transcriptLines = trustedTranscript
         .map((s, idx) => {
           const sCode = `S${idx + 1}`;
           segCodeToId.set(sCode, s.id);
@@ -387,23 +442,11 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         useCache,
       });
 
-      const rows = unwrapArray<{
-        i?: string;
-        item?: string;
-        itemId?: string;
-        s?: string;
-        seg?: string;
-        segmentId?: string;
-        v?: unknown;
-        proposedValues?: unknown;
-        q?: unknown;
-        verbatimQuote?: unknown;
-        c?: unknown;
-        confidence?: unknown;
-      }>(data, 'facts');
+      const rows = unwrapArray<Record<string, unknown>>(data, 'facts');
 
       const facts: TranscriptFactObservation[] = [];
       for (const r of rows) {
+        if (!r || typeof r !== 'object') continue;
         const matchedItems = byCode.get(String(r.i ?? r.item ?? r.itemId ?? ''));
         const realSegId = segCodeToId.get(String(r.s ?? r.seg ?? r.segmentId ?? ''));
         if (!matchedItems || !realSegId) continue;
