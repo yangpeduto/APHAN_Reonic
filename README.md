@@ -98,7 +98,7 @@ We integrate **6 hackathon partner technologies** across the server pipeline, gu
 | **Tavily**                   | Live regulatory and technical norm search (`https://api.tavily.com/search`) with parallel lookup, in-flight deduplication, and 3.5 s timeout enriching Euro Risk Radar flags with current citations for `VDE-AR-N 4100`, `§ 14a EnWG`, `TRGS 519`, `TAB Niederspannung`, `VDI 4645`, and `TA Lärm / R290`.                                                                                                                                                                                                                            | [`server/partners/tavily.ts`](server/partners/tavily.ts), [`src/pipeline/risk-radar.ts`](src/pipeline/risk-radar.ts)                                                                                                                     |
 | **Vonage**                   | Outbound SMS follow-up requests (`https://rest.nexmo.com/sms/json`) asking the homeowner to supply a missing photo (e.g., HAK), paired with a 6-digit single-use 2FA verification flow (`verifyCustomerFollowUp2FA` using `crypto.timingSafeEqual`), strict `SMS_REDIRECT_TO` safety redirection, and automatic JPEG sharpness verification on uploaded follow-up photos (`/api/customer-request/upload`).                                                                                                                            | [`server/partners/vonage.ts`](server/partners/vonage.ts), [`server/index.ts`](server/index.ts)                                                                                                                                           |
 | **ClickHouse**               | Persisting site-visit telemetry (`reonic_visit_runs`, fire-and-forget so cloud wakeups never stall `/api/analyze`) and benchmark scorecards (`reonic_eval_runs`) in ClickHouse Cloud (`MergeTree`), plus live SQL aggregation analytics (`GET /api/analytics/summary`: totals, averages, conflict/risk rollups grouped by schema & mode).                                                                                                                                                                                             | [`server/partners/clickhouse.ts`](server/partners/clickhouse.ts), [`server/index.ts`](server/index.ts)                                                                                                                                   |
-| **Aikido**                   | Continuous SAST, secret, dependency and AI-code-analysis hardening throughout development: **Aikido repo scan on `team` after the final security fixes (29.11.2026, PRs #51 & #53): 0 Critical / 0 High / 0 Medium / 0 Low.** Starting point was 0/0/10/1 with 27 AI-analysis sub-findings; every finding was fixed in code and closed by Aikido retests (PRs #30–#42) — none ignored or manually resolved.                                                                                                                           | [`.github/workflows/check.yml`](.github/workflows/check.yml), [`server/security.ts`](server/security.ts)                                                                                                                                 |
+| **Aikido**                   | Continuous SAST, secret, dependency and AI-code-analysis hardening throughout development: **Aikido repo scan on `team` after the final security fixes (29.11.2026, PRs #51 & #53): 0 Critical / 0 High / 0 Medium / 0 Low.** Starting point was 0/0/10/1 with 27 AI-analysis sub-findings; every finding was fixed in code and closed by Aikido retests (PRs #30–#42) — nothing manually resolved; the 17 ignored groups are listed with reasons in [Aikido Security Report](#aikido-security-report).                               | [`.github/workflows/check.yml`](.github/workflows/check.yml), [`server/security.ts`](server/security.ts)                                                                                                                                 |
 
 ---
 
@@ -271,6 +271,39 @@ Implemented in [`server/security.ts`](server/security.ts), [`server/partners/von
   - The official Reonic challenge dataset (`data/reonic-challenge/`) is excluded from version control and CI-guarded.
   - Because covertly recording a two-party conversation in a private home without explicit consent violates **§ 201 StGB**, no recording starts before the consultant picks a mode on a per-visit consent sheet: **"Kunde ist einverstanden"** (the conversation is recorded and transcribed) or **"Nur eigene Notizen"** (everything spoken counts as the consultant's own note, never as a customer statement). The choice is stored with the visit and can be changed.
 
+### Aikido Security Report
+
+![Aikido repository view for APHAN_Reonic on branch team: 0 Critical, 0 High, 0 Medium, 0 Low open issues, 17 ignored](docs/screenshots/aikido-repo-scan-0000.jpg)
+
+Aikido repo scan on `team`, 29.11.2026 (after PRs #51, #53, #55): **0 Critical / 0 High / 0 Medium / 0 Low open**. Aikido counts 43 issues solved on 29.11.2026 alone, fixed in code and closed by rescans. **17 issue groups are marked _Ignored_.** For transparency, here is every one of them and how it got that status:
+
+**14 × AI Scans findings, set to _Ignored_ via the Aikido API on 28.11.2026 (~19:30 CET), each with a written exploitability justification stored in Aikido** (e.g. the dev servers bind to loopback only; no attacker-controlled input reaches `CLICKHOUSE_URL`):
+
+| Severity | Finding                                                                 | Location                                                  |
+| -------- | ----------------------------------------------------------------------- | --------------------------------------------------------- |
+| Medium   | Missing Authentication for Critical Function                            | `vite.config.ts`, `server/index.ts`                       |
+| Medium   | Unredacted Logging of Sensitive Data                                    | `.github/workflows/check.yml`                             |
+| Medium   | Improper Authentication                                                 | `server/partners/vonage.ts`                               |
+| Medium   | Uncontrolled Resource Consumption                                       | `server/video-ingest.ts`, `CameraViewfinderModal.tsx` + 1 |
+| Medium   | Exposure of Sensitive Information                                       | `server/index.ts`, `AphanFieldStudio.tsx` + 3             |
+| Low      | Business Logic Bypass                                                   | `AphanFieldStudio.tsx`, `src/pipeline/analyze.ts` + 2     |
+| Low      | Improper Input Validation                                               | `src/pipeline/client.ts`, `server/security.ts` + 6        |
+| Low      | Multi-Factor Authentication Bypass                                      | `server/partners/vonage.ts`                               |
+| Low      | Transcript facts are misattributed across distinct checklist fields     | `src/pipeline/analyze.ts`                                 |
+| Low      | Benchmark suite ignores fixture minimum-risk metadata                   | `src/pipeline/eval.ts`                                    |
+| No Risk  | Failed-photo hazard tags bypass the quality gate                        | `src/pipeline/risk-radar.ts`                              |
+| No Risk  | Benchmark silently ignores missing and type-mismatched checklist fields | `src/pipeline/eval.ts`                                    |
+| No Risk  | Untrusted visit content can steer the one-click conflict decision       | `AphanFieldStudio.tsx`                                    |
+| No Risk  | Server-Side Request Forgery (SSRF)                                      | `server/partners/clickhouse.ts`                           |
+
+**3 × SAST findings, auto-ignored by Aikido's own triage on 29.11.2026 (“Auto ignored … By Aikido”), not by us.** We re-checked them in an independent review: no user-controlled input reaches these sinks.
+
+| Severity | Finding                                                     | Location                                                |
+| -------- | ----------------------------------------------------------- | ------------------------------------------------------- |
+| High     | A timing attack might allow hackers to bruteforce passwords | `useContinuousVoiceCopilot.ts`, `RecordingPlayback.tsx` |
+| Low      | Potential file inclusion attack via reading file            | `server/video-ingest.ts`, `server/media.ts` + 5         |
+| Low      | HTTP request might enable SSRF attack                       | `demoPhotoPicker.tsx`                                   |
+
 ---
 
 ## 9. Known Limitations
@@ -288,7 +321,7 @@ Implemented in [`server/security.ts`](server/security.ts), [`server/partners/von
 ## 10. Built Before vs. at the Hackathon
 
 - **Built at the hackathon (Saturday, 28 November 2026 onwards):** The entire repository, git history, React/TypeScript frontend (`src/`), 5-stage schema-agnostic pipeline & 4-class deterministic verifier (`src/pipeline/`), Node.js API server, guided live-camera & video/audio intake & security layer (`server/`), 5 runtime partner integrations (`server/partners/`), 9-case synthetic test suite (`TC-01` to `TC-09` in `data/test-cases/`), and offline service-worker shell (`scripts/`) were created from scratch during the hackathon.
-- **Prepared before the hackathon:** Domain notes on DACH installer pain points, DIN/VDE/TRGS standards (`VDE-AR-N 4100`, `TRGS 519`, `VDI 4645`, `TA Lärm`), and competitor gap analysis (summarized in [`docs/RECHERCHE-USP.md`](docs/RECHERCHE-USP.md)). No pre-existing application or pipeline code was reused.
+- **Prepared before the hackathon:** Domain notes on DACH installer pain points, DIN/VDE/TRGS standards (`VDE-AR-N 4100`, `TRGS 519`, `VDI 4645`, `TA Lärm`), and competitor gap analysis. No pre-existing application or pipeline code was reused.
 - **Data provenance:** All 46 test-case photos in `data/test-cases/TC-*/photos/` were synthetically generated using Google DeepMind Gemini via [`data/test-cases/generate.mjs`](data/test-cases/generate.mjs). Reonic's official challenge dataset (`data/reonic-challenge/`) is used locally only and is never committed to the repository.
 
 ---
