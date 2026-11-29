@@ -807,6 +807,7 @@ export function useContinuousVoiceCopilot(params: {
           startSeconds: stitched.startSeconds,
           activeQuestion,
           speakerHint: soloNotes ? 'Berater (Solo-Notiz)' : undefined,
+          soloNotes,
         });
         if (!match) break;
 

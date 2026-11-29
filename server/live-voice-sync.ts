@@ -8,6 +8,7 @@ import { transcribeAudioBuffer, transcribeWavViaGradiumStt } from './partners/gr
 import { lookupNormViaTavily } from './partners/tavily.ts';
 import { formatSeconds } from './reonic-loader.ts';
 import {
+  answerAfterQuestionShowsSpeakerChange,
   detectDialogueRoleSignal,
   extractAcousticVoiceProfileFromWav,
   resolveTurnSpeaker,
@@ -56,6 +57,11 @@ export type LiveChecklistFieldPatch = {
   protectedHumanEdit?: boolean;
   photoStillRequired?: boolean;
   matchedActiveQuestion?: boolean;
+  /**
+   * The answer is only a proposal (client shows "Vorschlag", never ticks it): e.g. words right
+   * after a question in the same segment without a clear change of speaker.
+   */
+  hedged?: boolean;
 };
 
 export type LiveVoiceRiskPatch = {
@@ -490,6 +496,116 @@ function splitQuestionAndAnswerInSameSegment(text: string): {
     return { leadingQuestion: beforeQ, answerPart: '', pureQuestionOnly: true };
   }
   return { leadingQuestion: beforeQ, answerPart: afterQ, pureQuestionOnly: false };
+}
+
+/**
+ * One segment in which a question is asked ("Welche Anlagengröße ist gewünscht? Bei 1 Stunde.").
+ * The words after the asker's own question only answer it when another person clearly speaks
+ * (answer opener / homeowner phrase) or the recording is the consultant's own notes (`solo_notes`).
+ * `askedItemIds`: the active question and open items whose topic the question part names.
+ */
+type SelfAskedQuestionScope = {
+  questionPart: string;
+  answerPart: string;
+  answerFromOtherSpeaker: boolean;
+  askedItemIds: Set<string>;
+};
+
+const UNPUNCTUATED_W_QUESTION_RE =
+  /^(?:wie|was|wo|wann|welche[rsnm]?|wieviel|wie\s+viel)\b(?!\s+(?:gesagt|immer|schon\s+gesagt))/i;
+
+function itemTopicAskedIn(questionPart: string, label: string): boolean {
+  const topic = Array.from(new Set(extractTopicTokens(label)));
+  if (topic.length === 0) return false;
+  const utter = extractTopicTokens(questionPart);
+  const hits = topic.filter((t) => utter.some((u) => tokensOverlapStem(t, u))).length;
+  return hits >= Math.min(2, topic.length);
+}
+
+function analyzeSelfAskedQuestion(params: {
+  transcript: string;
+  items: LiveChecklistTarget[];
+  activeQuestion?: ActiveQuestionContext | null;
+  recordingMode?: VoiceRecordingMode;
+}): SelfAskedQuestionScope | null {
+  const text = params.transcript.trim();
+  const qa = splitQuestionAndAnswerInSameSegment(text);
+  let questionPart: string;
+  let answerPart: string;
+  if (qa.leadingQuestion && !qa.pureQuestionOnly) {
+    questionPart = qa.leadingQuestion;
+    answerPart = qa.answerPart;
+  } else if (
+    !text.includes('?') &&
+    params.activeQuestion &&
+    UNPUNCTUATED_W_QUESTION_RE.test(text) &&
+    detectDialogueRoleSignal(text) !== 'customer' &&
+    doesTextAskQuestion(text, params.activeQuestion)
+  ) {
+    // Unpunctuated W-question ("Welche Anlagengröße ist gewünscht bei 1 Stunde"): no answer part.
+    questionPart = text;
+    answerPart = '';
+  } else {
+    return null;
+  }
+
+  const askedItemIds = new Set<string>();
+  if (params.activeQuestion && doesTextAskQuestion(questionPart, params.activeQuestion)) {
+    askedItemIds.add(params.activeQuestion.itemId);
+  }
+  for (const item of params.items) {
+    if (item.status !== 'filled' && itemTopicAskedIn(questionPart, item.label)) {
+      askedItemIds.add(item.id);
+    }
+  }
+  const answerFromOtherSpeaker =
+    params.recordingMode === 'solo_notes'
+      ? Boolean(answerPart)
+      : answerAfterQuestionShowsSpeakerChange(answerPart);
+  return { questionPart, answerPart, answerFromOtherSpeaker, askedItemIds };
+}
+
+function normalizeForQuoteSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[„“”"‚‘’']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The asker goes on with their own sentence ("…gewünscht? Bei 1 Stunde."): never an answer. */
+const ASKER_CONTINUES_SENTENCE_RE =
+  /^(?:bei|beim|in|im|mit|für|pro|und|oder|aber|also|am|an|auf|zu|zum|zur|von|vom|nach|ab|bis|wie|weil|wenn|dass|sprich|das\s+heißt)\b/i;
+
+/**
+ * Verifier rule for a segment that contains a question: a quote from the question part is never
+ * evidence. An asked item takes a quote only from the answer part: as an answer when someone else
+ * clearly speaks (or `solo_notes`), as a proposal (`hedge`) for a bare value without a cue, and
+ * not at all when the asker just goes on talking.
+ */
+function judgeQuoteInSelfAskedScope(
+  scope: SelfAskedQuestionScope | null,
+  itemId: string,
+  quote: string,
+): 'allow' | 'hedge' | 'drop' {
+  if (!scope) return 'allow';
+  const normQuote = normalizeForQuoteSearch(quote);
+  if (!normQuote) return 'drop';
+  const inAnswer =
+    Boolean(scope.answerPart) && normalizeForQuoteSearch(scope.answerPart).includes(normQuote);
+  if (!inAnswer) {
+    // Inside the question, or reaching across the "?" into it.
+    if (scope.answerPart || normalizeForQuoteSearch(scope.questionPart).includes(normQuote)) {
+      return 'drop';
+    }
+  }
+  if (!scope.askedItemIds.has(itemId)) return 'allow';
+  if (!inAnswer) return 'drop';
+  if (scope.answerFromOtherSpeaker) return 'allow';
+  // Only a bare value ("Dreiundsechzig", "Zehn kWp") may be someone else answering without a cue.
+  const tail = scope.answerPart.replace(/^[\s,.;:!-]+/, '');
+  const tailWords = tail.split(/\s+/).filter(Boolean).length;
+  return ASKER_CONTINUES_SENTENCE_RE.test(tail) || tailWords > 4 ? 'drop' : 'hedge';
 }
 
 function matchAnswerToActiveQuestion(params: {
@@ -1342,6 +1458,13 @@ async function applyVerifiedCandidateExtraction(params: {
   const patches: LiveChecklistFieldPatch[] = [];
   const risks: LiveVoiceRiskPatch[] = [];
   const seenItemIds = new Set<string>();
+  // Question asked in this segment: the asker's own trailing words never answer it.
+  const selfAskedScope = analyzeSelfAskedQuestion({
+    transcript,
+    items: checklistItems,
+    activeQuestion,
+    recordingMode: params.recordingMode,
+  });
 
   for (const rawUpd of rawExtracted?.updates ?? []) {
     const itemId = String(rawUpd.itemId ?? '').trim();
@@ -1368,16 +1491,24 @@ async function applyVerifiedCandidateExtraction(params: {
     if (!proposedValue || !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)) {
       continue;
     }
+    const selfAskedVerdict = judgeQuoteInSelfAskedScope(selfAskedScope, itemId, quote);
+    if (selfAskedVerdict === 'drop') {
+      continue;
+    }
 
     seenItemIds.add(itemId);
     const matchedActiveQuestion = Boolean(activeQuestion && activeQuestion.itemId === target.id);
     const quoteRoleSignal = detectDialogueRoleSignal(quote);
+    // The answer to a question asked in this same segment came from the other person.
+    const answeredAfterInlineQuestion = Boolean(
+      selfAskedScope?.askedItemIds.has(itemId) && selfAskedScope.answerFromOtherSpeaker,
+    );
     const updateSpeakerLabel: ResolvedSpeakerLabel =
       params.recordingMode === 'solo_notes'
         ? 'Berater (Solo-Notiz)'
         : quoteRoleSignal === 'consultant'
           ? 'Berater (Solo-Notiz)'
-          : quoteRoleSignal === 'customer'
+          : quoteRoleSignal === 'customer' || answeredAfterInlineQuestion
             ? 'Kunde'
             : speakerLabel;
 
@@ -1491,6 +1622,7 @@ async function applyVerifiedCandidateExtraction(params: {
           .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
           .trim() || `Automatisch aus Live-Gespräch (${timestamp}) belegt: „${quote}“.`,
       matchedActiveQuestion,
+      ...(selfAskedVerdict === 'hedge' ? { hedged: true } : {}),
     });
   }
 
@@ -1522,7 +1654,7 @@ function advanceChecklistSnapshot(
   if (patches.length === 0) return items;
   return items.map((it) => {
     const p = patches.find((patch) => patch.itemId === it.id);
-    if (!p || it.humanEdited || p.protectedHumanEdit) return it;
+    if (!p || it.humanEdited || p.protectedHumanEdit || p.hedged) return it;
     if (p.photoStillRequired) {
       return { ...it, status: p.nextStatus };
     }
@@ -1757,6 +1889,7 @@ export async function processLiveVoiceTurn(params: {
           '6. `contradictsPhoto`: `true` NUR wenn `hasPhotoEvidence: true` ist UND die gesprochene Aussage dem vorhandenen `photoProposal`/`currentValue` inhaltlich widerspricht!',
           '7. `requiresHumanReview`: `true` bei Gefahren/Unsicherheit (Asbest/Wellplatten vor 1993 -> `hazard:"asbestos_roof"`, Schraubsicherungen/Holztafel/kein SLS -> `hazard:"old_meter_cabinet"`, 35A Hausanschluss -> `hazard:"main_fuse_35a"`, Wärmepumpe <3m vor Fenster/Lichtschacht/Grenze -> `hazard:"hp_distance_r290"`, oder unklare Kundenaussage). Sonst `hazard:"none"`.',
           '8. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Trägt ein Feld diesen Zeitstempel nahe am aktuellen Segment, hat der Berater die Frage gerade gestellt und abgehakt. Ordne auch kurze direkte Antworten (z.B. `"Ja, gerne"`, `"Nein, haben wir nicht"`, `"In 3 Wochen"`) diesem Feld zu, sofern `AKTUELLES_SEGMENT` wirklich eine Antwort enthält. Bei reinem Smalltalk NIEMALS ein Update erfinden.',
+          '9. FRAGE IST KEINE ANTWORT: Text vor dem `?` ist die Frage und NIE ein `verbatimQuote`. Hängt derselbe Sprecher an seine eigene Frage noch Wörter an (z.B. `"Welche Anlagengröße ist gewünscht? Bei 1 Stunde."`), ist das KEINE Antwort auf diese Frage: kein Update dafür. Nur wenn nach dem `?` klar eine andere Person antwortet (`"Ja, …"`, `"Nein, …"`, `"Bei uns …"`) oder im Modus `solo_notes` zählt der Teil nach dem `?` als Antwort.',
           'Antworte exakt als JSON: {"speaker":"Kunde","updates":[{"itemId":"...","proposedValue":"...","verbatimQuote":"...","contradictsPhoto":false,"requiresHumanReview":false,"hazard":"none","reason":"kurze deutsche Begründung"}]}',
         ].join('\n'),
         parts: [
@@ -2126,7 +2259,8 @@ export async function processLiveVoiceTurnBatch(params: {
       if (
         workingActiveQuestion &&
         verifiedTurn.patches.some(
-          (p) => p.itemId === workingActiveQuestion?.itemId && p.nextStatus === 'filled',
+          (p) =>
+            p.itemId === workingActiveQuestion?.itemId && p.nextStatus === 'filled' && !p.hedged,
         )
       ) {
         workingActiveQuestion = null;

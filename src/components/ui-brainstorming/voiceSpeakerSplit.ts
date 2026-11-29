@@ -457,6 +457,23 @@ export function detectDialogueRoleSignal(
   return 'neutral';
 }
 
+const ANSWER_OPENER_AFTER_QUESTION_RE =
+  /^(?:(?:äh+m?|ähm|hm+|also)[\s,]+)?(?:ja|jo|jawohl|jein|nein|nee|nö|genau|doch|stimmt|richtig|natürlich|klar|gerne|leider|auf\s+jeden\s+fall|auf\s+keinen\s+fall|ehrlich\s+gesagt|keine\s+ahnung)\b/i;
+
+/**
+ * Words that follow a question inside the same segment ("Welche Anlagengröße ist gewünscht? …"):
+ * do they clearly come from another person? Only an answer opener ("Ja, …", "Nein, …",
+ * "Genau, …") or an unmistakable homeowner phrase ("bei uns", "wir haben") counts. Anything else
+ * ("Bei 1 Stunde.") is the asking speaker still talking and never answers their own question.
+ */
+export function answerAfterQuestionShowsSpeakerChange(answerPart: string): boolean {
+  const trimmed = answerPart.replace(/^[\s,.;:!-]+/, '').trim();
+  if (!trimmed) return false;
+  const signal = detectDialogueRoleSignal(trimmed);
+  if (signal === 'consultant') return false;
+  return signal === 'customer' || ANSWER_OPENER_AFTER_QUESTION_RE.test(trimmed);
+}
+
 export function resolveTurnSpeaker(params: {
   visitId: string;
   text: string;

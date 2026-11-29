@@ -1,5 +1,6 @@
 import type { Status } from '../../domain.ts';
 import { isPhotoOnlyItem } from './nextQuestion.ts';
+import { answerAfterQuestionShowsSpeakerChange } from './voiceSpeakerSplit.ts';
 import {
   isDateQuestionItem,
   parseSpokenGermanDate,
@@ -799,6 +800,95 @@ function extractDeclarativeAnswerText(fullText: string): string {
   return trimmed;
 }
 
+const QUESTION_TOPIC_STOPWORDS = new Set([
+  'welche',
+  'welcher',
+  'welches',
+  'welchen',
+  'wie',
+  'was',
+  'wann',
+  'gibt',
+  'ist',
+  'sind',
+  'haben',
+  'ihre',
+  'ihr',
+  'ihren',
+  'ihrem',
+  'sie',
+  'der',
+  'die',
+  'das',
+  'den',
+  'dem',
+  'ein',
+  'eine',
+  'einen',
+  'für',
+  'mit',
+  'bei',
+  'von',
+  'vom',
+  'gewünscht',
+  'lautet',
+  'hoch',
+  'groß',
+  'viel',
+]);
+
+function questionTopicTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !QUESTION_TOPIC_STOPWORDS.has(t));
+}
+
+function textNamesQuestionTopic(text: string, item: ActiveQuestionTarget): boolean {
+  const topic = questionTopicTokens(`${item.questionText ?? ''} ${item.label}`);
+  const said = questionTopicTokens(text);
+  return topic.some((t) =>
+    said.some(
+      (w) =>
+        w === t ||
+        (w.length >= 4 && t.length >= 4 && (w.includes(t) || t.includes(w))) ||
+        (w.length >= 5 && t.length >= 5 && w.slice(0, 5) === t.slice(0, 5)),
+    ),
+  );
+}
+
+const UNPUNCTUATED_W_QUESTION_START_RE =
+  /^(?:wie|was|wo|wann|welche[rsnm]?|wieviel|wie\s+viel)\b(?!\s+(?:gesagt|immer|schon\s+gesagt))/i;
+
+/**
+ * The phrase just heard asks the displayed question and goes on without a clear change of
+ * speaker ("Welche Anlagengröße in kWh ist gewünscht? Bei 1 Stunde."): the asker's own trailing
+ * words never answer their question. An answer opener after the "?" ("Ja, 16.06.2006") counts as
+ * the other person; `solo_notes` are the consultant's own notes and always count.
+ */
+function isAskerTrailingOwnQuestion(
+  phrase: string,
+  item: ActiveQuestionTarget,
+  soloNotes: boolean,
+): boolean {
+  if (soloNotes) return false;
+  const text = phrase.replace(/\s+/g, ' ').trim();
+  if (!text) return false;
+  const lastQ = text.lastIndexOf('?');
+  if (lastQ >= 0) {
+    const questionPart = text.slice(0, lastQ + 1);
+    const tail = text.slice(lastQ + 1).trim();
+    if (!tail || !textNamesQuestionTopic(questionPart, item)) return false;
+    return !answerAfterQuestionShowsSpeakerChange(tail);
+  }
+  return (
+    UNPUNCTUATED_W_QUESTION_START_RE.test(text) &&
+    textNamesQuestionTopic(text, item) &&
+    !/\b(?:ja|nein|genau|wir\s+haben|bei\s+uns)\b/i.test(text)
+  );
+}
+
 const GERMAN_NUMBER_WORDS: Record<string, number> = {
   ein: 1,
   eine: 1,
@@ -1395,6 +1485,8 @@ export function tryInstantMatchActiveQuestion(params: {
   startSeconds: number;
   activeQuestion: ActiveQuestionTarget | null | undefined;
   speakerHint?: RollingSpeakerLabel;
+  /** Recording of the consultant's own notes: a question and its answer may be one phrase. */
+  soloNotes?: boolean;
 }): InstantQuestionMatchResult | null {
   const { activeQuestion } = params;
   if (!activeQuestion) return null;
@@ -1410,6 +1502,16 @@ export function tryInstantMatchActiveQuestion(params: {
   if (
     params.latestSliceText !== undefined &&
     isSilentOrNoiseTranscript(params.latestSliceText, { hasActiveContext: true })
+  ) {
+    return null;
+  }
+
+  if (
+    isAskerTrailingOwnQuestion(
+      params.latestSliceText ?? params.rollingWindowText,
+      activeQuestion,
+      Boolean(params.soloNotes),
+    )
   ) {
     return null;
   }
