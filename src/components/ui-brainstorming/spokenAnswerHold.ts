@@ -4,12 +4,14 @@ import {
   expandTradeAbbreviations,
   shouldHoldSpokenPatchForConfirmation,
 } from './spokenAnswerPolicy.ts';
+import { containsSpokenRetraction } from './spokenCorrection.ts';
 
 /**
  * Answer rule for spoken answers (decided by Sascha, 29.11.2026):
  * 1. A clear answer ticks the point off at once with its verbatim quote; the card moves on.
- * 2. A vague answer ("ich denke so 3 m") only becomes a proposal ("Vorschlag · OK offen"). The
- *    card still moves on, but the point is not `filled` until the consultant taps OK.
+ * 2. A vague answer ("ich denke so 3 m") or one taken back in the same breath ("Ja, nee, doch
+ *    nicht") only becomes a proposal ("Vorschlag · OK offen"). The card still moves on, but the
+ *    point is not `filled` until the consultant taps OK.
  * 3. Points where a wrong value is expensive ALWAYS wait for OK, even after a clear answer.
  * 4. Replacing an answer that is already recorded waits for OK as before (`vorher …`).
  *
@@ -219,7 +221,14 @@ export function decideSpokenAnswerHold(
     context?.segmentText ?? '',
     patch.verbatimQuote ?? patch.proposedValue,
   );
-  if (patch.hedged || isHedgedSpokenAnswer(answerText)) return 'hedged';
+  // "Ja, 16.06.2006. Ja, nee, doch nicht.": a self-correction anywhere in the statement.
+  if (
+    patch.hedged ||
+    isHedgedSpokenAnswer(answerText) ||
+    containsSpokenRetraction(context?.segmentText ?? answerText)
+  ) {
+    return 'hedged';
+  }
   if (requiresSpokenConfirmation(beforeItem)) return 'sensitive';
 
   return shouldHoldSpokenPatchForConfirmation(beforeItem, patch, context?.askAgainItemId)

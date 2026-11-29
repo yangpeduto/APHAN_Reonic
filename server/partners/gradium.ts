@@ -307,6 +307,105 @@ async function requestGradiumWords(
   });
 }
 
+/** One Gradium STT request whose WAV body is written while the person is still speaking. */
+export type GradiumWordStream = {
+  /** Appends raw PCM (format of the header given at open). */
+  write: (pcm: Uint8Array) => void;
+  /** Ends the body and waits for the words. */
+  finish: () => Promise<SttWord[]>;
+  /** Drops the request (the speech was too short, a hum, or the turn never came). */
+  abort: () => void;
+};
+
+/**
+ * Live answers: Gradium reads a request body while it arrives, so audio sent during speech is
+ * already transcribed when the person stops. Measured 29.11.2026 on a 3.4 s answer: 1.8 s from the
+ * end of the upload to the words with one WAV in one piece, 0.5 s when the same audio was written
+ * in real time. Shares the session limiter with every other Gradium call.
+ */
+export function openGradiumWordStream(opts: {
+  sampleRate: number;
+  language?: SttLanguage;
+  maxSeconds: number;
+}): GradiumWordStream {
+  const cfg = getServerConfig();
+  if (!cfg.gradiumKey) throw new Error('GRADIUM_NOT_CONFIGURED');
+  const apiKey = cfg.gradiumKey;
+
+  // Streaming WAV header: unknown length (Gradium and `parseWavPcm` accept 0xFFFFFFFF).
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(0xffffffff, 4);
+  header.write('WAVE', 8, 'latin1');
+  header.write('fmt ', 12, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(opts.sampleRate, 24);
+  header.writeUInt32LE(opts.sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(0xffffffff - 36, 40);
+
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  controller.enqueue(new Uint8Array(header));
+  let open = true;
+  const aborter = new AbortController();
+
+  const url = new URL('https://api.gradium.ai/api/speech/asr');
+  url.searchParams.set(
+    'json_config',
+    JSON.stringify({ language: opts.language ?? 'de', delay_in_frames: 16 }),
+  );
+  const timeoutMs = 12_000 + Math.round(opts.maxSeconds * 1000);
+  const words = gradiumSession(async () => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav', 'x-api-key': apiKey },
+      redirect: 'error',
+      signal: AbortSignal.any([aborter.signal, AbortSignal.timeout(timeoutMs)]),
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`Gradium STT HTTP ${res.status}`);
+    const parsed = parseGradiumAsrNdjson(text);
+    if (parsed.error) throw new Error(`Gradium STT stream error: ${parsed.error}`);
+    return parsed.words;
+  });
+  words.catch(() => {});
+
+  return {
+    write: (pcm) => {
+      if (open && pcm.byteLength > 0) controller.enqueue(pcm);
+    },
+    finish: () => {
+      if (open) {
+        open = false;
+        controller.close();
+      }
+      return words;
+    },
+    abort: () => {
+      if (open) {
+        open = false;
+        try {
+          controller.error(new Error('aborted'));
+        } catch {
+          // already closed
+        }
+      }
+      aborter.abort();
+    },
+  };
+}
+
 /**
  * Transcribes audio piece by piece in parallel and puts the words back on one time line.
  * `requestWords` returns words with times relative to its own piece. If one piece fails,

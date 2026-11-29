@@ -20,6 +20,8 @@ export type QueuedVoiceChunk = {
    * buffered chunk so a later offline-to-online sync still resolves the speaker as `Berater`.
    */
   recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
+  /** Speech-to-text stream opened during speech (`liveSttStreamer.ts`); a hint, never required. */
+  sttStreamId?: string;
 };
 
 const DB_NAME = 'aphan-voice-queue-v1';

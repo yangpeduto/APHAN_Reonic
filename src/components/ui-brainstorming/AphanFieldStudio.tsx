@@ -51,7 +51,11 @@ import {
   type LiveTurnServerResponse,
   type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
-import type { ActiveQuestionTarget, InstantQuestionMatchResult } from './liveRollingTranscript';
+import {
+  tryInstantMatchActiveQuestion,
+  type ActiveQuestionTarget,
+  type InstantQuestionMatchResult,
+} from './liveRollingTranscript';
 import {
   AppointmentsHome,
   DEFAULT_APPOINTMENT,
@@ -92,6 +96,10 @@ import {
   type SpokenAnswerHoldReason,
   type SpokenTickUndoEntry,
 } from './spokenAnswerHold';
+import { shapeSpokenAnswerPatch } from './spokenAnswerShape.ts';
+import { isDateQuestionItem } from './spokenDate.ts';
+import { isSpokenRetractionOnly } from './spokenCorrection.ts';
+import { markVoiceTiming } from './voiceTiming.ts';
 import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
@@ -178,6 +186,9 @@ type PerAppointmentVisitState = {
   activeEvidenceId?: string;
 };
 
+/** A self-correction this soon after a spoken tick turns that tick back into a proposal. */
+const SPOKEN_RETRACTION_WINDOW_MS = 15_000;
+
 function isCameraCapturableItem(item: BrainstormChecklistItem): boolean {
   if (isSignatureItem(item)) return false;
   return isPhotoChecklistItem(item);
@@ -257,6 +268,16 @@ export function AphanFieldStudio({
   const provisionalVoiceTicksRef = useRef<
     Map<string, { segmentId: string; source: 'instant' | 'early'; atMs: number }>
   >(new Map());
+  // Last spoken tick, so a self-correction right after it ("Ja, nee, doch nicht") turns it back
+  // into a proposal without waiting for the LLM.
+  const lastSpokenTickRef = useRef<{
+    visitId: string;
+    atMs: number;
+    undo: SpokenTickUndoEntry[];
+    proposals: PendingAnswer[];
+  } | null>(null);
+  // Statements recognised as such a correction (segment id → points turned back into proposals).
+  const retractionSegmentsRef = useRef<Map<string, Set<string>>>(new Map());
   const [askAgainItemId, setAskAgainItemId] = useState<string | null>(null);
   const [resigningItemId, setResigningItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
@@ -396,6 +417,8 @@ export function AphanFieldStudio({
   useEffect(() => {
     provisionalVoiceTicksRef.current.clear();
     undoneVoiceTicksRef.current.clear();
+    lastSpokenTickRef.current = null;
+    retractionSegmentsRef.current.clear();
     setInstantTickFeedback(null);
   }, [activeAppointment.id]);
 
@@ -487,7 +510,8 @@ export function AphanFieldStudio({
     if (!target || target.humanEdited) return false;
     if (isSignatureItem(target) || isStrictPhotoOnlySlot(target)) return false;
     const isReAsked = askAgainItemIdRef.current === target.id;
-    if (target.status !== 'missing' && !isReAsked) return false;
+    // Open points only: an existing answer is replaced through the confirmation proposal.
+    if (target.status !== 'missing' && !isReAsked && target.value.length > 0) return false;
     const recentlyUndone = undoneVoiceTicksRef.current.get(target.id);
     if (recentlyUndone && Date.now() - recentlyUndone.atMs < 20_000) return false;
     const holdReason = decideSpokenAnswerHold(target, match, {
@@ -589,6 +613,7 @@ export function AphanFieldStudio({
       setSelectedItemId(target.id);
       setActiveEvidenceId(evId);
     }
+    const undoEntry = buildSpokenTickUndoEntry(target, evId, match.proposedValue, risksRef.current);
     setInstantTickFeedback({
       visitId: targetVisitId,
       itemId: target.id,
@@ -597,9 +622,78 @@ export function AphanFieldStudio({
       timestamp: match.timestamp,
       kind: 'ticked',
       count: 1,
-      undo: [buildSpokenTickUndoEntry(target, evId, match.proposedValue, risksRef.current)],
+      undo: [undoEntry],
     });
+    lastSpokenTickRef.current = {
+      visitId: targetVisitId,
+      atMs: Date.now(),
+      undo: [undoEntry],
+      proposals: [
+        {
+          visitId: targetVisitId,
+          itemId: target.id,
+          question: formatConciseQuestion(target),
+          answer: short,
+          proposedValue: proposed,
+          transcriptProposal: proposed,
+          quote: match.verbatimQuote,
+          speakerLabel: match.speakerRole,
+          timestamp: match.timestamp,
+          evidenceId: evId,
+          holdReason: 'hedged',
+        },
+      ],
+    };
     return true;
+  }
+
+  /**
+   * A self-correction right after a spoken tick ("Ja, nee, doch nicht", "Moment, falsch"):
+   * the tick goes back to a dashed proposal at once, deterministic, before any LLM.
+   * Returns the points that were turned back.
+   */
+  function retractRecentSpokenTick(targetVisitId: string): Set<string> {
+    const last = lastSpokenTickRef.current;
+    lastSpokenTickRef.current = null;
+    if (
+      !last ||
+      last.visitId !== targetVisitId ||
+      targetVisitId !== activeAppointmentIdRef.current ||
+      Date.now() - last.atMs > SPOKEN_RETRACTION_WINDOW_MS
+    ) {
+      return new Set();
+    }
+    const result = undoSpokenTicks(itemsRef.current, risksRef.current, last.undo);
+    const undoneIds = new Set(result.undoneItemIds);
+    if (undoneIds.size === 0) return undoneIds;
+    itemsRef.current = result.items;
+    setItems(result.items);
+    setRisks(result.risks);
+    const atMs = Date.now();
+    for (const entry of last.undo) {
+      if (!undoneIds.has(entry.itemId)) continue;
+      provisionalVoiceTicksRef.current.delete(entry.itemId);
+      // The verification of the corrected statement must not tick the point again.
+      undoneVoiceTicksRef.current.set(entry.itemId, { atMs, value: entry.tickedValue });
+    }
+    const proposals = last.proposals
+      .filter((p) => undoneIds.has(p.itemId))
+      .map((p) => ({ ...p, holdReason: 'hedged' as const }));
+    queueSpokenProposals(targetVisitId, proposals);
+    const first = proposals[0];
+    const firstItem = first ? result.items.find((i) => i.id === first.itemId) : undefined;
+    if (first && firstItem) {
+      setInstantTickFeedback({
+        visitId: targetVisitId,
+        itemId: first.itemId,
+        evidenceId: first.evidenceId,
+        text: formatSpokenFeedbackText(firstItem.label, first.answer),
+        timestamp: first.timestamp,
+        kind: 'proposal',
+      });
+    }
+    markVoiceTiming('retracted', { itemIds: [...undoneIds] });
+    return undoneIds;
   }
 
   /**
@@ -638,9 +732,27 @@ export function AphanFieldStudio({
     }
     const silentCorrectionIds = new Set<string>();
     const undone = undoneVoiceTicksRef.current;
+
+    // A pure self-correction ("Ja, nee, doch nicht") turns the last tick back into a proposal
+    // and answers nothing itself: it must never tick the next question with its "Ja".
+    const isRetraction = isSpokenRetractionOnly(seg.text);
+    if (isRetraction && !retractionSegmentsRef.current.has(seg.id) && !options?.replay) {
+      retractionSegmentsRef.current.set(seg.id, retractRecentSpokenTick(targetVisitId));
+    }
+    // Date fields get one value ("16.06.2006"); a bare "Ja" to a W-question is no answer.
+    const itemsForShape = new Map(itemsRef.current.map((i) => [i.id, i]));
+    const shapedPatches = isRetraction
+      ? []
+      : incomingTurn.patches.flatMap((p) => {
+          const item = itemsForShape.get(p.itemId);
+          if (!item) return [p];
+          const shaped = shapeSpokenAnswerPatch(item, formatConciseQuestion(item), p);
+          return shaped ? [shaped] : [];
+        });
+
     const turn: LiveTurnServerResponse = {
       ...incomingTurn,
-      patches: incomingTurn.patches.filter((p) => {
+      patches: shapedPatches.filter((p) => {
         // "Rückgängig" on a spoken tick: the verification or a quick repeat of the same statement
         // must not tick the point again. A new, different answer is handled normally.
         const undoneTick = undone.get(p.itemId);
@@ -905,6 +1017,30 @@ export function AphanFieldStudio({
             count: tickedPatches.length,
             undo: undoEntries,
           });
+          lastSpokenTickRef.current = {
+            visitId: targetVisitId,
+            atMs: nowMs,
+            undo: undoEntries,
+            proposals: tickedPatches.flatMap((p) => {
+              const before = itemsBeforeTurn.get(p.itemId);
+              if (!before) return [];
+              return [
+                {
+                  visitId: targetVisitId,
+                  itemId: p.itemId,
+                  question: formatConciseQuestion(before),
+                  answer: expandTradeAbbreviations(p.shortValue || p.proposedValue),
+                  proposedValue: expandTradeAbbreviations(p.proposedValue),
+                  transcriptProposal: p.transcriptProposal,
+                  quote: p.verbatimQuote,
+                  speakerLabel: seg.speakerLabel,
+                  timestamp: seg.timestamp,
+                  evidenceId: `ev-${seg.id}-${p.itemId}`,
+                  holdReason: 'hedged' as const,
+                },
+              ];
+            }),
+          };
         }
       } else if (!isVerification && proposalPatches.length > 0) {
         const firstHeld = proposalPatches.find((p) => holdReasons.get(p.itemId) !== 'replace');
@@ -1034,8 +1170,48 @@ export function AphanFieldStudio({
       setDataSourceLabel(`Live · ${turn.detectedChecklist.label}`);
     }
 
+    // Once the next question is asked, a later "doch nicht" belongs to that question.
+    if (!isReplay && autoTickedItemIds.size === 0 && seg.text.includes('?')) {
+      lastSpokenTickRef.current = null;
+    }
+
     setBackendConnected(true);
     return appliedBadges;
+  }
+
+  /**
+   * The displayed question asks for a date and the transcript names a complete one, but the
+   * server's early phase found no answer (e.g. the question was not heard as asked, or the
+   * card's question was only read, not spoken): tick it right away from the verbatim transcript,
+   * the same way the in-speech matcher does in Chrome. The LLM verification may still correct it.
+   */
+  function tickDisplayedDateFromTranscript(
+    targetVisitId: string,
+    turn: LiveTurnServerResponse,
+    phase: LiveTurnServerResponse['phase'],
+  ) {
+    if (phase === 'final' || !turn.segment || turn.skipped) return;
+    if (targetVisitId !== activeAppointmentIdRef.current) return;
+    const seg = turn.segment;
+    if (isSpokenRetractionOnly(seg.text)) return;
+    const target = computeInstantQuestionTarget();
+    if (
+      !target ||
+      !isDateQuestionItem({ id: target.id, label: `${target.label} ${target.questionText ?? ''}` })
+    )
+      return;
+    if (turn.patches.some((p) => p.itemId === target.id)) return;
+    const match = tryInstantMatchActiveQuestion({
+      rollingWindowText: seg.text,
+      latestSliceText: seg.text,
+      questionScopedText: seg.text,
+      startSeconds: seg.startSeconds,
+      activeQuestion: target,
+      speakerHint: seg.speakerLabel === 'Kunde' ? 'Kunde' : undefined,
+    });
+    if (!match || match.itemId !== target.id) return;
+    markVoiceTiming('transcript_date_match', { itemId: target.id, value: match.proposedValue });
+    applyInstantQuestionMatch(targetVisitId, match, seg.id);
   }
 
   function buildVoiceChecklistSnapshot(): LiveVoiceChecklistSnapshot[] {
@@ -1069,11 +1245,87 @@ export function AphanFieldStudio({
     getInstantQuestionTarget: computeInstantQuestionTarget,
     onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
-    onTurnEvaluated: applyEvaluatedVoiceTurn,
+    onTurnEvaluated: (targetVisitId, turn, meta) => {
+      const labels = applyEvaluatedVoiceTurn(targetVisitId, turn, meta);
+      tickDisplayedDateFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
+      return labels;
+    },
+    onSpokenRetraction: (targetVisitId) => {
+      retractRecentSpokenTick(targetVisitId);
+    },
     onNotify: notify,
   });
 
   const recordingPlayer = useVisitRecordingPlayer(activeAppointment.id, voiceCopilot.recording);
+
+  // Latency harness (dev server only, never in the build): puts one open question on the card.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as Record<string, unknown>;
+    w.__aphanDev = {
+      askQuestion: (
+        label: string,
+        status: 'missing' | 'needs_human' = 'missing',
+        natural = false,
+      ): string | null => {
+        const needle = label.toLowerCase();
+        const existing = itemsRef.current.find((i) => i.label.toLowerCase().includes(needle));
+        const template = existing ?? itemsRef.current.find((i) => i.itemType === 'Freetext');
+        if (!template) return null;
+        const fresh: BrainstormChecklistItem = {
+          ...template,
+          id: existing?.id ?? `dev-${Date.now()}`,
+          label: existing?.label ?? label,
+          itemType: 'Freetext',
+          status,
+          value: [],
+          shortValue: '',
+          evidenceIds: [],
+          note: '',
+          humanEdited: false,
+          photoProposal: undefined,
+          transcriptProposal: undefined,
+          pendingAudioEvidenceAtSeconds: undefined,
+          pendingAudioEvidenceState: undefined,
+        };
+        const next = existing
+          ? itemsRef.current.map((i) => (i.id === existing.id ? fresh : i))
+          : [fresh, ...itemsRef.current];
+        if (natural) {
+          for (let k = 0; k < next.length; k++) {
+            const o = next[k]!;
+            if (
+              o.id !== fresh.id &&
+              o.status !== 'filled' &&
+              o.itemType !== 'Image' &&
+              o.itemType !== 'Signature'
+            )
+              next[k] = {
+                ...o,
+                status: 'filled',
+                value: o.value.length ? o.value : ['Test'],
+                shortValue: o.shortValue || 'Test',
+              };
+          }
+        }
+        itemsRef.current = next;
+        setItems(next);
+        if (!natural) {
+          askAgainItemIdRef.current = fresh.id;
+          setAskAgainItemId(fresh.id);
+        }
+        return fresh.id;
+      },
+      items: () =>
+        itemsRef.current.map((i) => ({
+          id: i.id,
+          label: i.label,
+          status: i.status,
+          value: i.value,
+        })),
+      pending: () => pendingAnswersRef.current,
+    };
+  }, []);
 
   // Add newly merged persisted fields to StudioVisitSnapshot (visitStateStore.ts), here, and in apply().
   const visitPersistence = useVisitPersistence({

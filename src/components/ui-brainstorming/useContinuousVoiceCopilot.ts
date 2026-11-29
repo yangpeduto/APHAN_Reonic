@@ -40,6 +40,13 @@ import {
   type InstantQuestionMatchResult,
   type RollingTranscriptEntry,
 } from './liveRollingTranscript.ts';
+import {
+  createLiveSttStreamer,
+  isLiveSttStreamingSwitchedOff,
+  type LiveSttStreamPost,
+} from './liveSttStreamer.ts';
+import { isSpokenRetractionOnly } from './spokenCorrection.ts';
+import { markVoiceTiming } from './voiceTiming.ts';
 
 const IDLE_BARS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
 
@@ -50,7 +57,10 @@ const ENVELOPE = [
 
 const TARGET_SAMPLE_RATE = 16_000;
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.35); // 350 ms pre-speech pad
-const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.36); // 360 ms zero-PCM pad so Gradium delay_in_frames=16 never clips final syllable
+// Zero-PCM pad so Gradium (delay_in_frames=16) hears the last syllable. The pause detector counts
+// a soft word end ("…sechs") as silence already; with 360 ms Gradium heard "16.06.20" instead of
+// "16.06.2006" (measured 29.11.), 100 ms more was enough, 300 ms more leaves margin. Costs ~0.05 s STT.
+const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.66);
 export const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.3); // allow crisp short answers ("Ja", "Nein", "63 Ampere")
 export const NATURAL_PAUSE_SILENCE_MS = 460; // cut briskly after ~0.46 s sentence pause
 export const BREATH_PAUSE_AFTER_SEC = 4.0; // after 4.0 s, cut on 300 ms breath pause
@@ -68,6 +78,8 @@ const RECORDER_STOP_TIMEOUT_MS = 1500;
 
 /** The live caption under the question card fades once nobody has spoken for this long. */
 const INTERIM_PREVIEW_IDLE_MS = 6000;
+/** An interim date ("16. Juni 2000" → "2006") ticks once it stood still this long. */
+const INSTANT_MATCH_SETTLE_MS = 400;
 
 type BrowserSpeechRecognitionEvent = {
   resultIndex: number;
@@ -180,6 +192,8 @@ export type LiveTurnServerResponse = {
     protectedHumanEdit?: boolean;
     photoStillRequired?: boolean;
     matchedActiveQuestion?: boolean;
+    /** Set on the client (`spokenAnswerShape.ts`) or by a newer server: the answer is vague. */
+    hedged?: boolean;
   }[];
   /** Two-phase turns: `early` (deterministic, before the LLM) and `final` (same segment id). */
   phase?: 'early' | 'final';
@@ -402,6 +416,22 @@ async function stitchPartsToWavBlob(blobs: Blob[]): Promise<Blob | null> {
   }
 }
 
+/** One piece of the speech-to-text stream; `false` = stream not usable (old server, busy, offline). */
+const postLiveSttPiece: LiveSttStreamPost = async (body) => {
+  try {
+    const res = await fetch('/api/voice-stt-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return false;
+    const out = (await res.json()) as { accepted?: boolean };
+    return out.accepted === true;
+  } catch {
+    return false;
+  }
+};
+
 function appendTrailingSilence(samples: Int16Array, padSamples = TAIL_PAD_SAMPLES): Int16Array {
   const padded = new Int16Array(samples.length + padSamples);
   padded.set(samples, 0);
@@ -471,6 +501,8 @@ export function useContinuousVoiceCopilot(params: {
     turn: LiveTurnServerResponse,
     meta?: LiveTurnPhaseMeta,
   ) => string[];
+  /** In-speech self-correction ("Ja, nee, doch nicht") right after an answer. */
+  onSpokenRetraction?: (visitId: string, text: string) => void;
   onNotify?: (message: string) => void;
 }) {
   const [isListening, setIsListening] = useState(false);
@@ -521,6 +553,7 @@ export function useContinuousVoiceCopilot(params: {
     text: string;
   }>({ visitId: '', questionId: null, text: '' });
   const interimPreviewTimerRef = useRef(0);
+  const settlingInstantMatchRef = useRef<{ key: string; timer: number } | null>(null);
 
   const recordingSummaryRef = useRef<VisitRecordingSummary>(recordingSummary);
   recordingSummaryRef.current = recordingSummary;
@@ -544,6 +577,7 @@ export function useContinuousVoiceCopilot(params: {
     flushReadyPauseUtterance: (() => void) | null;
     speechRecognition: BrowserSpeechRecognitionInstance | null;
     speechRestartTimer: number;
+    cancelSttStream: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
@@ -560,6 +594,7 @@ export function useContinuousVoiceCopilot(params: {
     flushReadyPauseUtterance: null,
     speechRecognition: null,
     speechRestartTimer: 0,
+    cancelSttStream: null,
   });
 
   const getCurrentTimelineSec = useCallback((): number => {
@@ -629,11 +664,79 @@ export function useContinuousVoiceCopilot(params: {
   }, []);
 
   /**
+   * Ticks the displayed question from an in-speech match (verbatim quote + recording timestamp).
+   * Returns the question now on the card, or `null` when nothing was ticked.
+   */
+  const commitInstantMatch = useCallback(
+    (opts: {
+      visitId: string;
+      questionId: string;
+      match: InstantQuestionMatchResult;
+      segmentId: string;
+      startSeconds: number;
+      recordingPartId: string | null;
+      offsetInPartSec: number;
+      isInterim: boolean;
+    }): ActiveQuestionTarget | null => {
+      const { match } = opts;
+      if (opts.visitId !== paramsRef.current.visitId) return null;
+      // A settled match fires later: the card must still show the same question.
+      const current = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+      if (!current || current.id !== opts.questionId) return null;
+
+      const dedupeKey = `${opts.visitId}::${match.itemId}`;
+      const normVal = match.proposedValue.trim().toLowerCase();
+      if (instantMatchedValuesRef.current.get(dedupeKey) === normVal) return null;
+      instantMatchedValuesRef.current.set(dedupeKey, normVal);
+
+      if (opts.recordingPartId) {
+        void saveRecordedSegmentLink({
+          segmentId: opts.segmentId,
+          visitId: opts.visitId,
+          partId: opts.recordingPartId,
+          startSeconds: opts.startSeconds,
+          offsetInPartSec: Math.max(0, opts.offsetInPartSec),
+        }).then(() => refreshVisitRecordingSummary(opts.visitId));
+      }
+
+      markVoiceTiming('instant_match', {
+        itemId: match.itemId,
+        value: match.proposedValue,
+        interim: opts.isInterim,
+      });
+      const ticked = paramsRef.current.onInstantQuestionMatched?.(
+        opts.visitId,
+        match,
+        opts.segmentId,
+      );
+      if (ticked !== false) setVisitBadge(opts.visitId, match.statusAnnouncement);
+
+      // A bare "Ja"/"Nein" for the just answered question must not bleed into the next one.
+      const nextFront = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+      questionScopedWindowRef.current = {
+        visitId: opts.visitId,
+        questionId: nextFront?.id ?? null,
+        text: '',
+      };
+      return nextFront;
+    },
+    [refreshVisitRecordingSummary, setVisitBadge],
+  );
+
+  const cancelSettlingInstantMatch = useCallback(() => {
+    const pending = settlingInstantMatchRef.current;
+    settlingInstantMatchRef.current = null;
+    if (pending) window.clearTimeout(pending.timer);
+  }, []);
+
+  /**
    * Progressive browser recognition slice (desktop Chromium, online only):
    * 1. Stitches overlapping interim/final results into the ongoing sentence (live caption).
    * 2. Runs `tryInstantMatchActiveQuestion` on the rolling window and ticks the displayed
    *    question at once, with verbatim quote + recording timestamp. The server turn for the
    *    same audio arrives later and verifies (and may correct) it.
+   * 3. A self-correction right after a tick ("Ja, nee, doch nicht") turns that tick back into a
+   *    proposal and answers nothing else.
    * Dictation holds and silence never reach this path.
    */
   const applyBrowserSpeechSlice = useCallback(
@@ -663,6 +766,18 @@ export function useContinuousVoiceCopilot(params: {
       if (stitched.ignored) return;
       speechShadowHistoryRef.current = stitched.history.slice(-12);
       showInterimPreview(slice.visitId, stitched.activeSentenceText);
+
+      if (isSpokenRetractionOnly(slice.text)) {
+        cancelSettlingInstantMatch();
+        paramsRef.current.onSpokenRetraction?.(slice.visitId, slice.text);
+        const front = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+        questionScopedWindowRef.current = {
+          visitId: slice.visitId,
+          questionId: front?.id ?? null,
+          text: '',
+        };
+        return;
+      }
 
       const soloNotes = paramsRef.current.getRecordingMode?.(slice.visitId) === 'solo_notes';
       // Up to 2 passes: one sentence may answer the displayed question and the one after it.
@@ -695,39 +810,37 @@ export function useContinuousVoiceCopilot(params: {
         });
         if (!match) break;
 
-        const dedupeKey = `${slice.visitId}::${match.itemId}`;
-        const normVal = match.proposedValue.trim().toLowerCase();
-        if (instantMatchedValuesRef.current.get(dedupeKey) === normVal) break;
-        instantMatchedValuesRef.current.set(dedupeKey, normVal);
-
-        if (slice.recordingPartId) {
-          void saveRecordedSegmentLink({
-            segmentId: stitched.segmentId,
-            visitId: slice.visitId,
-            partId: slice.recordingPartId,
-            startSeconds: stitched.startSeconds,
-            offsetInPartSec: Math.max(0, slice.offsetInPartSec),
-          }).then(() => refreshVisitRecordingSummary(slice.visitId));
-        }
-
-        const ticked = paramsRef.current.onInstantQuestionMatched?.(
-          slice.visitId,
-          match,
-          stitched.segmentId,
-        );
-        if (ticked !== false) setVisitBadge(slice.visitId, match.statusAnnouncement);
-
-        // A bare "Ja"/"Nein" for the just answered question must not bleed into the next one.
-        const nextFront = paramsRef.current.getInstantQuestionTarget?.() ?? null;
-        questionScopedWindowRef.current = {
+        const commitOpts = {
           visitId: slice.visitId,
-          questionId: nextFront?.id ?? null,
-          text: '',
+          questionId: activeQuestion.id,
+          match,
+          segmentId: stitched.segmentId,
+          startSeconds: stitched.startSeconds,
+          recordingPartId: slice.recordingPartId,
+          offsetInPartSec: slice.offsetInPartSec,
+          isInterim: slice.isInterim,
         };
+        if (match.settleBeforeTick && slice.isInterim) {
+          // "16. Juni 2000" may still become "2006": tick once the interim value stood still.
+          const key = `${slice.visitId}::${match.itemId}::${match.proposedValue}`;
+          if (settlingInstantMatchRef.current?.key === key) break;
+          cancelSettlingInstantMatch();
+          settlingInstantMatchRef.current = {
+            key,
+            timer: window.setTimeout(() => {
+              settlingInstantMatchRef.current = null;
+              commitInstantMatch(commitOpts);
+            }, INSTANT_MATCH_SETTLE_MS),
+          };
+          break;
+        }
+        cancelSettlingInstantMatch();
+
+        const nextFront = commitInstantMatch(commitOpts);
         if (!nextFront || nextFront.id === activeQuestion.id) break;
       }
     },
-    [refreshVisitRecordingSummary, setVisitBadge, showInterimPreview],
+    [cancelSettlingInstantMatch, commitInstantMatch, showInterimPreview],
   );
 
   const refreshOfflineCount = useCallback(async () => {
@@ -827,6 +940,9 @@ export function useContinuousVoiceCopilot(params: {
       overrideActiveQuestion?: ActiveQuestionContext | null;
       recordingMode?: VoiceRecordingMode;
       signal?: AbortSignal;
+      /** Chunk id for the opt-in latency marks (`voiceTiming.ts`). */
+      timingKey?: string;
+      sttStreamId?: string;
     }): Promise<LiveTurnServerResponse | null> => {
       const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
       const recentSegments =
@@ -861,14 +977,25 @@ export function useContinuousVoiceCopilot(params: {
           activeQuestion: activeQuestion ?? undefined,
           // Two-phase answer: deterministic ticks right after STT, LLM verification afterwards.
           stream: true,
+          // Speech-to-text already started during speech (server checks it is this exact audio).
+          ...(payload.sttStreamId ? { sttStreamId: payload.sttStreamId } : {}),
         }),
       });
 
       if (!res.ok) {
         throw new HttpTurnError(res.status);
       }
+      markVoiceTiming('http_headers', { chunkId: payload.timingKey });
 
       const applyTurn = async (data: LiveTurnServerResponse) => {
+        markVoiceTiming('line', {
+          chunkId: payload.timingKey,
+          phase: data.phase ?? 'single',
+          text: data.segment?.text ?? '',
+          skipped: Boolean(data.skipped),
+          speaker: data.segment?.speakerLabel,
+          patches: data.patches.map((p) => `${p.itemId}:${p.nextStatus}:${p.proposedValue}`),
+        });
         const entry = await applyEvaluatedTurnResult({
           targetVisitId: payload.targetVisitId,
           data,
@@ -877,6 +1004,7 @@ export function useContinuousVoiceCopilot(params: {
           recordingPartId: payload.recordingPartId,
           offsetInPartSec: payload.offsetInPartSec,
         });
+        markVoiceTiming('applied', { chunkId: payload.timingKey, phase: data.phase ?? 'single' });
         if (!entry) return;
         if (data.phase === 'final') {
           // Same segment: the transcript line stays, only new labels are added.
@@ -1002,6 +1130,13 @@ export function useContinuousVoiceCopilot(params: {
 
       for (const item of body.results ?? []) {
         const sourceChunk = chunkById.get(item.clientChunkId);
+        markVoiceTiming('line', {
+          chunkId: item.clientChunkId,
+          phase: 'batch',
+          text: item.turn.segment?.text ?? '',
+          skipped: Boolean(item.turn.skipped),
+          patches: item.turn.patches.map((p) => `${p.itemId}:${p.nextStatus}:${p.proposedValue}`),
+        });
         const entry = await applyEvaluatedTurnResult({
           targetVisitId: payload.targetVisitId,
           data: item.turn,
@@ -1068,6 +1203,7 @@ export function useContinuousVoiceCopilot(params: {
               }
 
               if (batch.length >= 2) {
+                markVoiceTiming('submit_batch', { chunkIds: batch.map((c) => c.id) });
                 const batchResults = await submitBatchTurnPayload({
                   targetVisitId: drainVisitId,
                   chunks: batch,
@@ -1103,6 +1239,7 @@ export function useContinuousVoiceCopilot(params: {
             }
 
             const nextChunk = pending[0];
+            markVoiceTiming('submit', { chunkId: nextChunk.id, queued: pending.length });
             const audioBase64 = await blobToBase64(nextChunk.wavBlob);
             const turnOut = await submitSingleTurnPayload({
               targetVisitId: nextChunk.visitId,
@@ -1116,6 +1253,8 @@ export function useContinuousVoiceCopilot(params: {
               overrideRecent: workingRecent,
               overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
               signal: abortCtrl.signal,
+              timingKey: nextChunk.id,
+              sttStreamId: nextChunk.sttStreamId,
             });
             if (turnOut && !turnOut.skipped && turnOut.segment) {
               workingChecklist = paramsRef.current.getChecklistSnapshot();
@@ -1255,6 +1394,8 @@ export function useContinuousVoiceCopilot(params: {
       startSeconds: number,
       capturedVisitId: string,
       recordingMeta?: { partId: string | null; offsetInPartSec: number },
+      timing?: { lastVoiceAtMs: number; sealedAtMs: number },
+      sttStreamId?: string,
     ) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
       const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
@@ -1274,9 +1415,18 @@ export function useContinuousVoiceCopilot(params: {
         recordingPartId: recordingMeta?.partId ?? undefined,
         offsetInPartSec: recordingMeta?.offsetInPartSec,
         recordingMode: paramsRef.current.getRecordingMode?.(capturedVisitId),
+        ...(sttStreamId ? { sttStreamId } : {}),
       };
 
+      markVoiceTiming('seal', {
+        chunkId: chunk.id,
+        lastVoiceAt: timing?.lastVoiceAtMs,
+        sealedAt: timing?.sealedAtMs,
+        audioMs: durationMs,
+        streamed: Boolean(sttStreamId),
+      });
       await enqueueVoiceChunk(chunk);
+      markVoiceTiming('enqueued', { chunkId: chunk.id });
       const pending = await listPendingVoiceChunks(capturedVisitId);
       if (paramsRef.current.visitId === capturedVisitId) {
         setQueuedOfflineCount(pending.length);
@@ -1319,6 +1469,7 @@ export function useContinuousVoiceCopilot(params: {
     (flushTail: boolean) => {
       const res = audioResourcesRef.current;
       stopBrowserSpeechRecognition();
+      cancelSettlingInstantMatch();
       window.clearTimeout(interimPreviewTimerRef.current);
       setInterimPreview('');
       if (flushTail && res.flushCurrentUtterance) {
@@ -1326,6 +1477,8 @@ export function useContinuousVoiceCopilot(params: {
       }
       res.flushCurrentUtterance = null;
       res.flushReadyPauseUtterance = null;
+      res.cancelSttStream?.();
+      res.cancelSttStream = null;
 
       if (res.rafId) {
         window.cancelAnimationFrame(res.rafId);
@@ -1421,7 +1574,7 @@ export function useContinuousVoiceCopilot(params: {
         }
       }
     },
-    [refreshVisitRecordingSummary, stopBrowserSpeechRecognition],
+    [cancelSettlingInstantMatch, refreshVisitRecordingSummary, stopBrowserSpeechRecognition],
   );
 
   // Offline: no cloud recognition; the original recording and the local queue keep running.
@@ -1682,6 +1835,17 @@ export function useContinuousVoiceCopilot(params: {
       let noiseFloor = 0.006;
       let utterancePeakRms = 0;
       let utteranceMinRms = 1;
+      let lastVoiceFrameAt = 0;
+      // Speech-to-text during speech: the same frames that go into the sealed WAV, in order.
+      const sttStreamer = createLiveSttStreamer({
+        visitId: sessionVisitId,
+        isEnabled: () =>
+          !paramsRef.current.isOffline &&
+          paramsRef.current.visitId === sessionVisitId &&
+          !isLiveSttStreamingSwitchedOff(),
+        post: postLiveSttPiece,
+      });
+      audioResourcesRef.current.cancelSttStream = () => sttStreamer.cancel();
 
       const pushToPreRoll = (pcm: Int16Array) => {
         for (let i = 0; i < pcm.length; i++) {
@@ -1702,6 +1866,7 @@ export function useContinuousVoiceCopilot(params: {
       };
 
       const resetUtteranceTracking = () => {
+        sttStreamer.cancel();
         activeChunks = [];
         activeSampleCount = 0;
         inSpeech = false;
@@ -1737,10 +1902,12 @@ export function useContinuousVoiceCopilot(params: {
         const capturedStart = speechStartSec;
         const capturedPartId = audioResourcesRef.current.activeRecordingPartId;
         const capturedOffsetInPart = Math.max(0, capturedStart - sessionStartOffsetSec);
+        const sttStreamId = sttStreamer.end();
 
         if (keepOverlapTail) {
           const tailLen = Math.min(merged.length, Math.round(TARGET_SAMPLE_RATE * 0.2));
           const tail = merged.slice(merged.length - tailLen);
+          sttStreamer.begin([tail]);
           activeChunks = [tail];
           activeSampleCount = tail.length;
           speechStartSec = getCurrentTimelineSec();
@@ -1751,10 +1918,14 @@ export function useContinuousVoiceCopilot(params: {
           resetUtteranceTracking();
         }
 
-        void handleSealedWavChunk(merged, capturedStart, sessionVisitId, {
-          partId: capturedPartId,
-          offsetInPartSec: capturedOffsetInPart,
-        });
+        void handleSealedWavChunk(
+          merged,
+          capturedStart,
+          sessionVisitId,
+          { partId: capturedPartId, offsetInPartSec: capturedOffsetInPart },
+          { lastVoiceAtMs: lastVoiceFrameAt, sealedAtMs: performance.now() },
+          sttStreamId,
+        );
       };
 
       audioResourcesRef.current.flushCurrentUtterance = () => {
@@ -1798,11 +1969,13 @@ export function useContinuousVoiceCopilot(params: {
         }
         const threshold = Math.max(0.012, Math.min(0.14, noiseFloor * 2.4));
         const isVoiceFrame = rms >= threshold;
+        if (isVoiceFrame) lastVoiceFrameAt = performance.now();
 
         if (!inSpeech) {
           if (isVoiceFrame) {
             speechHoldMs += frameDurationMs;
             if (speechHoldMs >= 95) {
+              markVoiceTiming('vad_start');
               inSpeech = true;
               silenceMs = 0;
               utterancePeakRms = rms;
@@ -1814,6 +1987,7 @@ export function useContinuousVoiceCopilot(params: {
               const preRoll = readOrderedPreRoll();
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
               activeSampleCount = preRoll.length + pcm16.length;
+              sttStreamer.begin(activeChunks);
               return;
             }
           } else {
@@ -1825,6 +1999,7 @@ export function useContinuousVoiceCopilot(params: {
 
         activeChunks.push(pcm16);
         activeSampleCount += pcm16.length;
+        sttStreamer.push(pcm16);
         utterancePeakRms = Math.max(utterancePeakRms, rms);
         utteranceMinRms = Math.min(utteranceMinRms, rms);
         const utteranceSec = activeSampleCount / TARGET_SAMPLE_RATE;
@@ -1890,6 +2065,10 @@ export function useContinuousVoiceCopilot(params: {
               if (item.isFinal) finalText += ` ${piece}`;
               else interimText += ` ${piece}`;
             }
+            markVoiceTiming('speech_result', {
+              final: finalText.trim(),
+              interim: interimText.trim(),
+            });
             const nowMs = Date.now();
             if (isDictationHoldActive(nowMs)) utteranceTouchedDictation = true;
             if (utteranceTouchedDictation) {
