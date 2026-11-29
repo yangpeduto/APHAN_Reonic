@@ -11,12 +11,13 @@ Alle Ansichten (`Heutige Termine`, `Hausbesuch`, `Beleg-Viewer`, `Eval`, `Kamera
   - Einspaltig (`grid-template-columns: minmax(0, 1fr)`), `.ap-left-pane` mit `display: flex; flex-direction: column; min-height: 790px; border-radius: 46px; overflow: hidden;` und `.ap-sheet { flex: 1; }`
   - Detailansicht immer als Bottom-Sheet-Drawer (`max-width: 375px`).
 - **Tablet und PC (`data-layout="landscape" | "portrait"`, gesetzt von `useDeviceLayout.ts`, Stile in `tabletLayout.css`):**
-  - Ein Konzept, zwei Anordnungen. Keine zwei Handy-Spalten nebeneinander: die linke Handy-Spalte löst sich auf (`display: contents`), ihre Teile werden Bereiche einer festen Fläche (`100dvh`), die Bereiche scrollen in sich.
-  - **Quer (ab `1024px` Breite, Breite größer als Höhe):** Checklisten-Leiste links (`clamp(320px, 31%, 420px)`) mit Kamera am unteren Rand, daneben Beleg und Entscheidungskarte nebeneinander, darunter die Gesprächsleiste (nächste Frage, Aufnahme, Antwort mit OK).
-  - **Hoch:** Checkliste über die volle Breite, Gesprächsleiste am unteren Rand, Kamera schwebend unten rechts. Ein angetippter Punkt öffnet Beleg und Entscheidungskarte oberhalb der Checkliste (Verhältnis `1.7fr / 1fr`), die Checkliste bleibt sichtbar.
-  - **PC (`data-device="pc"`):** dieselbe Quer-Anordnung, Maximalbreite `1560px`; unter `1024px` Fensterbreite die Hoch-Anordnung.
-  - **Tablet-Vorschau (`data-framed`):** Fläche `1180 x 820` (quer) bzw. `820 x 1180` (hoch), umschaltbar neben dem Geräte-Umschalter. Füllt das Fenster, sobald es nicht größer als die Fläche ist; ein echtes Tablet folgt seiner Ausrichtung.
-  - Touch-Ziele mindestens `44px`, Fließtext ab `14px`, Fotobühne `4 / 3`.
+  - Leitsatz: höchstens zwei Flächen gleichzeitig, eine davon ist klar die Hauptsache. Gleiche Bausteine und gleiche Reihenfolge wie am Handy, nur großzügiger. Feste Fläche (`100dvh`), die Bereiche scrollen in sich.
+  - **Quer (ab `1024px` Breite, Breite größer als Höhe):** zwei Spalten. Links (`clamp(380px, 36%, 432px)`, volle Höhe): Kopf (Termine zurück, Kundenname mittig in der Navigationszeile, Abschließen), Gesprächskarte genau wie am Handy (Waveform, Aufnahme, Verlauf), Zonen, dann die Checkliste, die den Rest füllt und in sich scrollt; Kamera fest am unteren Rand der Checkliste, verdeckt keine Zeile. Rechts: genau eine Lesespalte (max. `660px`, zentriert, scrollt in sich) mit Beleg-Bühne oben und Entscheidungskarte darunter. Kein Nebeneinander von Bühne und Karte, Karten so hoch wie ihr Inhalt, keine Leiste am unteren Rand.
+  - **Hoch:** eine Spalte wie am Handy über die volle Breite (Kopf, Gesprächskarte, Zonen, Checkliste mit Zeilen ab `80px` und Vorschaubildern `60px`, Kamera unten in voller Breite). Ein angetippter Punkt öffnet das Detail als großes Blatt von unten (max. `80 %` der Höhe, Inhalt max. `680px` zentriert, Schließen oben rechts), die Liste bleibt abgedunkelt dahinter.
+  - **PC (`data-device="pc"`):** dieselbe Quer-Anordnung, Gesamtbreite max. `1440px` zentriert; unter `1024px` Fensterbreite die Hoch-Anordnung.
+  - **Demo-Steuerleiste:** in Tablet und PC eine flache Zeile (`52px`); unter `1280px` zeigen Ausrichtung, Verbindung und Farbmodus nur ihre Symbole. Am Handy unverändert.
+  - **Tablet-Vorschau (`data-framed`):** Fläche `1180 x 820` (quer) bzw. `820 x 1180` (hoch), umschaltbar neben dem Geräte-Umschalter. Füllt das Fenster, sobald es nicht größer als die Fläche ist; ein echtes Tablet folgt seiner Ausrichtung. Das Detail-Blatt öffnet sich innerhalb der Fläche.
+  - Touch-Ziele mindestens `44px`, Fließtext `15px` bis `17px`, Abstände `16px` / `24px`, Fotobühne `4 / 3`.
 
 ## 2. Null-Überlauf-Regel (Anti-Clip & Text-Stacking)
 
