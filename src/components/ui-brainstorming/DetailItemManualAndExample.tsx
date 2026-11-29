@@ -74,6 +74,35 @@ export function ExamplePhotoGuide({
   );
 }
 
+/**
+ * Example photo as the top stage of an open photo point: it takes the place of the
+ * empty camera placeholder, so the card below stays free for the actions.
+ * Never counts as evidence.
+ */
+export function ExamplePhotoStage({
+  item,
+  exampleKey,
+}: {
+  item: BrainstormChecklistItem;
+  exampleKey: ExamplePhotoKey;
+}) {
+  const requirement = resolveExampleRequirement(item, exampleKey);
+  return (
+    <figure className="ap-example-stage" aria-label={`Beispielfoto für ${item.label}`}>
+      <img
+        src={EXAMPLE_PHOTO_URL_BY_KEY[exampleKey]}
+        alt={`Beispielfoto: ${item.label} (kein Beleg)`}
+        decoding="async"
+      />
+      <span className="ap-example-badge">Beispiel · kein Beleg</span>
+      <figcaption>
+        <strong>So fotografieren</strong>
+        <span>{requirement}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 export function DetailItemManualAndExample({
   item,
   evidenceMap,

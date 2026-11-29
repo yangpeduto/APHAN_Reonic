@@ -10,7 +10,6 @@ import {
   Monitor,
   Moon,
   PenLine,
-  Send,
   Smartphone,
   Sun,
   Tablet,
@@ -80,7 +79,7 @@ import {
   type PendingAnswer,
 } from './AnswerProposal';
 import { shouldHoldSpokenPatchForConfirmation } from './spokenAnswerPolicy';
-import { DetailItemManualAndExample, ExamplePhotoGuide } from './DetailItemManualAndExample';
+import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
@@ -1745,7 +1744,7 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  // A missing photo shows its example right above the camera button (not below the actions).
+  // A missing photo shows its example in the top stage, in place of the empty camera placeholder.
   const selectedExamplePhotoKey =
     selectedItem &&
     selectedItem.status === 'missing' &&
@@ -1753,7 +1752,7 @@ export function AphanFieldStudio({
     isPhotoChecklistItem(selectedItem)
       ? shouldShowExamplePhoto(selectedItem, evidenceMap)
       : null;
-  const exampleShownAboveCamera = selectedExamplePhotoKey !== null;
+  const exampleShownInStage = selectedExamplePhotoKey !== null;
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -2580,6 +2579,8 @@ export function AphanFieldStudio({
                       player={recordingPlayer}
                     />
                   </div>
+                ) : selectedExamplePhotoKey ? (
+                  <ExamplePhotoStage item={selectedItem} exampleKey={selectedExamplePhotoKey} />
                 ) : (
                   (() => {
                     const emptyCopy = getEmptyStageCopy(selectedItem);
@@ -2723,12 +2724,6 @@ export function AphanFieldStudio({
                     <div className="ap-action-stack">
                       {/* Points without a photo slot are filled by hand further down
                           (DetailItemManualAndExample). */}
-                      {selectedExamplePhotoKey && (
-                        <ExamplePhotoGuide
-                          item={selectedItem}
-                          exampleKey={selectedExamplePhotoKey}
-                        />
-                      )}
                       {isPhotoChecklistItem(selectedItem) && (
                         <button
                           type="button"
@@ -2751,11 +2746,10 @@ export function AphanFieldStudio({
                       ) : (
                         <button
                           type="button"
-                          className="ap-light-action"
+                          className="ap-text-btn ap-demo-link"
                           onClick={() => void requestCustomerViaServer(selectedItem)}
                         >
-                          <Send size={15} />
-                          <span>Kunde per SMS fragen</span>
+                          Kunde per SMS fragen
                         </button>
                       )}
                       {isPhotoChecklistItem(selectedItem) &&
@@ -2775,7 +2769,7 @@ export function AphanFieldStudio({
                     item={selectedItem}
                     evidenceMap={evidenceMap}
                     strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
-                    hideExamplePhoto={exampleShownAboveCamera}
+                    hideExamplePhoto={exampleShownInStage}
                     onSaveItem={applyManualItemUpdate}
                     onOpenCamera={openGuidedCamera}
                   />
