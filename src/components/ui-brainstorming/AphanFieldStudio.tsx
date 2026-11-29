@@ -117,6 +117,8 @@ import {
   pickInitialSelectedItem,
   resolveConflictSources,
   shouldShowDetailNote,
+  getItemDisplayLabel,
+  getSignatureCopy,
 } from './visitCaseHelpers';
 import { VisitErrorState, VisitLoadingState } from './VisitCaseStates';
 import { SignatureImage, SignaturePad, type SignaturePadResult } from './SignaturePad';
@@ -1714,7 +1716,16 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setResigningItemId(null);
-    notify(`Unterschrift gespeichert: ${updated.label}`);
+    notify(`Unterschrift gespeichert: ${getItemDisplayLabel(updated)}`);
+    // Signed means done: close the sheet on the phone and move on to the next open point.
+    setMobileDrawerOpen(false);
+    const nextOpen = nextItems.find(
+      (it) =>
+        it.id !== updated.id &&
+        it.scopes.some((sc) => activeScopes.includes(sc)) &&
+        needsAttention(it),
+    );
+    if (nextOpen) openItem(nextOpen, false);
   }
   function applyManualItemUpdate(updated: BrainstormChecklistItem) {
     const nextItems = itemsRef.current.map((item) => (item.id === updated.id ? updated : item));
@@ -2493,7 +2504,7 @@ export function AphanFieldStudio({
                           </span>
 
                           <span className="ap-row-copy">
-                            <span className="ap-row-title">{item.label}</span>
+                            <span className="ap-row-title">{getItemDisplayLabel(item)}</span>
                             <span
                               className={`ap-row-sub ${item.status} ${pendingAnswer ? 'is-pending-answer' : ''}`}
                             >
@@ -2784,7 +2795,7 @@ export function AphanFieldStudio({
                     )}
                   </div>
 
-                  <h3>{selectedItem.label}</h3>
+                  <h3>{getItemDisplayLabel(selectedItem)}</h3>
                   {selectedPendingAnswer && (
                     <PendingAnswerNotice
                       proposal={selectedPendingAnswer}
@@ -2795,10 +2806,10 @@ export function AphanFieldStudio({
                   {isSignatureItem(selectedItem) && (
                     <p className="ap-detail-desc">
                       {isHandSignedItem(selectedItem)
-                        ? ['Eigenhändig unterschrieben', formatSignedAtLabel(selectedItem.signedAt)]
+                        ? ['Unterschrieben', formatSignedAtLabel(selectedItem.signedAt)]
                             .filter(Boolean)
                             .join(' · ')
-                        : 'Vor Ort eigenhändig unterschreiben'}
+                        : getSignatureCopy(selectedItem).purpose}
                     </p>
                   )}
                   {/* Generic filler on agreeing fields, conflicts and empty open points stays hidden. */}
