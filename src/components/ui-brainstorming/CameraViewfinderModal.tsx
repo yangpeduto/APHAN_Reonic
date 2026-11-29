@@ -626,6 +626,37 @@ export function CameraViewfinderModal({
 
   /* ---------------- Camera, demo image or test tour as frame source ---------------- */
 
+  /**
+   * iOS Safari keeps a stale geometry for the live preview when the camera stream changes size
+   * (it does when the microphone joins for a video recording): the picture shrinks to a narrow
+   * portrait strip instead of filling the viewfinder. Re-attaching the stream and forcing a
+   * layout makes `object-fit: cover` apply again. The recording is unaffected: MediaRecorder
+   * reads the tracks, not the <video> element.
+   */
+  function refreshLivePreview(reattach: boolean) {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream || latest.current.cameraState !== 'live') return;
+    if (reattach) {
+      video.srcObject = null;
+      video.srcObject = stream;
+      void video.play().catch(() => {});
+    }
+    video.style.width = '99.9%';
+    void video.offsetWidth;
+    requestAnimationFrame(() => {
+      video.style.width = '';
+    });
+  }
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!open || !video) return;
+    const onResize = () => refreshLivePreview(false);
+    video.addEventListener('resize', onResize);
+    return () => video.removeEventListener('resize', onResize);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -1171,6 +1202,7 @@ export function CameraViewfinderModal({
       };
       recorderRef.current = rec;
       rec.start(250);
+      if (!isDemoSource) refreshLivePreview(true);
       setRecordSeconds(0);
       setNotice(null);
       setRecordingVideo(true);
