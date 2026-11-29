@@ -101,6 +101,8 @@ import {
   type PendingVideoItem,
 } from './mediaUploadGuard';
 import { useVisitPersistence } from './useVisitPersistence';
+import { isUntouchedOfflineSnapshot } from './visitStateStore';
+import { ACCESS_CODE_REQUIRED_MESSAGE, isAccessCodeRequired } from '../../apiAccess';
 import { deleteVisitRecording } from './visitRecordingStore';
 import {
   formatEvidencePillLabel,
@@ -212,10 +214,8 @@ export function AphanFieldStudio({
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
   const [visitStateVersion, setVisitStateVersion] = useState<number>(0);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
-  // Honest home badge: "ready" only with a Gemini key and a working API session.
-  const [backendReadiness, setBackendReadiness] = useState<'ready' | 'no-ai' | 'no-session'>(
-    'ready',
-  );
+  // Honest home badge: "Pipeline bereit" only when the server has a Gemini key.
+  const [backendReadiness, setBackendReadiness] = useState<'ready' | 'no-ai'>('ready');
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
 
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
@@ -283,10 +283,9 @@ export function AphanFieldStudio({
 
   useEffect(() => {
     void checkBackendHealth().then((info) => {
-      setBackendConnected(info.connected);
-      setBackendReadiness(
-        info.sessionOk === false ? 'no-session' : info.aiConfigured === false ? 'no-ai' : 'ready',
-      );
+      // /api/health answers without a session; a missing access code still means no live API.
+      setBackendConnected(info.connected && !isAccessCodeRequired());
+      setBackendReadiness(info.aiConfigured === false ? 'no-ai' : 'ready');
     });
   }, []);
 
@@ -643,6 +642,15 @@ export function AphanFieldStudio({
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
       setRecordingConsents(restored.recordingConsents ?? {});
+      // An open visit that only shows the offline snapshot (e.g. first opened without access
+      // code) is analysed live again; a visit with human work is never replaced.
+      if (
+        restored.screenView === 'visit' &&
+        restored.activeAppointment.caseId &&
+        isUntouchedOfflineSnapshot(restored)
+      ) {
+        void loadCaseForAppointment(restored.activeAppointment);
+      }
     },
     onStorageError: notify,
   });
@@ -1327,7 +1335,11 @@ export function AphanFieldStudio({
       setBackendConnected(!mapped.isSnapshot);
       applyLoadedVisitState(appointment, mapped);
       if (mapped.isSnapshot) {
-        notify(`Offline-Snapshot geladen (${mapped.sourceLabel})`);
+        notify(
+          isAccessCodeRequired()
+            ? ACCESS_CODE_REQUIRED_MESSAGE
+            : `Offline-Snapshot geladen (${mapped.sourceLabel})`,
+        );
       }
     } catch (err) {
       if (
@@ -1373,7 +1385,8 @@ export function AphanFieldStudio({
     setScreenView('visit');
 
     const restored = visitStatesRef.current[appointment.id];
-    if (restored) {
+    // A stored offline snapshot without human work is re-analysed live instead of restored.
+    if (restored && !(appointment.caseId && isUntouchedOfflineSnapshot(restored))) {
       loadRequestSeqRef.current += 1;
       visitLoadedRef.current = true;
       itemsRef.current = restored.items;
@@ -1724,13 +1737,13 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  const homeBadgeLabel = !backendConnected
-    ? 'Offline-Snapshots'
-    : backendReadiness === 'no-session'
-      ? 'Ohne Zugangscode · Snapshots'
-      : backendReadiness === 'no-ai'
-        ? 'Demo-Modus · ohne KI'
-        : 'Pipeline bereit';
+  const homeBadgeLabel = backendConnected
+    ? backendReadiness === 'no-ai'
+      ? 'Demo-Modus · ohne KI'
+      : 'Pipeline bereit'
+    : isAccessCodeRequired()
+      ? 'Zugangscode fehlt'
+      : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
       risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),

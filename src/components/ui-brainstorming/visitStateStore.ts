@@ -717,6 +717,33 @@ export function collectBlobUrlsFromSnapshot(snapshot: StudioVisitSnapshot): stri
   return Array.from(urls);
 }
 
+/** Label prefix of a checklist that came from the bundled offline snapshot, not a live analysis. */
+export const OFFLINE_SNAPSHOT_LABEL_PREFIX = 'Snapshot · ';
+
+/**
+ * A saved visit that only shows the bundled offline snapshot and holds no work of the
+ * consultant (no edits, captures, voice notes or pending uploads). Such a visit may be
+ * replaced by a fresh live analysis once the server is reachable; anything a human touched
+ * is kept as is.
+ */
+export function isUntouchedOfflineSnapshot(visit: {
+  dataSourceLabel: string;
+  items: Pick<BrainstormChecklistItem, 'humanEdited'>[];
+  voiceNotes: unknown[];
+  localCaptures: unknown[];
+  pendingVideos?: unknown[];
+  pendingUploadCaptureIds?: unknown[];
+}): boolean {
+  return (
+    visit.dataSourceLabel.startsWith(OFFLINE_SNAPSHOT_LABEL_PREFIX) &&
+    visit.items.every((item) => !item.humanEdited) &&
+    visit.voiceNotes.length === 0 &&
+    visit.localCaptures.length === 0 &&
+    (visit.pendingVideos?.length ?? 0) === 0 &&
+    (visit.pendingUploadCaptureIds?.length ?? 0) === 0
+  );
+}
+
 export function formatStorageErrorMessage(err: unknown): string {
   const name =
     err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';

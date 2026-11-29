@@ -428,6 +428,55 @@ export function isLoopbackHost(hostHeader: string | undefined): boolean {
   return LOOPBACK_HOSTS.has(hostnameOf(hostHeader));
 }
 
+export const PUBLIC_ORIGIN_ENV = 'APHAN_PUBLIC_ORIGIN';
+export const ACCESS_CODE_ENV = 'APHAN_ACCESS_CODE';
+export const ACCESS_CODE_HEADER = 'x-aphan-access';
+const MIN_ACCESS_CODE_LENGTH = 12;
+
+/**
+ * Optional public deployment (e.g. one container on Render). Off unless BOTH
+ * `APHAN_PUBLIC_ORIGIN` (an exact https origin) and `APHAN_ACCESS_CODE` (>= 12 chars) are set.
+ * Without a valid access code the public mode stays off, so a public host can never run with an
+ * unauthenticated session bootstrap. Plain http is only accepted for a loopback origin (local test).
+ */
+export function getPublicDeployment(): { origin: string; host: string; accessCode: string } | null {
+  const rawOrigin = process.env[PUBLIC_ORIGIN_ENV]?.trim();
+  const accessCode = process.env[ACCESS_CODE_ENV]?.trim();
+  if (!rawOrigin || !accessCode || accessCode.length < MIN_ACCESS_CODE_LENGTH) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    return null;
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp = parsed.protocol === 'http:' && isLoopbackHost(parsed.host);
+  if (!isHttps && !isLocalHttp) return null;
+  if (parsed.username || parsed.password || (parsed.pathname !== '/' && parsed.pathname !== '')) {
+    return null;
+  }
+  return { origin: parsed.origin, host: parsed.host.toLowerCase(), accessCode };
+}
+
+/** Host guard: loopback always; additionally the exact configured public host in public mode. */
+export function isAllowedHost(hostHeader: string | undefined): boolean {
+  if (isLoopbackHost(hostHeader)) return true;
+  const pub = getPublicDeployment();
+  if (!pub || !hostHeader) return false;
+  return hostHeader.trim().toLowerCase() === pub.host;
+}
+
+/** Constant-time check of the public demo access code (`X-Aphan-Access`). */
+export function verifyAccessCode(headerValue: string | string[] | undefined): boolean {
+  const pub = getPublicDeployment();
+  if (!pub) return false;
+  const provided = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  if (typeof provided !== 'string' || !provided) return false;
+  const a = crypto.createHash('sha256').update(provided.trim()).digest();
+  const b = crypto.createHash('sha256').update(pub.accessCode).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 function parseValidPort(raw: string | undefined): number | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -476,6 +525,9 @@ export function isLoopbackOrigin(rawOrigin: string, allowedPorts?: ReadonlySet<n
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  // Public mode: the exact configured public origin (scheme + host + port) is our own page.
+  const pub = getPublicDeployment();
+  if (pub && parsed.origin === pub.origin) return true;
   if (!isLoopbackHost(parsed.host)) return false;
   const effectivePort = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
   const permitted = allowedPorts ?? getAllowedOriginPorts();

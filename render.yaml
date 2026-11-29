@@ -1,0 +1,51 @@
+# Render Blueprint — ein Docker-Webservice (API + Frontend in einem Node-Prozess).
+# Werte mit `sync: false` werden beim Anlegen im Render-Dashboard abgefragt; nie hier eintragen.
+services:
+  - type: web
+    name: aphan-reonic
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    # Jeder Merge auf den Blueprint-Branch (team) geht live, aber erst nach grüner GitHub-CI.
+    autoDeployTrigger: checksPass
+    envVars:
+      # Nicht geheim: Port, auf den Render routet und den der Server bindet.
+      - key: PORT
+        value: '8787'
+      - key: API_PORT
+        value: '8787'
+      # Öffentlicher Modus
+      - key: APHAN_PUBLIC_ORIGIN
+        sync: false
+      - key: APHAN_ACCESS_CODE
+        sync: false
+      # Partner-Schlüssel (nur serverseitig)
+      - key: HACKATHON_GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: GRADIUM_API_KEY
+        sync: false
+      - key: GRADIUM_VOICE_ID
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: VONAGE_API_KEY
+        sync: false
+      - key: VONAGE_API_SECRET
+        sync: false
+      - key: SMS_REDIRECT_TO
+        sync: false
+      - key: CLICKHOUSE_URL
+        sync: false
+      - key: CLICKHOUSE_USER
+        sync: false
+      - key: CLICKHOUSE_PASSWORD
+        sync: false
+      - key: CLICKHOUSE_DATABASE
+        sync: false
+      # Optionaler Notschalter: 1 = reiner Demo-Modus ohne externe API-Calls
+      - key: DEMO_FORCE_MOCK
+        sync: false

@@ -23,6 +23,7 @@ import type {
   VisitScopeTag,
   ZoneId,
 } from './brainstormingData.ts';
+import { OFFLINE_SNAPSHOT_LABEL_PREFIX } from './visitStateStore.ts';
 
 export type ConnectedCasePreset = {
   id: string;
@@ -671,7 +672,7 @@ export async function loadPipelineCaseForUi(params: {
       return adaptPipelineResultForUi(snapshot, {
         testCaseId: params.testCaseId,
         currentItems: params.currentItems,
-        sourceLabel: `Snapshot · ${code} (Offline)`,
+        sourceLabel: `${OFFLINE_SNAPSHOT_LABEL_PREFIX}${code} (Offline)`,
         isSnapshot: true,
       });
     }

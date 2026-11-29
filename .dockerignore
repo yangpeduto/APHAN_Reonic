@@ -1,0 +1,32 @@
+# Allowlist: nur was Build und Runtime wirklich brauchen.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!index.html
+!vite.config.ts
+!src
+!server
+!scripts
+!data/test-cases
+!public
+
+# Harte Ausschlüsse (greifen auch innerhalb der Allowlist)
+**/node_modules
+**/dist
+**/.git
+**/.env
+**/.env.*
+**/.cache
+**/coverage
+**/test-results
+**/HANDOFF.md
+**/*.mp4
+**/*.mov
+**/*.zip
+**/*.key
+**/*.pem
+data/reonic-challenge
+data/private
+docs
+scripts/browser-smoke.py
