@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { setAccessCodeRequired } from './apiAccess.ts';
 import {
   bindCustomerRequestInitToRegisteredVisit,
   rememberAnalyzedVisitId,
@@ -59,6 +60,14 @@ function ensureApiSession(force = false, timeoutMs = 4000): Promise<boolean> {
         signal: controller.signal,
       });
       sessionReady = res.ok;
+      if (res.ok) {
+        setAccessCodeRequired(false);
+      } else if (res.status === 401) {
+        const body = (await res.json().catch(() => null)) as {
+          accessCodeRequired?: unknown;
+        } | null;
+        setAccessCodeRequired(body?.accessCodeRequired === true);
+      }
       return res.ok;
     } catch {
       sessionReady = false;

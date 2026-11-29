@@ -6,6 +6,7 @@ import {
 } from 'react-zoom-pan-pinch';
 import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
+import { isAccessCodeRequired } from '../../apiAccess';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
 
@@ -484,8 +485,9 @@ export function ZoomablePhotoStage({
           </span>
           <strong>Originalfoto im Offline-Snapshot nicht geladen</strong>
           <p>
-            Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen
-            werden.
+            {isAccessCodeRequired()
+              ? 'Ohne Zugangscode lädt die Live-Demo keine Bilddateien. Bitte den Jury-Link öffnen.'
+              : 'Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen werden.'}
           </p>
           {(boxLabel || fileName) && (
             <span className="ap-stage-offline-file">
@@ -495,7 +497,7 @@ export function ZoomablePhotoStage({
         </div>
         <div className="ap-stage-bar">
           <span className="ap-stage-caption">
-            {boxLabel ? `${boxLabel} · Server offline` : 'Originalfoto · Server offline'}
+            {`${boxLabel ?? 'Originalfoto'} · ${isAccessCodeRequired() ? 'Zugangscode fehlt' : 'Server offline'}`}
           </span>
         </div>
       </div>

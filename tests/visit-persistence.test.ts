@@ -6,6 +6,7 @@ import {
   collectBlobUrlsFromSnapshot,
   deserializeVisitSnapshot,
   formatStorageErrorMessage,
+  isUntouchedOfflineSnapshot,
   serializeVisitSnapshot,
   type PerAppointmentVisitSnapshot,
   type PersistedLocalCapture,
@@ -425,4 +426,25 @@ test('visit persistence preserves extra plain fields added by merged branches an
     formatStorageErrorMessage(new Error('IDB blocked')),
     /Lokales Speichern fehlgeschlagen/,
   );
+});
+
+test('untouched offline snapshot is re-analysable, human work never is', () => {
+  const base = {
+    dataSourceLabel: 'Snapshot · TC-04 (Offline)',
+    items: [{ humanEdited: false }, { humanEdited: false }],
+    voiceNotes: [],
+    localCaptures: [],
+  };
+  assert.equal(isUntouchedOfflineSnapshot(base), true);
+  // Live results are never replaced.
+  assert.equal(isUntouchedOfflineSnapshot({ ...base, dataSourceLabel: 'Live · TC-04' }), false);
+  // Any human trace keeps the stored visit.
+  assert.equal(
+    isUntouchedOfflineSnapshot({ ...base, items: [{ humanEdited: true }, { humanEdited: false }] }),
+    false,
+  );
+  assert.equal(isUntouchedOfflineSnapshot({ ...base, voiceNotes: [{}] }), false);
+  assert.equal(isUntouchedOfflineSnapshot({ ...base, localCaptures: [{}] }), false);
+  assert.equal(isUntouchedOfflineSnapshot({ ...base, pendingVideos: [{}] }), false);
+  assert.equal(isUntouchedOfflineSnapshot({ ...base, pendingUploadCaptureIds: ['c1'] }), false);
 });
