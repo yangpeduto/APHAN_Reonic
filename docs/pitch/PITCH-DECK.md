@@ -81,14 +81,14 @@ Photos / Video Stills + Transcript + Any Reonic Schema
 
 **Headline:** Every partner solves a concrete installer job — zero bolt-ons.
 
-| Partner                      | Production Role in APHAN                                                                                                            |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Google DeepMind (Gemini)** | Parallel multimodal extraction (`gemini-3.8-flash`), fast live camera feedback (`/api/live-frame`), 46 synthetic test photos        |
-| **Gradium**                  | Parallel-chunk German STT (with silence gate) for voice notes & walkthrough videos + German TTS (`Anton`) basement warnings         |
-| **Tavily**                   | Parallel live norm & regulation citations (`VDE-AR-N 4100`, `TRGS 519`, `§ 14a EnWG`, `TA Lärm`) on Euro Risk Radar flags           |
-| **Vonage**                   | 1-click homeowner SMS follow-up with 6-digit single-use 2FA (`timingSafeEqual`, `SMS_REDIRECT_TO`) + JPEG sharpness check on upload |
-| **ClickHouse**               | Visit telemetry (`reonic_visit_runs`), benchmark history (`reonic_eval_runs`) & live SQL analytics (`/api/analytics/summary`)       |
-| **Aikido Security**          | Continuous SAST, secret & dependency hardening across the build _(insert post-public 0/0/0/0 report screenshot)_                    |
+| Partner                      | Production Role in APHAN                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Google DeepMind (Gemini)** | Parallel multimodal extraction (`gemini-3.8-flash`), fast live camera feedback (`/api/live-frame`), 46 synthetic test photos            |
+| **Gradium**                  | Parallel-chunk German STT (with silence gate) for voice notes & walkthrough videos + German TTS (`Anton`) basement warnings             |
+| **Tavily**                   | Parallel live norm & regulation citations (`VDE-AR-N 4100`, `TRGS 519`, `§ 14a EnWG`, `TA Lärm`) on Euro Risk Radar flags               |
+| **Vonage**                   | 1-click homeowner SMS follow-up with 6-digit single-use 2FA (`timingSafeEqual`, `SMS_REDIRECT_TO`) + JPEG sharpness check on upload     |
+| **ClickHouse**               | Visit telemetry (`reonic_visit_runs`), benchmark history (`reonic_eval_runs`) & live SQL analytics (`/api/analytics/summary`)           |
+| **Aikido Security**          | **Repo scan 0 / 0 / 0 / 0** (from 0/0/10/1 + 27 AI findings) — all fixed in code, none ignored _(insert post-public report screenshot)_ |
 
 ---
 
@@ -142,7 +142,7 @@ Assuming **200 site visits/year** (50 built systems at 25% close rate) and an in
 
 **Headline:** Built from scratch at Big Berlin Hack 2026 — hardened for real customer data.
 
-- **Security by design (`server/security.ts`):** Zero `VITE_*` secrets, strict server-side key isolation, per-route fixed-window rate limits, prototype-pollution-safe JSON parsing, magic-byte media validation, `execFile`-only `ffmpeg` (zero shell), `crypto.timingSafeEqual` 2FA, and `0` secrets across the entire Git history (`npm audit --omit=dev`: 0 vulnerabilities).
+- **Security by design (`server/security.ts`):** **Aikido repo scan 0/0/0/0 — every finding fixed in code, none ignored.** Launch-secret + `HttpOnly; SameSite=Strict` session auth on every `/api/*` route, per-session rate limits and SMS quotas, zero `VITE_*` secrets, strict server-side key isolation, prototype-pollution-safe JSON parsing, magic-byte media validation, `execFile`-only `ffmpeg` (zero shell), `crypto.timingSafeEqual` 2FA, and `0` secrets across the entire Git history (`npm audit --omit=dev`: 0 vulnerabilities).
 - **Privacy & Compliance:** `data/reonic-challenge/` is gitignored and CI-enforced; on-site audio defaults to pre-consented transcripts and solo advisor notes (§ 201 StGB).
 - **Production path inside Reonic:**
   1. Connect `POST /api/analyze` output directly to Reonic's checklist persistence API & mobile app.

@@ -15,13 +15,13 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
   - [x] **Tavily:** Live-Normenrecherche zu 18 Risiko-Flags (`VDE-AR-N 4100`, `§ 14a EnWG`, `TRGS 519`, `TAB Niederspannung`, `VDI 4645`, `TA Lärm`)
   - [x] **Vonage:** Fehlende Aufnahme beim Hausbesitzer per SMS anfragen + 6-stelliges 2FA + Qualitätsprüfung beim Upload (`SMS_REDIRECT_TO` Pflicht-Schutz)
   - [x] **ClickHouse:** Begehungs- & Eval-Speicherung (`reonic_visit_runs`, `reonic_eval_runs`) + Aggregations-Endpoint `GET /api/analytics/summary`
-  - [ ] **Aikido Security:** Rescan auf `team` `b05afe4` (29.11. ~00:30 CET): **0 Critical / 0 High / 10 Medium / 1 Low**, `readFile`-High nicht mehr offen. 27 Unter-Findings der KI-Codeanalyse; echte Findings in `server/`, `src/pipeline/` und CI gefixt in **PR #30** (`pipeline/aikido-hardening`). Offen: 3 UI-Findings bei Sascha (`CameraViewfinderModal`: abgebrochene Aufnahme wird hochgeladen; `AphanFieldStudio`: Upload vor Analyse-Klick; `photoQuality.ts`: kein Größenlimit vor dem Sampling) sowie Pipeline-Geschäftslogik → mit Begründung in Aikido bewerten. Nach Public-Switch finalen Scan auf `0/0/0/0` prüfen, Screenshot ins `README.md` + Einreichungsformular (_Side Challenge: Most Secure Build_)
+  - [ ] **Aikido Security:** Repo-Scan auf `team` `a875862` (29.11. ~04:00 CET): **0 Critical / 0 High / 0 Medium / 0 Low** (Start: 0/0/10/1 mit 27 KI-Unter-Findings). Alle Findings im Code gefixt (PRs #30–#42, inkl. UI-Zone und `domain.ts`) und per Aikido-Retest geschlossen — nichts auf Ignore/Resolved gesetzt. Im Feed bleibt nur das Org-Finding „GitHub organization should enforce an IP allow list“ (nicht per Code lösbar, braucht GitHub Enterprise) → für den Screenshot die **Repo-Ansicht** verwenden. Offen: nach Public-Switch erneut scannen, Screenshot ins `README.md` + Einreichungsformular (_Side Challenge: Most Secure Build_)
 - [x] **Reonic-Kernanforderungen (`CONTEXT.md` §7 + §9 + §11):**
   - [x] Checkliste aus Fotos + Transkript + Video/Sprachnotiz + geführter Kamera ausgefüllt (Auswahl, Freitext, Fotos in richtige Bild-Slots)
   - [x] Nachvollziehbarer Originalbeleg (Foto mit engem Bauteil-`box_2d` oder wörtlich geprüftes Transkript-Zitat) pro Antwort
   - [x] Fehlende Angaben (`missing`, 0 % Halluzination), **4 Inkonsistenz-Klassen** (`photo-vs-photo`, `transcript-vs-transcript`, `photo-vs-transcript` inkl. Freitext, `cross-field`) und 18 schema-agnostische Euro-Risiken markiert
   - [x] Menschliche Korrektur überlebt erneute Analyse (`humanEdited: true` über `mergeProposals`)
-  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 %, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; **79/79 Tests grün**
+  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 % — gemessen vor der Ground-Truth-Verschärfung in PR #37, Neumessung offen, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; **141 Tests grün, 1 übersprungen** (Symlink-Test unter Windows; läuft in der Linux-CI)
 
 ---
 
@@ -35,7 +35,7 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
   ```sh
   gh repo edit yangpeduto/APHAN_Reonic --visibility public --accept-visibility-change-consequences
   ```
-- [ ] **Aikido-Scan (`https://app.aikido.dev`):** Rescan vor & nach Public-Switch ausführen, `readFile`-High-Fehlalarm (`server/media.ts`, `server/test-case-loader.ts`) klären, `0/0/0/0` bestätigen, Screenshot speichern und im `README.md` einbinden.
+- [ ] **Aikido-Scan (`https://app.aikido.dev`):** Vor dem Public-Switch erledigt (Repo `0/0/0/0` auf `a875862`). Nach dem Public-Switch erneut „Start Scan“, `0/0/0/0` bestätigen, Screenshot der Repo-Ansicht speichern und im `README.md` einbinden.
 - [ ] **Finales `README.md`:** Demo-Video-Link, finale UI-Screenshots/GIF und Aikido-Report-Screenshot einsetzen.
 - [ ] **2-Minuten-Abgabevideo (≤ 2:00 Min.):** Gemeinsame Endfassung aus Yangs + Saschas Demo-Entwürfen schneiden, Link ohne Anmeldung im Inkognito-Fenster abspielbar.
 - [x] **Kurzes Pitch-Deck (`CONTEXT.md` §11):** Entwurf [`docs/pitch/PITCH-DECK.md`](pitch/PITCH-DECK.md) erstellt (8 Folien, Englisch, nur primärquellen-geprüfte Zahlen) — vor Bühne finale Screenshots & Video-Link einsetzen.
