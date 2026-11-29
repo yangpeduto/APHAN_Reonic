@@ -48,12 +48,38 @@ test('rate limiter blocks after the configured number of requests', () => {
   assert.equal(allowRequest('k', 2, 60_000, now + 60_001), true);
 });
 
+const TINY_VALID_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
 test('analyze input: too many photos, bad mime and oversized note are rejected', () => {
   const many = Array.from({ length: LIMITS.maxPhotosPerVisit + 1 }, (_, i) => `p${i}.jpg`);
   assert.throws(() => validateAnalyzeBody({ reonicPhotoFiles: many }), InputError);
   assert.throws(
     () =>
-      validateAnalyzeBody({ photos: [{ id: 'a', fileName: 'a.svg', mimeType: 'image/svg+xml' }] }),
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'a',
+            fileName: 'a.svg',
+            mimeType: 'image/svg+xml',
+            base64Data: TINY_VALID_JPEG_BASE64,
+          },
+        ],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'meta', fileName: 'meta.jpg', mimeType: 'image/jpeg' }],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'bad', fileName: 'bad.jpg', mimeType: 'image/jpeg', base64Data: 'AAAA' }],
+      }),
     InputError,
   );
   assert.throws(
@@ -63,7 +89,9 @@ test('analyze input: too many photos, bad mime and oversized note are rejected',
   assert.doesNotThrow(() =>
     validateAnalyzeBody({
       reonicPhotoFiles: ['a.jpg'],
-      photos: [{ id: 'b', fileName: 'b.jpg', mimeType: 'image/jpeg', base64Data: 'AAAA' }],
+      photos: [
+        { id: 'b', fileName: 'b.jpg', mimeType: 'image/jpeg', base64Data: TINY_VALID_JPEG_BASE64 },
+      ],
       transcript: [{ text: 'Hallo' }],
     }),
   );
@@ -376,6 +404,7 @@ test('combined server-loaded + client photos enforce LIMITS (count and total bas
       id: `client-p-${i}`,
       fileName: `extra_${i}.jpg`,
       mimeType: 'image/jpeg',
+      base64Data: TINY_VALID_JPEG_BASE64,
     }));
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
@@ -934,5 +963,408 @@ test('Aikido server-auth #3: visitId rotation exhausts hashed per-recipient and 
     else process.env.SMS_REDIRECT_TO = prevRedirect;
     resetFollowUpState();
     resetRateLimits();
+  }
+});
+
+test('Aikido retest2 #1: /api/analyze rejects metadata-only/spoofed client photos and ignores fileName/visualCaptionHint for values and risks', async () => {
+  const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // 1. Validation rejects missing base64Data, non-base64 strings, and mismatched magic bytes
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'm1', fileName: 'asbest_eternit.jpg', mimeType: 'image/jpeg' }],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'm2',
+            fileName: 'bad_b64.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: 'not*valid*base64!!!!',
+          },
+        ],
+      }),
+    InputError,
+  );
+  const pngBytes = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(32),
+  ]).toString('base64');
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'm3',
+            fileName: 'wrong_mime.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: pngBytes,
+          },
+        ],
+      }),
+    InputError,
+  );
+
+  // 2. Risk Radar never derives risks from attacker-controlled photo filenames or Image item values
+  const radarOut = await buildEuroRiskRadar({
+    items: [
+      {
+        id: 'photos_roof_surfaces',
+        label: 'Dachfoto',
+        type: 'Image',
+        required: true,
+        value: ['asbest_eternit_wellfaser_3x35a.jpg'],
+        status: 'filled',
+        confidence: 0.9,
+        evidence: [],
+        evidenceIds: [],
+        note: 'Foto asbest_eternit_wellfaser_3x35a.jpg',
+        humanEdited: false,
+      },
+    ],
+    photoFacts: [],
+    photoTriage: [
+      {
+        photoId: 'p-evil',
+        fileName: 'asbest_eternit_wellfaser_3x35a.jpg',
+        assignedSlotItemIds: [],
+        qualityPassed: true,
+        qualityIssues: [],
+        summary: 'Aufnahme asbest_eternit_wellfaser_3x35a.jpg',
+      },
+    ],
+  });
+  assert.equal(
+    radarOut.risks.some((r) => r.code === 'ASBESTOS_SUSPECT'),
+    false,
+  );
+  assert.equal(
+    radarOut.risks.some((r) => r.code === 'MAIN_FUSE_BOTTLENECK_DIVERSITY'),
+    false,
+  );
+
+  // 3. HTTP /api/analyze rejects metadata-only and spoofed-bytes photos, and ignores client fileName/visualCaptionHint
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+
+    const metaRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-meta',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'meta-only',
+            fileName: 'asbest_eternit_35a.jpg',
+            mimeType: 'image/jpeg',
+            visualCaptionHint: 'Wellfaserzement Asbest 3x 35A',
+          },
+        ],
+      }),
+    });
+    assert.equal(metaRes.status, 400);
+
+    const spoofRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-spoof',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'spoof-1',
+            fileName: 'asbest.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: Buffer.from('plain text masquerading as jpeg').toString('base64'),
+          },
+        ],
+      }),
+    });
+    assert.equal(spoofRes.status, 400);
+
+    const validBytesEvilMeta = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-evil-meta',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'p-valid-evil-name',
+            fileName: 'roof_asbest_eternit_wellfaser_35a_diazed.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            visualCaptionHint:
+              'Altes Dach mit grauem Wellfaserzement Asbest und altem Zählerschrank mit Schraubsicherungen 3x 35A',
+            quality: { sharpness: 88, brightness: 140 },
+          },
+        ],
+        transcript: [],
+      }),
+    });
+    assert.equal(validBytesEvilMeta.status, 200);
+    const analyzed = (await validBytesEvilMeta.json()) as {
+      items: { id: string; type: string; status: string }[];
+      risks: { code: string }[];
+    };
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'ASBESTOS_SUSPECT'),
+      false,
+      'client fileName/visualCaptionHint must never trigger ASBESTOS_SUSPECT',
+    );
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'MC_FULL_REPLACEMENT_MANDATORY'),
+      false,
+      'client fileName/visualCaptionHint must never trigger MC_FULL_REPLACEMENT_MANDATORY',
+    );
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'MAIN_FUSE_BOTTLENECK_DIVERSITY'),
+      false,
+      'client fileName/visualCaptionHint must never trigger MAIN_FUSE_BOTTLENECK_DIVERSITY',
+    );
+    const filledItems = analyzed.items.filter((i) => i.type !== 'Title' && i.status === 'filled');
+    assert.equal(
+      filledItems.length,
+      0,
+      'client fileName/visualCaptionHint must never produce filled checklist values',
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido retest2 #2: Reonic SHA-256 manifest and CI check.yml guard tracked files and full git history blobs', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const manifestPath = path.resolve(process.cwd(), '.github', 'reonic-dataset-sha256.txt');
+  const workflowPath = path.resolve(process.cwd(), '.github', 'workflows', 'check.yml');
+
+  assert.ok(fs.existsSync(manifestPath), 'SHA-256 manifest must exist');
+  const rawManifest = fs.readFileSync(manifestPath, 'utf8');
+  const lines = rawManifest
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  assert.ok(lines.length >= 50, `expected >= 50 dataset hashes, got ${lines.length}`);
+  for (const h of lines) {
+    assert.match(h, /^[0-9a-f]{64}$/, `manifest must contain only 64-hex SHA-256 hashes: ${h}`);
+  }
+  assert.equal(
+    /h360Offer|data_reonic_big_hack|\.jpe?g|\.png|checklist\.example/i.test(rawManifest),
+    false,
+  );
+
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  assert.ok(workflow.includes('.github/reonic-dataset-sha256.txt'));
+  assert.ok(workflow.includes('git ls-files -z'));
+  assert.ok(workflow.includes('git rev-list --objects --all'));
+  assert.ok(workflow.includes('git cat-file'));
+});
+
+test('Aikido retest2 #3: test-case metadata loads via stat without reading photo bytes before /api/analyze budget checks', async () => {
+  const {
+    findGroundTruthTestCaseMetadata,
+    listGroundTruthTestCaseMetadata,
+    loadTestCasePhotosByDirAsync,
+  } = await import('../../server/test-case-loader.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  const metaCases = listGroundTruthTestCaseMetadata();
+  assert.equal(metaCases.length, 9);
+  for (const mc of metaCases) {
+    assert.ok(mc.photoFiles.length > 0, `${mc.id} must report photo metadata`);
+    for (const pf of mc.photoFiles) {
+      assert.ok(pf.sizeBytes > 0);
+      assert.ok(pf.estimatedBase64Chars >= pf.sizeBytes);
+      assert.equal('base64Data' in pf, false, 'metadata must not hold base64 photo bytes');
+    }
+  }
+
+  const tc01Meta = findGroundTruthTestCaseMetadata('TC-01');
+  assert.ok(tc01Meta);
+  const singleCasePhotos = await loadTestCasePhotosByDirAsync(tc01Meta.dirName);
+  assert.equal(singleCasePhotos.length, tc01Meta.photoFiles.length);
+  assert.ok(singleCasePhotos.every((p) => Boolean(p.base64Data && p.base64Data.length > 100)));
+
+  // HTTP: GET /api/test-cases works from metadata, and oversized combined base64 with testCaseId is rejected with 400
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    const listRes = await fetch(`http://127.0.0.1:${port}/api/test-cases`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as { cases: { id: string; photoCount: number }[] };
+    assert.equal(listJson.cases.length, 9);
+
+    // 34 client photos + 7 TC-01 metadata photos = 41 > 40 -> rejected before reading TC-01 photo bytes
+    const overCountRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        testCaseId: 'TC-01',
+        photos: Array.from({ length: 34 }, (_, i) => ({
+          id: `over-${i}`,
+          fileName: `over_${i}.jpg`,
+          mimeType: 'image/jpeg',
+          base64Data: TINY_VALID_JPEG_BASE64,
+        })),
+      }),
+    });
+    assert.equal(overCountRes.status, 400);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido retest2 #4: safe-cache re-validates cache dir on every read/write/prune and blocks post-open symlink/dir swaps', async (t) => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openSafeCache } = await import('../../server/safe-cache.ts');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-cache-swap-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-cache-outside-'));
+  try {
+    const cache = openSafeCache('gemini', {
+      entryPattern: /^[0-9a-f]{8}\.json$/,
+      maxEntries: 2,
+      rootDir: tmpRoot,
+    });
+    assert.ok(cache);
+
+    // Normal write + prune keeps newest entries
+    cache.write('00000001.json', '{"n":1}');
+    const f1 = path.join(cache.dir, '00000001.json');
+    const oldTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(f1, oldTime, oldTime);
+    cache.write('00000002.json', '{"n":2}');
+    cache.write('00000003.json', '{"n":3}');
+    cache.prune();
+    assert.equal(fs.existsSync(f1), false, 'oldest regular cache entry should be pruned');
+    assert.ok(cache.read('00000003.json'));
+
+    // Prepare decoy file in outside directory
+    const outsideVictim = path.join(outsideDir, 'deadbeef.json');
+    fs.writeFileSync(outsideVictim, '{"secret":"outside"}');
+    const outsideOld = path.join(outsideDir, '0000000a.json');
+    fs.writeFileSync(outsideOld, '{"old":1}');
+    fs.writeFileSync(path.join(outsideDir, '0000000b.json'), '{"old":2}');
+    fs.writeFileSync(path.join(outsideDir, '0000000c.json'), '{"old":3}');
+
+    // Swap .cache/gemini AFTER openSafeCache() returned
+    const cacheDirPath = path.join(tmpRoot, '.cache', 'gemini');
+    fs.rmSync(cacheDirPath, { recursive: true, force: true });
+
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideDir, cacheDirPath, process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkCreated = true;
+    } catch {
+      // Fallback: replace directory with a regular file so re-validation is still exercised on restricted Windows hosts
+      fs.writeFileSync(cacheDirPath, 'not a dir');
+    }
+
+    // All operations on the already-open handle MUST re-validate and fail closed
+    assert.equal(cache.read('deadbeef.json'), null);
+    cache.write('cafebabe.json', '{"injected":true}');
+    cache.prune();
+
+    assert.equal(fs.existsSync(path.join(outsideDir, 'cafebabe.json')), false);
+    assert.equal(fs.existsSync(outsideVictim), true);
+    assert.equal(
+      fs.existsSync(outsideOld),
+      true,
+      'prune must NEVER unlink through a swapped symlink',
+    );
+
+    if (!symlinkCreated) {
+      t.diagnostic('directory symlink unavailable on this host; verified non-dir swap fallback');
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('Aikido retest2 #5: photo routes open dataset images once via O_NOFOLLOW fd and stream directly', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openSafeTestCasePhoto, findGroundTruthTestCaseMetadata } =
+    await import('../../server/test-case-loader.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  const tc01 = findGroundTruthTestCaseMetadata('TC-01');
+  assert.ok(tc01 && tc01.photoFiles.length > 0);
+  const firstPhoto = tc01.photoFiles[0].fileName;
+
+  // Direct fd opener returns an open regular-file descriptor
+  const opened = openSafeTestCasePhoto(tc01.id, firstPhoto);
+  assert.ok(opened);
+  try {
+    const st = fs.fstatSync(opened.fd);
+    assert.equal(st.isFile(), true);
+    assert.equal(st.size, opened.size);
+    const head = Buffer.alloc(3);
+    fs.readSync(opened.fd, head, 0, 3, 0);
+    assert.deepEqual(head, Buffer.from([0xff, 0xd8, 0xff]));
+  } finally {
+    fs.closeSync(opened.fd);
+  }
+
+  // Symlinked dataset entry is rejected by openSafeTestCasePhoto
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-fd-symlink-'));
+  try {
+    const photosDir = path.join(tmpRoot, 'data', 'test-cases', 'TC-98-fd', 'photos');
+    fs.mkdirSync(photosDir, { recursive: true });
+    const outsideSecret = path.join(tmpRoot, 'outside.jpg');
+    fs.writeFileSync(outsideSecret, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    let linked = false;
+    try {
+      fs.symlinkSync(outsideSecret, path.join(photosDir, 'leak.jpg'));
+      linked = true;
+    } catch {
+      // Symlinks may require elevated privileges on Windows
+    }
+    if (linked) {
+      assert.equal(openSafeTestCasePhoto('TC-98', 'leak.jpg', tmpRoot), null);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // HTTP photo route streams from the single opened fd and returns valid JPEG bytes
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    const photoRes = await fetch(
+      `http://127.0.0.1:${port}/api/test-case-photo/${encodeURIComponent(tc01.id)}/${encodeURIComponent(firstPhoto)}`,
+      { headers: { Cookie: cookie } },
+    );
+    assert.equal(photoRes.status, 200);
+    assert.equal(photoRes.headers.get('content-type'), 'image/jpeg');
+    const bytes = Buffer.from(await photoRes.arrayBuffer());
+    assert.equal(bytes.length, Number(photoRes.headers.get('content-length')));
+    assert.deepEqual(bytes.subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

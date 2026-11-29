@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { OfficialChecklist } from '../src/pipeline/reonic-checklist.types.ts';
 import { getBuiltInSchemas, getSchemaById } from '../src/pipeline/schema.ts';
-import { isContainedRegularFile, readRegularFileSafe } from './safe-cache.ts';
+import {
+  isContainedRegularFile,
+  openRegularFileSafe,
+  readRegularFileSafe,
+  readRegularFileSafeAsync,
+} from './safe-cache.ts';
 import type {
   ChecklistBlockSchema,
   ChecklistItemSchema,
@@ -172,7 +177,12 @@ const OFFICIAL_PHOTO_DIRS: readonly (readonly string[])[] = [
 function resolveOfficialPhotoDir(rootDir: string): string | null {
   for (const segments of OFFICIAL_PHOTO_DIRS) {
     const dir = path.resolve(rootDir, ...segments);
-    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+    try {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || st.isSymbolicLink()) continue;
+    } catch {
+      continue;
+    }
     const hasImages = fs
       .readdirSync(dir)
       .some((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('._') && !f.startsWith('.'));
@@ -282,33 +292,58 @@ export function resolveSafeOfficialReonicPhotoPath(
 }
 
 /**
+ * Single-open TOCTOU-safe opener for official Reonic photos: opens ONCE with `O_NOFOLLOW`,
+ * verifies `fstat(fd).isFile()` and realpath containment, and returns `{ fd, size, mime }`.
+ */
+export function openSafeOfficialReonicPhoto(
+  fileName: string,
+  rootDir = process.cwd(),
+): { fd: number; size: number; mime: 'image/jpeg' | 'image/png' | 'image/webp' } | null {
+  const baseDir = resolveOfficialPhotoDir(rootDir);
+  if (!baseDir) return null;
+  const target = path.basename(fileName);
+  const diskName = listOfficialReonicPhotos(rootDir).find((f) => f === target);
+  if (!diskName) return null;
+  const full = path.resolve(baseDir, diskName);
+  if (!full.startsWith(baseDir + path.sep)) return null;
+  const opened = openRegularFileSafe(full, baseDir);
+  if (!opened) return null;
+  const ext = path.extname(diskName).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  return { ...opened, mime };
+}
+
+/**
  * Pre-load budget check using `lstatSync` only (zero file bytes read into RAM).
  * Allows `/api/analyze` to enforce photo count and base64 byte caps BEFORE reading/encoding files.
  */
 export function estimateOfficialReonicPhotoSubsetBudget(
   fileNames: string[],
   rootDir = process.cwd(),
-): { count: number; estimatedBase64Chars: number } {
+): { count: number; estimatedBase64Chars: number; maxSingleBase64Chars: number } {
   const baseDir = resolveOfficialPhotoDir(rootDir);
-  if (!baseDir) return { count: 0, estimatedBase64Chars: 0 };
+  if (!baseDir) return { count: 0, estimatedBase64Chars: 0, maxSingleBase64Chars: 0 };
   const requested = new Set(fileNames.map((n) => path.basename(n)));
   const availableOnDisk = listOfficialReonicPhotos(rootDir);
   let count = 0;
   let estimatedBase64Chars = 0;
+  let maxSingleBase64Chars = 0;
   for (const diskName of availableOnDisk) {
     if (!requested.has(diskName)) continue;
     const full = path.resolve(baseDir, diskName);
     if (!full.startsWith(baseDir + path.sep) || !isContainedRegularFile(full, baseDir)) continue;
     try {
       const st = fs.lstatSync(full);
-      if (!st.isFile()) continue;
+      if (!st.isFile() || st.isSymbolicLink()) continue;
+      const singleChars = Math.ceil(st.size / 3) * 4;
       count += 1;
-      estimatedBase64Chars += Math.ceil(st.size / 3) * 4;
+      estimatedBase64Chars += singleChars;
+      if (singleChars > maxSingleBase64Chars) maxSingleBase64Chars = singleChars;
     } catch {
       continue;
     }
   }
-  return { count, estimatedBase64Chars };
+  return { count, estimatedBase64Chars, maxSingleBase64Chars };
 }
 
 export function loadOfficialReonicPhotoSubset(
@@ -325,6 +360,33 @@ export function loadOfficialReonicPhotoSubset(
     const full = path.resolve(baseDir, diskName);
     if (!full.startsWith(baseDir + path.sep)) continue;
     const buf = readRegularFileSafe(full, baseDir);
+    if (!buf) continue;
+    const ext = path.extname(diskName).toLowerCase();
+    const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    out.push({
+      id: diskName.replace(/\.[^.]+$/, ''),
+      fileName: diskName,
+      mimeType,
+      base64Data: buf.toString('base64'),
+    });
+  }
+  return out;
+}
+
+export async function loadOfficialReonicPhotoSubsetAsync(
+  fileNames: string[],
+  rootDir = process.cwd(),
+): Promise<InputPhoto[]> {
+  const baseDir = resolveOfficialPhotoDir(rootDir);
+  if (!baseDir) return [];
+  const requested = new Set(fileNames.map((n) => path.basename(n)));
+  const availableOnDisk = listOfficialReonicPhotos(rootDir);
+  const out: InputPhoto[] = [];
+  for (const diskName of availableOnDisk) {
+    if (!requested.has(diskName)) continue;
+    const full = path.resolve(baseDir, diskName);
+    if (!full.startsWith(baseDir + path.sep)) continue;
+    const buf = await readRegularFileSafeAsync(full, baseDir);
     if (!buf) continue;
     const ext = path.extname(diskName).toLowerCase();
     const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';

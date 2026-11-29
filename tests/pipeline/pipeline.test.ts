@@ -257,26 +257,7 @@ test('POST /api/analyze HTTP endpoint returns filled checklist with inline evide
       body: JSON.stringify({
         visitId: 'http-smoke-1',
         schemaId: 'reonic-pv-heatpump-v1',
-        photos: [
-          {
-            id: 'p1',
-            fileName: 'dach.jpg',
-            mimeType: 'image/jpeg',
-            base64Data:
-              '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
-            visualCaptionHint: 'Dach mit Frankfurter Pfanne, Gerüst frei',
-            quality: { sharpness: 85, brightness: 140 },
-          },
-        ],
-        transcript: [
-          {
-            id: 's1',
-            speaker: 'homeowner',
-            startSeconds: 10,
-            timestamp: '00:10',
-            text: 'Umsetzung in 2 bis 3 Monaten, kein Denkmalschutz.',
-          },
-        ],
+        testCaseId: 'TC-01',
       }),
     });
     assert.equal(res.status, 200);

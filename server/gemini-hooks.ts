@@ -276,10 +276,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         // and a valid issues array (never treat missing/malformed fields as passed).
         const rawOk = found?.ok !== undefined ? found.ok : found?.qualityPassed;
         const modelOk =
-          Boolean(p.base64Data) &&
-          found !== undefined &&
-          rawOk === true &&
-          hasValidIssuesField;
+          Boolean(p.base64Data) && found !== undefined && rawOk === true && hasValidIssuesField;
         const qualityPassed =
           modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
 
@@ -291,7 +288,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           assignedSlotItemIds: mappedSlots,
           qualityPassed,
           qualityIssues: Array.from(issues),
-          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+          summary: String(found?.sum || found?.summary || 'Geprüfte Aufnahme'),
           ...(focusBox2d ? { focusBox2d } : {}),
         };
       });
