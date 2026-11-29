@@ -212,6 +212,10 @@ export function AphanFieldStudio({
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
   const [visitStateVersion, setVisitStateVersion] = useState<number>(0);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  // Honest home badge: "ready" only with a Gemini key and a working API session.
+  const [backendReadiness, setBackendReadiness] = useState<'ready' | 'no-ai' | 'no-session'>(
+    'ready',
+  );
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
 
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
@@ -280,6 +284,9 @@ export function AphanFieldStudio({
   useEffect(() => {
     void checkBackendHealth().then((info) => {
       setBackendConnected(info.connected);
+      setBackendReadiness(
+        info.sessionOk === false ? 'no-session' : info.aiConfigured === false ? 'no-ai' : 'ready',
+      );
     });
   }, []);
 
@@ -1717,7 +1724,13 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
+  const homeBadgeLabel = !backendConnected
+    ? 'Offline-Snapshots'
+    : backendReadiness === 'no-session'
+      ? 'Ohne Zugangscode · Snapshots'
+      : backendReadiness === 'no-ai'
+        ? 'Demo-Modus · ohne KI'
+        : 'Pipeline bereit';
   const scopedRisks = useMemo(
     () =>
       risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),
