@@ -648,3 +648,40 @@ export function selectSharpestFrames(
   }
   return picked;
 }
+
+export type QuarterTurn = 0 | 90 | 180 | 270;
+
+/**
+ * The same photo in four quarter turns (clockwise), small JPEGs for an orientation question.
+ * One ffmpeg run; throws a MediaToolError when ffmpeg is missing or the image is unreadable.
+ */
+export async function quarterTurnJpegs(
+  jpeg: Buffer,
+  maxSide = 448,
+): Promise<Record<QuarterTurn, Buffer>> {
+  return withTempDir(async (dir) => {
+    const input = path.join(dir, 'in.jpg');
+    await fs.promises.writeFile(input, jpeg);
+    const out = (turn: QuarterTurn) => path.join(dir, `r${turn}.jpg`);
+    await runTool(
+      ffmpegBin(),
+      [
+        ...COMMON_INPUT_ARGS,
+        '-i',
+        input,
+        '-filter_complex',
+        `[0:v]scale=${maxSide}:${maxSide}:force_original_aspect_ratio=decrease,split=4[a][b][c][d];` +
+          '[b]transpose=1[b1];[c]transpose=1,transpose=1[c1];[d]transpose=2[d1]',
+        ...['-map', '[a]', '-q:v', '5', out(0)],
+        ...['-map', '[b1]', '-q:v', '5', out(90)],
+        ...['-map', '[c1]', '-q:v', '5', out(180)],
+        ...['-map', '[d1]', '-q:v', '5', out(270)],
+      ],
+      { timeoutMs: 5000 },
+    );
+    const [r0, r90, r180, r270] = await Promise.all(
+      ([0, 90, 180, 270] as const).map((t) => fs.promises.readFile(out(t))),
+    );
+    return { 0: r0, 90: r90, 180: r180, 270: r270 };
+  });
+}

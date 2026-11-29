@@ -3,7 +3,8 @@
  * that plays test-case photos through the viewfinder instead of a real camera.
  */
 
-import type { PhotoQualityReport } from '../photoQuality';
+import { componentNameFromLabel } from '../../pipeline/componentName.ts';
+import { getIssueLabel, type PhotoQualityReport } from '../photoQuality.ts';
 
 export type LiveFrameTarget = { id: string; label: string; requirement?: string };
 
@@ -16,7 +17,9 @@ export type LiveFrameRejectReason =
   | 'obstructed'
   | 'cropped'
   | 'wrong_subject'
-  | 'unreadable_details';
+  | 'unreadable_details'
+  | 'tilted'
+  | 'open_hak';
 
 export type LiveFrameResponse = {
   mode: 'live-gemini' | 'unavailable';
@@ -48,6 +51,8 @@ const REJECT_REASON_LABELS: Record<LiveFrameRejectReason, string> = {
   cropped: 'Abgeschnitten',
   wrong_subject: 'Falsches Motiv',
   unreadable_details: 'Details unlesbar',
+  tilted: 'Schief',
+  open_hak: 'Hausanschlusskasten offen',
 };
 
 /**
@@ -61,13 +66,17 @@ export function evaluateCapturedPhotoDecision(params: {
   isOffline: boolean;
   liveError?: string | null;
 }): PhotoCheckDecision {
-  const { slotLabel, localReport, liveResult, isOffline, liveError } = params;
+  const { localReport, liveResult, isOffline, liveError } = params;
+  // Short title: "Passt · Hausanschlusskasten", not the full checklist label.
+  const slotLabel = componentNameFromLabel(params.slotLabel);
 
   if (localReport.status === 'warn') {
+    // Same shape as the online check: reason in the title, one short instruction below.
+    const first = localReport.issues[0];
     return {
       status: 'reject',
-      headline: 'Foto passt noch nicht',
-      detail: `${localReport.summary}: ${localReport.guidance}`,
+      headline: first ? `Passt nicht · ${getIssueLabel(first)}` : 'Passt nicht',
+      detail: localReport.guidance,
       source: 'offline-local',
       reasons: localReport.issues,
     };
@@ -76,8 +85,8 @@ export function evaluateCapturedPhotoDecision(params: {
   if (isOffline) {
     return {
       status: 'pass',
-      headline: `Lokal ok · ${slotLabel}`,
-      detail: 'Schärfe & Licht lokal geprüft · KI-Inhaltscheck folgt online',
+      headline: `Gespeichert · ${slotLabel}`,
+      detail: 'Schärfe und Licht ok · Inhalt wird online geprüft',
       source: 'offline-local',
       reasons: [],
     };
@@ -86,10 +95,10 @@ export function evaluateCapturedPhotoDecision(params: {
   if (!liveResult || liveResult.mode === 'unavailable') {
     return {
       status: 'reject',
-      headline: 'KI-Prüfung nicht erreichbar',
+      headline: 'Prüfung gerade nicht möglich',
       detail: liveError
-        ? `Motiv konnte nicht geprüft werden (${liveError}). Bitte erneut aufnehmen.`
-        : 'Motiv konnte nicht durch die KI geprüft werden. Bitte erneut aufnehmen.',
+        ? 'Keine Verbindung zur Prüfung. Bitte erneut aufnehmen.'
+        : 'Motiv konnte nicht geprüft werden. Bitte erneut aufnehmen.',
       source: 'live-ai',
       reasons: ['ai_unavailable'],
     };
@@ -100,8 +109,8 @@ export function evaluateCapturedPhotoDecision(params: {
       status: 'pass',
       headline: `Passt · ${slotLabel}`,
       detail: liveResult.component
-        ? `${liveResult.component} · scharf & alle Infos vollständig`
-        : 'Scharf & alle Infos für den Planer sichtbar',
+        ? `${liveResult.component} · scharf und vollständig`
+        : 'Scharf und alles Wichtige im Bild',
       source: 'live-ai',
       reasons: [],
       matchedItemId: liveResult.matchedItemId,
@@ -113,12 +122,15 @@ export function evaluateCapturedPhotoDecision(params: {
     liveResult.hint ||
     (reasonTags.length > 0
       ? `${reasonTags.join(' · ')}: bitte neu aufnehmen`
-      : 'Infos reichen noch nicht aus: bitte neu aufnehmen');
+      : 'Wichtige Details fehlen: bitte neu aufnehmen');
 
   return {
     status: 'reject',
-    headline:
-      reasonTags.length > 0 ? `Passt nicht · ${reasonTags[0]}` : 'Foto reicht noch nicht aus',
+    headline: liveResult.rejectReasons?.includes('open_hak')
+      ? 'Achtung · Hausanschlusskasten offen'
+      : reasonTags.length > 0
+        ? `Passt nicht · ${reasonTags[0]}`
+        : 'Foto reicht noch nicht aus',
     detail,
     source: 'live-ai',
     reasons: liveResult.rejectReasons ?? [],

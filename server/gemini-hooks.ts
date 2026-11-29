@@ -11,6 +11,7 @@ import type {
 } from '../src/pipeline/types.ts';
 import { normalizeComponentBox2d } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
+import { cleanGermanModelText } from './german-text.ts';
 import { generateGeminiJson, type GeminiInlinePart } from './partners/gemini.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
 
@@ -26,11 +27,24 @@ function clampConfidence(raw: unknown, fallback = 0.88): number {
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
 }
 
+/**
+ * One spelling for a current rating: "63A", "63 Ampere", "3x 63A" all become "63 A", so the
+ * same fuse from photo and conversation never shows up as two different values.
+ */
+export function normalizeAmpereValue(value: string): string {
+  const m = value.trim().match(/^(?:[1-3]\s*[x×]\s*)?(\d{2,3})\s*(?:a|amps?|ampere)$/i);
+  return m ? `${m[1]} A` : value.trim();
+}
+
 function normalizeProposedValues(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String).filter((s) => s.trim().length > 0);
-  if (typeof raw === 'string' && raw.trim().length > 0) return [raw.trim()];
-  if (typeof raw === 'number' && Number.isFinite(raw)) return [String(raw)];
-  return [];
+  const values = Array.isArray(raw)
+    ? raw.map(String)
+    : typeof raw === 'string'
+      ? [raw]
+      : typeof raw === 'number' && Number.isFinite(raw)
+        ? [String(raw)]
+        : [];
+  return values.map(normalizeAmpereValue).filter((s) => s.length > 0);
 }
 
 function unwrapArray<T>(val: unknown, key: string): T[] {
@@ -208,16 +222,17 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
       }>({
         systemInstruction: [
           'Multimodal Site-Visit Vision Analyzer (PV, Heat Pump & Electrical). Return BOTH `triage` and `facts` in one compact JSON object.',
-          '1) `triage`: For EVERY photo P1..Pn, assign its SINGLE best-matching primary SLOT code in `s` (1 photo -> 1 primary slot: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors", roof with visible solar thermal collectors -> "Photos of the roof surfaces" OR "Photos of the solar thermal system").',
-          '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark/underexposed so details cannot be read! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`. Optionally include a tight `box` `[ymin,xmin,ymax,xmax]` (0..1000) around the main technical component in that photo (omit `box` if the whole scene is a wide overview).',
+          '1) `triage`: For EVERY photo P1..Pn, assign its best-matching primary SLOT code in `s` (normally 1 photo -> 1 primary slot; ONLY when one photo shows two different required components each completely and clearly, e.g. an open meter cabinet AND a closed HAK side by side, list both slot codes and add `per`, one entry per slot with its own tight `box` around THAT component and its own `sum`, e.g. "per":[{"s":"SLOT3","box":[...],"sum":"Zählerschrank modern, ..."},{"s":"SLOT4","box":[...],"sum":"Hausanschlusskasten 63 A, ..."}]: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors", roof with visible solar thermal collectors -> "Photos of the roof surfaces" OR "Photos of the solar thermal system").',
+          '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark/underexposed so details cannot be read! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`. Optionally include a tight `box` `[ymin,xmin,ymax,xmax]` (0..1000) around the main technical component in that photo (for a heating photo: boiler and storage tank together) (omit `box` if the whole scene is a wide overview).',
           '2) `facts`: Extract ONLY visual facts proven in SHARP (`ok=true`) photos.',
           '   - MULTI-PHOTO CONTRADICTIONS: If two DIFFERENT sharp photos show CONFLICTING facts for the same question (e.g. main house roof has Frankfurt pan tiles in P1 while garage/annex roof has corrugated fibre-cement/asbestos sheets in P2; OR east facade is clear for scaffolding in P3 while south facade has a glass conservatory blocking scaffolding in P4; OR upstairs modern sub-panel in P5 vs. basement old Diazed wooden panel in P6), emit SEPARATE fact entries for EACH photo with its own `p` and `v` so Step 4 detects the Photo-vs-Photo conflict!',
           '   - Radio/Checkbox `v` MUST match exact strings from `options` (distinguish `"Frankfurt pan tile"` = flat-trough concrete tile with rounded roll vs `"Pantile"` = continuous S-curved clay tile; for weathered grey corrugated fibre-cement / Eternit sheets choose `"Other"` plus `haz:["corrugated_fibre_cement_asbestos"]`!).',
           '   - If a sharp roof photo clearly shows solar thermal collectors (dark flat-plate or glass evacuated-tube solar thermal panels on the roof), extract `"Yes"` for `"Is there a solar thermal system?"` with `haz:["solar_thermal_present"]`.',
           '   - If a sharp photo shows a closed/sealed HAK with NO external amperage label (no "63A", no "35A"), set `iss:["closed_cover"]` in triage AND emit `haz:["sealed_hak_unreadable"]` (and `closed=true`, `v=[]` if a main-fuse question exists).',
-          '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, ONLY the solar thermal collector array, or a 3 to 5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`); omit `box` if the entire scene applies uniformly.',
+          '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank for a hot-water question, boiler AND storage tank together for the heating system photo slot, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, ONLY the solar thermal collector array, or a 3 to 5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`); omit `box` if the entire scene applies uniformly.',
           '   - Include <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m","solar_thermal_present","existing_pv_present","sealed_hak_unreadable"]`.',
           '   - Keine Gedankenstriche (— oder –) in Sätzen verwenden; stattdessen Doppelpunkt, Komma oder Punkt nutzen (no em-dashes or spaced en-dashes in `sum` or `obs`).',
+          '   - Write `sum` and `obs` in plain German with real umlauts (ä, ö, ü, ß), e.g. "Zählerschrank", "Außenfläche", never "Zaehlerschrank" or "Aussenflaeche". Start `obs` and `sum` with a 2 to 4 word tag naming the component and its key finding, then a comma, then the detail (e.g. "Hausanschlusskasten 63 A, Plombe intakt", "Faserzement-Wellplatten, Asbestverdacht auf Nebengebäude", "Gastherme mit Speicher, Buderus und Viessmann"). The tag is shown on the photo: never a room or area word alone ("Heizungsraum", "Außenbereich", "Nebengebäude") and never a lone adjective.',
           'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"...","box":[240,280,620,710]}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[260,310,540,680],"obs":"...","closed":false,"haz":[]}]}',
         ].join('\n'),
         parts,
@@ -242,6 +257,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         summary?: string;
         box?: unknown;
         box_2d?: unknown;
+        per?: unknown;
       }>(data, 'triage');
 
       const triage: PhotoTriageItem[] = photos.map((p, idx) => {
@@ -279,6 +295,19 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
 
         const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
+        const slotBoxes: Record<string, BoundingBox2D> = {};
+        const slotSummaries: Record<string, string> = {};
+        if (qualityPassed && mappedSlots.length > 1 && Array.isArray(found?.per)) {
+          for (const entry of found.per as { s?: unknown; box?: unknown; sum?: unknown }[]) {
+            const slotId = slotAliasToReal.get(String(entry?.s ?? ''));
+            if (!slotId || !mappedSlots.includes(slotId)) continue;
+            const box = sanitizeBox2d(entry.box);
+            if (box) slotBoxes[slotId] = box;
+            if (typeof entry.sum === 'string' && entry.sum.trim()) {
+              slotSummaries[slotId] = cleanGermanModelText(entry.sum.trim());
+            }
+          }
+        }
 
         return {
           photoId: p.id,
@@ -286,10 +315,12 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           assignedSlotItemIds: mappedSlots,
           qualityPassed,
           qualityIssues: Array.from(issues),
-          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`)
-            .replace(/\s+[—–]\s+|—/g, ': ')
-            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', '),
+          summary: cleanGermanModelText(
+            String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+          ),
           ...(focusBox2d ? { focusBox2d } : {}),
+          ...(Object.keys(slotBoxes).length > 0 ? { slotBoxes } : {}),
+          ...(Object.keys(slotSummaries).length > 0 ? { slotSummaries } : {}),
         };
       });
 
@@ -323,9 +354,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         const box = sanitizeBox2d(r.box ?? r.box_2d);
         const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
         const conf = clampConfidence(r.c ?? r.confidence, 0.88);
-        const obs = String(r.obs ?? r.observation ?? '')
-          .replace(/\s+[—–]\s+|—/g, ': ')
-          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ');
+        const obs = cleanGermanModelText(String(r.obs ?? r.observation ?? ''));
         const closed = Boolean(r.closed ?? r.closedOrUnreadable);
 
         for (const itemObj of matchedItems) {
