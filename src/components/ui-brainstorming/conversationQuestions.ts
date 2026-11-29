@@ -111,6 +111,23 @@ const CONVERSATION_QUESTIONS: {
     alreadyAsked: /wärmeverteilung|fußbodenheizung|heat distribution|underfloor/i,
   },
   {
+    // Heat load comes from fuel use and the building, not from photos.
+    id: 'conv_heating_fuel',
+    label: 'Womit wird aktuell geheizt?',
+    zoneId: 'keller',
+    scopes: ['heatpump'],
+    itemType: 'Freetext',
+    alreadyAsked: /womit.*geheizt|brennstoff|energieträger|heating fuel|type of heating/i,
+  },
+  {
+    id: 'conv_heating_consumption',
+    label: 'Wie hoch war der Heizverbrauch pro Jahr (Gas in kWh, Öl in Litern)?',
+    zoneId: 'keller',
+    scopes: ['heatpump'],
+    itemType: 'Freetext',
+    alreadyAsked: /heizverbrauch|gasverbrauch|ölverbrauch|heating consumption|fuel consumption/i,
+  },
+  {
     id: 'conv_competing_offer',
     label: 'Liegt schon ein Vergleichsangebot vor?',
     zoneId: 'wohnraum',

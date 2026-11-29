@@ -3872,3 +3872,37 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Name of the marked part: outside the zoom layer, always completely inside the stage. */
+.ap-stage-tag {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(300px, calc(100% - 24px));
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(17, 17, 19, 0.88);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.ap-stage-tag-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  flex-shrink: 0;
+  margin-top: 5px;
+}

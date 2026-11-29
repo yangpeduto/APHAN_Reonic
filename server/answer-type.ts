@@ -33,7 +33,7 @@ export function inferAnswerType(item: { id: string; label: string }): AnswerType
   if (/geburtsdatum|birth_date|date of birth|geburtstag/.test(s)) return 'date';
   if (/baujahr|gebaut|building_year|year of construction|year built/.test(s)) return 'year';
   if (
-    /kwh|kwp|m²|qm\b|wohnfläche|stromverbrauch|consumption|anlagengröße|system_size|dachneigung|roof_pitch|neigung|grad\b|ampere|hauptsicherung|nennstrom|main_fuse|abstand|distance|ladeleistung|wie viele|wie viel\b|anzahl|personen|wie hoch|wie groß|wie steil/.test(
+    /kwh|kwp|m²|qm\b|wohnfläche|stromverbrauch|heizverbrauch|consumption|anlagengröße|system_size|dachneigung|roof_pitch|neigung|grad\b|ampere|hauptsicherung|nennstrom|main_fuse|abstand|distance|ladeleistung|wie viele|wie viel\b|anzahl|personen|wie hoch|wie groß|wie steil/.test(
       s,
     )
   ) {

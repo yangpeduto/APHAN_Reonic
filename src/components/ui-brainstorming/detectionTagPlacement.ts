@@ -189,3 +189,54 @@ export function shortenDetectionTag(text: string): string {
     .trim();
   return tag || text;
 }
+
+export type ScreenRect = { left: number; top: number; right: number; bottom: number };
+
+/** Keeps a 24 px round stage corner clear of a rectangular tag. */
+export const TAG_SCREEN_MARGIN_PX = 12;
+const TAG_SCREEN_GAP_PX = 6;
+
+/**
+ * Final on-screen position of the tag, in pixels relative to the visible stage. Unlike the
+ * layout estimate above it works from MEASURED sizes: where the box really is right now (also
+ * while the photo is zoomed or dragged), how big the tag really is, and which area the round
+ * buttons cover. The result is always completely inside the stage: above the box, else below,
+ * else inside its top edge, then clamped; never under the buttons.
+ */
+export function computeTagScreenPosition(params: {
+  box: ScreenRect;
+  stage: { width: number; height: number };
+  tag: { width: number; height: number };
+  /** Area of the round buttons on the photo (relative to the stage); the tag stays out of it. */
+  avoid?: ScreenRect | null;
+}): { left: number; top: number } {
+  const { box, stage, tag, avoid } = params;
+  const m = TAG_SCREEN_MARGIN_PX;
+  const maxLeft = Math.max(m, stage.width - m - tag.width);
+  const maxTop = Math.max(m, stage.height - m - tag.height);
+  const clampLeft = (v: number) => Math.min(maxLeft, Math.max(m, v));
+  const clampTop = (v: number) => Math.min(maxTop, Math.max(m, v));
+
+  const anchorRight = (box.left + box.right) / 2 > stage.width / 2;
+  const left = clampLeft(anchorRight ? box.right - tag.width : box.left);
+
+  const fits = (top: number) => top >= m && top + tag.height <= stage.height - m;
+  const above = box.top - TAG_SCREEN_GAP_PX - tag.height;
+  const below = box.bottom + TAG_SCREEN_GAP_PX;
+  let top = fits(above) ? above : fits(below) ? below : clampTop(box.top + 8);
+
+  if (avoid) {
+    // With a little air around the buttons, so the tag never touches them.
+    const g = TAG_SCREEN_GAP_PX;
+    const overlaps =
+      left < avoid.right + g &&
+      left + tag.width > avoid.left - g &&
+      top < avoid.bottom + g &&
+      top + tag.height > avoid.top - g;
+    if (overlaps) {
+      const aboveButtons = avoid.top - g - tag.height - 1;
+      top = aboveButtons >= m ? aboveButtons : clampTop(m);
+    }
+  }
+  return { left: Math.round(left), top: Math.round(top) };
+}

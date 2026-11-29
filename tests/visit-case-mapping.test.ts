@@ -67,12 +67,13 @@ test('real TC-03 and TC-04 snapshots spread across all 4 UI zones without losing
       isSnapshot: true,
     });
 
-    // 62 official Reonic items + 7 non-overlapping open conversation questions (`conv_*`)
+    // 62 official Reonic items + 9 non-overlapping open conversation questions (`conv_*`; the
+    // heating fuel and yearly heating consumption were added for the heat load)
     // so large demo visits also keep enough open spoken questions for live voice test runs.
     assert.equal(
       mapped.items.length,
-      69,
-      `${caseId} should expose 62 official items plus 7 open conversation questions`,
+      71,
+      `${caseId} should expose 62 official items plus 9 open conversation questions`,
     );
 
     const byZone = new Map<string, BrainstormChecklistItem[]>();
