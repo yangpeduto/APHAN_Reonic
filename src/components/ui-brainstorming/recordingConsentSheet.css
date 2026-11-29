@@ -1,109 +1,48 @@
-/* Einwilligungs-Auswahl vor Start der Sprachaufnahme (§ 201 StGB) — monochrom, kompakt. */
+/* Einwilligung zur Aufnahme mit Unterschrift. Baut auf den Klassen des Abschluss-Blatts auf
+   (.ap-summary-*), damit eine spätere Umgestaltung beide Blätter gleich trifft. Nur Tokens. */
 
-.ap-consent-mode-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin: -6px 2px 10px;
-  min-width: 0;
-  box-sizing: border-box;
-}
-
-.ap-consent-mode-btn {
-  min-height: 26px;
-  border: 0;
-  background: transparent;
-  padding: 2px 6px;
-  border-radius: 8px;
-  color: var(--ap-fg-muted);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.3;
-  cursor: pointer;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  text-align: right;
-  -webkit-tap-highlight-color: transparent;
-  transition: color 140ms ease;
-}
-
-.ap-consent-mode-btn:hover {
-  color: var(--ap-fg-light);
-}
-
-.ap-consent-mode-btn:focus-visible {
-  outline: 2px solid var(--ap-fg-light);
-  outline-offset: 2px;
-}
-
-.ap-consent-backdrop {
-  position: fixed;
-  inset: 0;
+/* Über dem Abschluss-Blatt, damit die Einwilligung auch von dort geöffnet werden kann. */
+.ap-summary-backdrop.ap-consent-layer {
   z-index: 130;
-  background: rgba(0, 0, 0, 0.66);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  box-sizing: border-box;
 }
 
-.ap-app[data-device='handy'] .ap-consent-backdrop {
+.ap-consent-form:focus {
+  outline: none;
+}
+
+/* Tablet: Blatt von unten wie am Handy. PC bleibt eine zentrierte Karte. */
+.ap-app[data-device='tablet'] .ap-consent-layer {
   align-items: flex-end;
-  padding: 12px;
+  padding: 0;
 }
 
-.ap-consent-sheet {
-  width: 100%;
-  max-width: 380px;
-  min-width: 0;
-  background: var(--ap-stone, #ffffff);
-  color: var(--ap-ink, #09090b);
-  border-radius: 26px;
-  border: 1px solid var(--ap-stone-line, rgba(9, 9, 11, 0.1));
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.45);
-  padding: 20px;
-  box-sizing: border-box;
-  animation: ap-consent-in 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+.ap-app[data-device='tablet'] .ap-consent-form {
+  max-width: 680px;
+  max-height: 90dvh;
+  border-radius: 32px 32px 0 0;
+  padding: 12px 24px calc(22px + env(safe-area-inset-bottom, 0px));
 }
 
-.ap-app[data-device='handy'] .ap-consent-sheet {
-  max-width: 351px;
+.ap-app[data-device='tablet'] .ap-consent-form .ap-summary-grabber {
+  display: block;
 }
 
-@keyframes ap-consent-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.ap-app[data-device='pc'] .ap-consent-form {
+  max-width: 520px;
 }
 
-.ap-consent-title {
+.ap-app[data-device='handy'] .ap-consent-form {
+  max-height: 92dvh;
+}
+
+/* Kurze Liste: höchstens fünf Zeilen */
+.ap-consent-points {
+  list-style: none;
   margin: 0;
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.24;
-  color: var(--ap-ink, #09090b);
-  overflow-wrap: anywhere;
-}
-
-.ap-consent-desc {
-  margin: 5px 0 16px;
-  font-size: 13.5px;
-  line-height: 1.38;
-  color: var(--ap-ink-soft, #52525b);
-  overflow-wrap: anywhere;
-}
-
-.ap-consent-actions {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -111,73 +50,260 @@
   box-sizing: border-box;
 }
 
-.ap-consent-choice {
-  width: 100%;
-  min-width: 0;
-  min-height: 48px;
-  padding: 12px 16px;
-  border-radius: 16px;
-  font: inherit;
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  text-align: center;
+.ap-consent-points li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ap-ink);
   overflow-wrap: anywhere;
-  box-sizing: border-box;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    transform 140ms cubic-bezier(0.32, 0.72, 0, 1),
-    border-color 140ms ease,
-    background-color 140ms ease;
 }
 
-.ap-consent-choice.is-primary {
-  background: #111113;
-  color: #ffffff;
-  border: 1.5px solid #111113;
+.ap-consent-points li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ap-ink-faint);
 }
 
-.ap-consent-choice.is-secondary {
-  background: var(--ap-stone-elevated, #f5f5f7);
-  color: var(--ap-ink, #09090b);
-  border: 1.5px solid var(--ap-stone-line, rgba(9, 9, 11, 0.12));
-}
-
-.ap-consent-choice.is-secondary.is-selected {
-  border-color: var(--ap-ink, #09090b);
-}
-
-.ap-consent-cancel {
-  width: 100%;
+/* Details (Art. 13 DSGVO) */
+.ap-consent-details {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  min-height: 40px;
-  margin-top: 2px;
-  padding: 8px 12px;
+}
+
+.ap-consent-details-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-left: -6px;
+  padding: 0 6px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 10px;
   background: transparent;
-  color: var(--ap-ink-soft, #52525b);
+  color: var(--ap-ink-soft);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.ap-consent-details-toggle svg {
+  transition: transform 200ms var(--ap-spring, ease);
+}
+
+.ap-consent-details-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.ap-consent-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 4px;
+  min-width: 0;
+}
+
+.ap-consent-details-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ap-consent-details-heading {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ap-ink);
+}
+
+.ap-consent-details-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.ap-consent-declaration {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ap-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Eine unterschreibende Person: Name und Unterschriftsfeld */
+.ap-consent-signer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ap-stone-line);
+  min-width: 0;
+}
+
+.ap-consent-declaration + .ap-consent-signer {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ap-consent-signer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ap-consent-signer-head .ap-summary-section-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-consent-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ap-ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-consent-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ap-consent-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ap-ink-soft);
+}
+
+.ap-consent-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ap-stone-line);
+  background: var(--ap-stone-elevated);
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.3;
   box-sizing: border-box;
 }
 
-.ap-consent-choice:active,
-.ap-consent-cancel:active {
-  transform: scale(0.98);
+.ap-consent-input:focus-visible {
+  outline: 2px solid var(--ap-ink);
+  outline-offset: 1px;
 }
 
-.ap-consent-choice:focus-visible,
-.ap-consent-cancel:focus-visible {
-  outline: 2px solid var(--ap-ink, #09090b);
+.ap-consent-form .ap-signature-pad {
+  margin-top: 0;
+}
+
+.ap-consent-form .ap-signature-surface {
+  min-height: 140px;
+  max-height: 200px;
+}
+
+.ap-consent-signed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ap-consent-link {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ap-consent-signer-head .ap-consent-link {
+  align-self: center;
+  margin-left: 0;
+}
+
+.ap-consent-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px dashed color-mix(in srgb, var(--ap-ink) 22%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-consent-form .ap-summary-primary:disabled {
+  opacity: 0.38;
+  cursor: default;
+  transform: none;
+}
+
+.ap-consent-form .ap-summary-quiet {
+  min-height: 44px;
+}
+
+.ap-consent-link:focus-visible,
+.ap-consent-add:focus-visible,
+.ap-consent-details-toggle:focus-visible {
+  outline: 2px solid var(--ap-ink);
   outline-offset: 2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ap-consent-sheet {
-    animation: none;
-  }
+/* Ruhige Zeile „Einwilligung · 14:02“ (Verlauf in der Fragekarte und Abschluss-Blatt) */
+.ap-consent-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ap-ink-soft);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ap-consent-entry:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }

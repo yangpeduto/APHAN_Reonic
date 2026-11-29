@@ -101,10 +101,31 @@
 .ap-question-card.is-recording .ap-history-toggle,
 .ap-question-card.is-recording .ap-history-offline,
 .ap-question-card.is-recording .ap-history-meta,
-.ap-question-card.is-recording .ap-history-applied {
+.ap-question-card.is-recording .ap-history-applied,
+.ap-question-card.is-recording .ap-consent-entry {
   color: rgba(255, 255, 255, 0.68);
 }
 
 .ap-question-card.is-recording .ap-history-text {
   color: #ffffff;
+}
+
+.ap-history-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.ap-history-list.is-withdrawn .ap-history-text {
+  color: var(--ap-ink-faint);
+}
+
+.ap-question-card.is-recording .ap-history-list.is-withdrawn .ap-history-text {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.ap-app[data-layout] .ap-consent-entry {
+  font-size: 14px;
 }

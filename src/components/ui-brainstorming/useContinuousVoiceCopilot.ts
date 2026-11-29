@@ -5,6 +5,7 @@ import {
   enqueueVoiceChunk,
   listPendingVoiceChunks,
   removeVoiceChunk,
+  removeVoiceChunksForVisit,
   type QueuedVoiceChunk,
 } from './voiceChunkStore.ts';
 import {
@@ -246,7 +247,7 @@ export type VisitRecordingApi = {
   ) => Promise<ResolvedRecordingPlayback | null>;
   getPartPlaybackSource: (partIndex: number) => Promise<ResolvedRecordingPlayback | null>;
   downloadRecording: (fileLabel?: string) => Promise<boolean>;
-  deleteRecording: () => Promise<void>;
+  deleteRecording: (options?: { silent?: boolean }) => Promise<void>;
 };
 
 class HttpTurnError extends Error {
@@ -485,6 +486,11 @@ export function useContinuousVoiceCopilot(params: {
   getActiveQuestion?: () => ActiveQuestionContext | null;
   /** Consent mode of a visit; `solo_notes` makes every turn a consultant note. */
   getRecordingMode?: (visitId: string) => VoiceRecordingMode | undefined;
+  /**
+   * Hard gate before the microphone opens (signed consent or own notes). Without it nothing is
+   * recorded; there is no silent recording.
+   */
+  canStartListening?: (visitId: string) => boolean;
   /** Richer view of the displayed question for the in-speech instant matcher. */
   getInstantQuestionTarget?: () => ActiveQuestionTarget | null;
   /**
@@ -1593,6 +1599,12 @@ export function useContinuousVoiceCopilot(params: {
   const startListening = useCallback(async () => {
     if (isListeningRef.current) return;
     const sessionVisitId = paramsRef.current.visitId;
+    if (
+      paramsRef.current.canStartListening &&
+      !paramsRef.current.canStartListening(sessionVisitId)
+    ) {
+      return;
+    }
     isListeningRef.current = true;
     setIsListening(true);
     setVisitBadge(sessionVisitId, 'Hört live mit · klare Antworten werden sofort abgehakt');
@@ -2320,22 +2332,53 @@ export function useContinuousVoiceCopilot(params: {
     [flushActiveRecordingSlice, refreshVisitRecordingSummary],
   );
 
-  const deleteRecording = useCallback(async (): Promise<void> => {
+  /**
+   * Consent withdrawn: stops at once without sealing the current utterance and deletes the audio
+   * of this visit that was buffered but not processed yet. Returns the number of deleted chunks.
+   */
+  const stopAndDiscardPendingAudio = useCallback(async (): Promise<number> => {
     const targetVisitId = paramsRef.current.visitId;
     if (isListeningRef.current) {
-      stopListening();
+      isListeningRef.current = false;
+      setIsListening(false);
+      teardownAudio(false);
     }
     await lastRecorderStopRef.current;
-    await deleteVisitRecording(targetVisitId);
-    const empty = createEmptyRecordingSummary(targetVisitId);
-    if (paramsRef.current.visitId === targetVisitId) {
-      recordingSummaryRef.current = empty;
-      setRecordingSummary(empty);
-      elapsedRef.current = 0;
-      setElapsedSeconds(0);
-    }
-    paramsRef.current.onNotify?.('Aufnahme gelöscht');
-  }, [stopListening]);
+    const removed = await removeVoiceChunksForVisit(targetVisitId);
+    if (paramsRef.current.visitId === targetVisitId) setQueuedOfflineCount(0);
+    return removed;
+  }, [teardownAudio]);
+
+  /** Removes the live transcript lines ("Verlauf") of one visit. */
+  const clearVisitTranscript = useCallback((targetVisitId: string) => {
+    setAllTranscriptHistory((prev) => prev.filter((h) => h.visitId !== targetVisitId));
+    setStatusBadgeByVisit((prev) => {
+      if (!(targetVisitId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetVisitId];
+      return next;
+    });
+  }, []);
+
+  const deleteRecording = useCallback(
+    async (options?: { silent?: boolean }): Promise<void> => {
+      const targetVisitId = paramsRef.current.visitId;
+      if (isListeningRef.current) {
+        stopListening();
+      }
+      await lastRecorderStopRef.current;
+      await deleteVisitRecording(targetVisitId);
+      const empty = createEmptyRecordingSummary(targetVisitId);
+      if (paramsRef.current.visitId === targetVisitId) {
+        recordingSummaryRef.current = empty;
+        setRecordingSummary(empty);
+        elapsedRef.current = 0;
+        setElapsedSeconds(0);
+      }
+      if (!options?.silent) paramsRef.current.onNotify?.('Aufnahme gelöscht');
+    },
+    [stopListening],
+  );
 
   const recording = useMemo<VisitRecordingApi>(
     () => ({
@@ -2411,6 +2454,8 @@ export function useContinuousVoiceCopilot(params: {
     /** Current position on the visit recording timeline in seconds. */
     getCurrentTimelineSeconds: getCurrentTimelineSec,
     flushAndSyncPendingAudio,
+    stopAndDiscardPendingAudio,
+    clearVisitTranscript,
   };
 }
 

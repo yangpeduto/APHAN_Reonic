@@ -3,6 +3,7 @@ import type { PhotoQualityReport } from '../photoQuality.ts';
 import type { InputTranscriptSegment } from '../../pipeline/types.ts';
 import type { PendingAnswer } from './AnswerProposal.tsx';
 import type { FieldAppointment } from './AppointmentsHome.tsx';
+import type { RecordingConsent } from './recordingConsent.ts';
 import type {
   BrainstormChecklistItem,
   BrainstormEvidence,
@@ -80,8 +81,11 @@ export type StudioVisitSnapshot = {
   selectedItemId: string;
   activeEvidenceId: string;
   visitStates: Record<string, PerAppointmentVisitSnapshot>;
-  /** How the consultant chose to record, per appointment id (stored as an extra plain field). */
-  recordingConsents?: Record<string, { mode: 'conversation' | 'solo_notes'; decidedAt: string }>;
+  /**
+   * How the consultant chose to record, per appointment id (stored as an extra plain field),
+   * including the signed consent (names, signature images, time, text version, withdrawal).
+   */
+  recordingConsents?: Record<string, RecordingConsent>;
   /** Test case loaded into an appointment from the demo tests, per appointment id. */
   testCaseOverrides?: Record<string, string>;
 };

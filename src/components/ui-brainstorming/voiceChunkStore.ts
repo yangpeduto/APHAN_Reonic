@@ -121,3 +121,13 @@ export async function removeVoiceChunk(id: string): Promise<void> {
     }
   });
 }
+
+/**
+ * Deletes every buffered, not yet processed audio chunk of one visit (consent withdrawn).
+ * Returns how many chunks were removed.
+ */
+export async function removeVoiceChunksForVisit(visitId: string): Promise<number> {
+  const pending = await listPendingVoiceChunks(visitId);
+  await Promise.all(pending.map((chunk) => removeVoiceChunk(chunk.id)));
+  return pending.length;
+}

@@ -112,11 +112,23 @@ import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManua
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
+  ConsentRecordSheet,
   RecordingConsentSheet,
   formatActiveConsentMode,
   type RecordingConsent,
-  type RecordingConsentMode,
 } from './RecordingConsentSheet';
+import {
+  applySignedConsent,
+  canStartRecording,
+  chooseSoloNotes,
+  clearVisitVoiceData,
+  decideRecordingStart,
+  formatConsentEntryLabel,
+  markVoiceDataDeleted,
+  sanitizeRecordingConsents,
+  withdrawRecordingConsent,
+  type SignedConsentRecord,
+} from './recordingConsent';
 import {
   CONNECTED_CASE_PRESETS,
   analyzeUploadedPayloadsForUi,
@@ -302,6 +314,7 @@ export function AphanFieldStudio({
   const [resigningItemId, setResigningItemId] = useState<string | null>(null);
   const [recordingConsents, setRecordingConsents] = useState<Record<string, RecordingConsent>>({});
   const [consentSheetOpen, setConsentSheetOpen] = useState(false);
+  const [consentRecordOpen, setConsentRecordOpen] = useState(false);
   // The recording choice is asked once per opening of a visit; to change it, go back to the
   // appointments and open the visit again (no extra control in the card).
   const [consentAskedForVisitId, setConsentAskedForVisitId] = useState<string | null>(null);
@@ -1291,6 +1304,9 @@ export function AphanFieldStudio({
     getInstantQuestionTarget: computeInstantQuestionTarget,
     onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
+    // No silent recording: the microphone opens only with a signed consent or for own notes.
+    canStartListening: (targetVisitId) =>
+      canStartRecording(recordingConsentsRef.current[targetVisitId]),
     onTurnEvaluated: (targetVisitId, turn, meta) => {
       const labels = applyEvaluatedVoiceTurn(targetVisitId, turn, meta);
       tickDisplayedQuestionFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
@@ -1510,7 +1526,9 @@ export function AphanFieldStudio({
       setCompletedAppointmentIds(restored.completedAppointmentIds);
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
-      setRecordingConsents(restored.recordingConsents ?? {});
+      const restoredConsents = sanitizeRecordingConsents(restored.recordingConsents);
+      recordingConsentsRef.current = restoredConsents;
+      setRecordingConsents(restoredConsents);
       setTestCaseOverrides(sanitizeTestCaseOverrides(restored.testCaseOverrides));
     },
     onStorageError: notify,
@@ -1831,30 +1849,80 @@ export function AphanFieldStudio({
   const nextQuestionHeadline = nextOpenQuestion ? questionCard.headline : questionCard.headline;
   const activeConsent = recordingConsents[activeAppointment.id];
 
+  const activeSignedConsent = activeConsent?.signed ?? null;
+
   function handleQuestionCardRecordingToggle() {
     if (voiceCopilot.isListening) {
       voiceCopilot.stopListening();
       return;
     }
-    if (!activeConsent || consentAskedForVisitId !== activeAppointment.id) {
+    const decision = decideRecordingStart(activeConsent, {
+      soloChosenThisOpening: consentAskedForVisitId === activeAppointment.id,
+    });
+    if (decision === 'ask_consent') {
       setConsentSheetOpen(true);
       return;
     }
     void voiceCopilot.startListening();
   }
 
-  function handleSelectRecordingConsent(mode: RecordingConsentMode) {
-    setRecordingConsents((prev) => ({
-      ...prev,
-      [activeAppointment.id]: {
-        mode,
-        decidedAt: new Date().toISOString(),
-      },
-    }));
+  /** Writes the consent of the active visit to state and to the ref the recording gate reads. */
+  function storeActiveConsent(next: RecordingConsent) {
+    const visitId = activeAppointment.id;
+    const nextAll = { ...recordingConsentsRef.current, [visitId]: next };
+    recordingConsentsRef.current = nextAll;
+    setRecordingConsents(nextAll);
+  }
+
+  function handleConsentSigned(record: SignedConsentRecord) {
+    storeActiveConsent(applySignedConsent(record));
     setConsentSheetOpen(false);
     setConsentAskedForVisitId(activeAppointment.id);
-    if (!voiceCopilot.isListening) {
-      void voiceCopilot.startListening();
+    if (!voiceCopilot.isListening) void voiceCopilot.startListening();
+  }
+
+  /**
+   * Own notes only: no customer signature. Only the consultant's own voice is meant to be
+   * recorded here; everything said counts as a consultant note, never as a customer statement
+   * (`soloNotes` in the matcher, `recordingMode: 'solo_notes'` on the server).
+   */
+  function handleChooseSoloNotes() {
+    storeActiveConsent(chooseSoloNotes(activeConsent));
+    setConsentSheetOpen(false);
+    setConsentAskedForVisitId(activeAppointment.id);
+    if (!voiceCopilot.isListening) void voiceCopilot.startListening();
+  }
+
+  /** Stops at once, marks the consent withdrawn, deletes audio that was not processed yet. */
+  function handleWithdrawConsent() {
+    if (!activeConsent?.signed) return;
+    storeActiveConsent(withdrawRecordingConsent(activeConsent));
+    void voiceCopilot.stopAndDiscardPendingAudio();
+  }
+
+  /** Clears audio, transcript and voice evidence of this visit; manual values stay. */
+  async function handleDeleteVoiceData() {
+    const visitId = activeAppointment.id;
+    const consent = recordingConsentsRef.current[visitId];
+    await voiceCopilot.stopAndDiscardPendingAudio();
+    await voiceCopilot.recording.deleteRecording({ silent: true });
+    voiceCopilot.clearVisitTranscript(visitId);
+    const cleared = clearVisitVoiceData(visitId, {
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      voiceNotes: voiceNotesRef.current,
+      pendingAnswers: pendingAnswersRef.current,
+    });
+    itemsRef.current = cleared.items;
+    evidenceMapRef.current = cleared.evidenceMap;
+    voiceNotesRef.current = cleared.voiceNotes;
+    pendingAnswersRef.current = cleared.pendingAnswers;
+    setItems(cleared.items);
+    setEvidenceMap(cleared.evidenceMap);
+    setVoiceNotes(cleared.voiceNotes);
+    setPendingAnswers(cleared.pendingAnswers);
+    if (consent && activeAppointmentIdRef.current === visitId) {
+      storeActiveConsent(markVoiceDataDeleted(consent));
     }
   }
 
@@ -3409,13 +3477,26 @@ export function AphanFieldStudio({
                     key={activeAppointment.id}
                     entries={voiceCopilot.transcriptHistory}
                     offlineQueued={isOffline ? voiceCopilot.queuedOfflineCount : 0}
+                    consentLabel={
+                      activeSignedConsent ? formatConsentEntryLabel(activeSignedConsent) : null
+                    }
+                    consentWithdrawn={Boolean(activeSignedConsent?.withdrawnAt)}
+                    onOpenConsent={() => setConsentRecordOpen(true)}
                   />
                 </div>
                 <RecordingConsentSheet
                   open={consentSheetOpen}
-                  currentMode={activeConsent?.mode}
-                  onSelect={handleSelectRecordingConsent}
-                  onCancel={() => setConsentSheetOpen(false)}
+                  customerName={activeAppointment.customerName}
+                  onConsent={handleConsentSigned}
+                  onDecline={() => setConsentSheetOpen(false)}
+                  onSoloNotes={handleChooseSoloNotes}
+                />
+                <ConsentRecordSheet
+                  open={consentRecordOpen}
+                  record={activeSignedConsent}
+                  onClose={() => setConsentRecordOpen(false)}
+                  onWithdraw={handleWithdrawConsent}
+                  onDeleteVoiceData={() => void handleDeleteVoiceData()}
                 />
 
                 {/* Zone Cards (Dach, Keller, Wohnraum, Außen — gefiltert nach Termin-Umfang) */}
@@ -4201,6 +4282,8 @@ export function AphanFieldStudio({
         awaitingConfirmationItemIds={awaitingConfirmationIds}
         pendingAnswers={visitPendingAnswers}
         isReconciling={isReconcilingFinish}
+        consentRecord={activeSignedConsent}
+        onOpenConsent={() => setConsentRecordOpen(true)}
         canRequestFromCustomer={(item) =>
           isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
         }
