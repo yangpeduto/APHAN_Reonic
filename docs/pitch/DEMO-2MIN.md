@@ -3,6 +3,8 @@
 Stand: **Sa. 28.11.2026** · Ziel-Format: **exakt 2:00 Min.** (Big-Berlin-Hack-Abgabevideo am So 14:00 **und** Reonic-Vorrunden-Demo)  
 Sprache auf der Bühne / im Video: **Englisch** · Sprechtext gesamt: **271 Wörter** (~136 Wörter/Min. — ruhig und deutlich sprechbar, inkl. Klick-Pausen).
 
+> **Vor der Aufnahme neu durchgehen (Hinweis 29.11.):** Dieses Skript ist vom Samstag. Es nennt 5 Testfälle (heute 9), die Reiter „Aufnehmen“, „Prüfen“ und „Eval“, den hellen Werkstattblau-Modus und „Beim Kunden anfragen“ in der Prüfansicht. Die heutige Oberfläche ist schwarz-weiß, startet bei den Terminen, nimmt das Gespräch mit Einwilligung auf und bietet die SMS nur im Abschluss-Blatt an. Ablauf und Regeln: [`../README.md`](../README.md). Die Zahlen-Referenz unten gilt weiter.
+
 > **Ehrliche Demo-Regel:** Alle Testfälle (`TC-01` bis `TC-05`) sind unsere eigenen synthetischen Begehungen — im Video/Screen erscheinen **keine** Originaldaten aus `data/reonic-challenge/`. Vorgewärmter Gemini-Cache (`.cache/gemini/`) oder Plan-B-Snapshots werden auf Nachfrage offen als gecachte echte `gemini-3.8-flash`-Läufe benannt.
 
 ---

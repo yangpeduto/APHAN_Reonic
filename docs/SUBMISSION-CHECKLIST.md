@@ -21,14 +21,14 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
   - [x] Nachvollziehbarer Originalbeleg (Foto mit engem Bauteil-`box_2d` oder wörtlich geprüftes Transkript-Zitat) pro Antwort
   - [x] Fehlende Angaben (`missing`, 0 % Halluzination), **4 Inkonsistenz-Klassen** (`photo-vs-photo`, `transcript-vs-transcript`, `photo-vs-transcript` inkl. Freitext, `cross-field`) und 18 schema-agnostische Euro-Risiken markiert
   - [x] Menschliche Korrektur überlebt erneute Analyse (`humanEdited: true` über `mergeProposals`)
-  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 %, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; **79/79 Tests grün**
+  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 %, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; **104/104 Tests grün** in `npm test`, 186/186 mit allen UI-Tests (29.11.)
 
 ---
 
 ## 2. Vor der Abgabe (Sonntag 11:00–13:00 CET)
 
 - [x] **UI-, Kamera-, Inkonsistenz- & Audit-Integration auf `team` gemergt (PR #16–#25, Stand `417a8f6`):** Studio-UI, Live-Pipeline, geführte Kamera, 4-Klassen-Inkonsistenz-Engine, Fresh-Clone-Eval, ClickHouse-Analytics & Transkript-Verlauf live integriert.
-- [ ] **UI- & Repo-Cleanup durch Sascha (UI-Zone):** 4 Mobile-Design-Fixes (Farbfotos ohne `grayscale`, kompakte Zonen-Checkliste nach `/api/analyze`, „Demo-Tests“-Dropdown auf 390 px, Simulations-Topbar auf echtem Mobile), `src/components/ui-brainstorming/` aufräumen, `docs/DEMO.md` auf Studio-UI aktualisieren.
+- [ ] **UI- & Repo-Cleanup durch Sascha (UI-Zone):** 4 Mobile-Design-Fixes (Farbfotos ohne `grayscale`, kompakte Zonen-Checkliste nach `/api/analyze`, „Demo-Tests“-Dropdown auf 390 px, Simulations-Topbar auf echtem Mobile), `src/components/ui-brainstorming/` aufräumen (Plan in [`README.md`](README.md), Abschnitt 9, erst nach der Abgabe), Demo-Skript [`pitch/DEMO-2MIN.md`](pitch/DEMO-2MIN.md) auf die heutige Oberfläche bringen. Das alte `DEMO.md` liegt im Archiv.
 - [ ] **Alte gemergte Feature-Branches aufräumen** (auf GitHub löschen, sodass nur `team` bleibt).
 - [x] **Secrets-Prüfung über die gesamte Git-Historie (`417a8f6`, 28.11.2026):** 0 `.env`/`reonic-challenge`/`.zip`/`.pem`/`.key`-Dateien in der Historie, 0 API-Key-Treffer, 0 `VITE_*_KEY`-Secrets im Code, `npm audit --omit=dev` = 0 Vulnerabilities. _(Vor Public-Switch am So kurz wiederholen.)_
 - [ ] **Repo auf öffentlich stellen:**

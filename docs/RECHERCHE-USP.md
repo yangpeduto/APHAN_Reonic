@@ -2,6 +2,8 @@
 
 Stand: Sa. 28.11.2026, ca. 16:00 CET. Grundlage: 20 Recherche-Berichte (Wettbewerb DACH und weltweit, Site-Survey-Apps, Wärmepumpe, Zählerschrank-, Dach- und WP-Regeln, Voice, UX, Business Case, frühere Gewinner) und drei unabhängige Vergleiche. Hier steht nur, was alle drei Vergleiche übereinstimmend empfehlen. Die Berichte selbst liegen außerhalb des Repos.
 
+> **Seitdem geändert (Stand 29.11.):** Das Gespräch wird inzwischen doch laufend aufgenommen und ausgewertet, aber nur nach Einwilligung des Kunden oder als eigene Notiz des Beraters. Es sind 9 Testfälle statt 5 bis 8. Die Demo-Tabelle unten beschreibt die Oberfläche vom Samstag. Was heute gilt, steht in [`README.md`](README.md).
+
 ## Marktlücke
 
 Kein Anbieter macht heute aus **unsortierten Fotos und dem Kundengespräch** eine **beliebige Checkliste** mit **Beleg pro Feld**, erkennt **Widersprüche zwischen Foto und Aussage** und beziffert **Risiken in Euro**. Das gilt auch für Reonic selbst und für autarc.
@@ -40,7 +42,7 @@ Vor dem Öffentlich-Schalten: Aikido-Scan. Damit nutzen wir 6 Partner (Pflicht �
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | 0:00–0:35 | Problem mit zwei Zahlen. Ein verwackeltes Foto wird lokal sofort abgefangen.                                                               |
 | 0:35–1:45 | Besuch laden + 10 s Sprachnotiz → Pipeline läuft sichtbar, Fotos rasten in Slots, Klick auf „Frankfurter Pfanne“ zeigt Foto mit Rahmen.    |
-| 1:45–3:05 | Filter „Handlungsbedarf“: alter Zählerschrank + Asbestverdacht mit €-Spanne und Normquelle. Konflikt Warmwasser: Zitat ↔ Foto Speicher.   |
+| 1:45–3:05 | Filter „Handlungsbedarf“: alter Zählerschrank + Asbestverdacht mit €-Spanne und Normquelle. Konflikt Warmwasser: Zitat ↔ Foto Speicher.    |
 | 3:05–4:05 | Planer löst den Konflikt mit einem Klick. HAK-Foto fehlt → „Beim Kunden anfragen“ → SMS aufs Bühnen-Handy → Foto zurück → Slot füllt sich. |
 | 4:05–5:00 | Eval-Tab: Trefferquote über eigene Testfälle, Schema-Wechsel zeigt Allgemeinheit, ehrliche Grenzen (verplombter HAK bleibt `needs_human`). |
 

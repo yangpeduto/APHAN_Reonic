@@ -30,3 +30,45 @@ Alle Ansichten (`Heutige Termine`, `Hausbesuch`, `Beleg-Viewer`, `Eval`, `Kamera
 - **`ap-mono-light`:** Komplett klares Weiß (`#FFFFFF` / `#F5F5F7`) mit schwarzer Schrift (`#09090B`) und neutralen grauen Haarlinien.
 - **Einheitliche Radien auf allen Seiten:** Handy-Shell `46px`, oberes Sheet `32px 32px 0 0`, Hero-/Detail-Karten `26px`, Listenkarten `16px`.
 - Keine bunten Farbflächen, kein Creme/Beige im Schwarz-Weiß-Modus.
+
+## 4. Produktentscheidungen (Stand 29.11.2026)
+
+Entschieden von Sascha. Jede Regel gilt für jeden Status eines Punktes (`missing`, `needs_human`, `conflict`, `filled`), nicht nur für den im Screenshot. Beim Zusammenführen von Branches prüfen, dass keine davon wieder verloren geht. Überblick über das Produkt: [`docs/README.md`](../../../docs/README.md).
+
+### 4.1 Detailkarte
+
+- Das Beispielfoto („so fotografieren“) steht oben in der Bühne, dort wo sonst das Kamerabild ist. Nie in der Karte darunter. Gilt für jeden offenen Fotopunkt.
+- „Kunde per SMS fragen“ steht nur im Abschluss-Blatt, je offenem Fotopunkt. Nie in der Detailkarte.
+- Kein Demo-Link in der Karte („Demo: nachgereichtes Foto testen“ gibt es dort nicht).
+- Wenig Text. Keine erklärenden Absätze. Eine Karte, eine Handlung.
+
+### 4.2 Fragekarte und Antworten
+
+- Eine klare Antwort hakt den Punkt sofort ab. Die Karte zeigt sofort die nächste Frage.
+- Das gilt auch für Antworten auf Fragen, die gerade nicht gestellt sind.
+- Vage Antworten („ich denke 3 m“) sind nur ein Vorschlag. Der Berater bestätigt mit OK.
+- Heikle Werte sind immer nur ein Vorschlag: Hauptsicherung in Ampere, Abstände und Maße, Zählerschrank-Tausch, Dacheindeckung.
+- Der ✓-Knopf hakt vorab ab („Im Gespräch geklärt · Beleg folgt“). Der Beleg aus dem Ton wird im Hintergrund gesucht. Der Wert bleibt bis dahin leer.
+- Ehrlicher End-Check: Findet sich kein Zitat, heißt der Punkt „Beleg im Ton fehlt“ und zählt als offen.
+- Kein Text „Aufnahme starten“ auf der Fragekarte.
+
+### 4.3 Kostenrisiko
+
+- Ein belegter Punkt mit offenem Kostenrisiko heißt „Belegt · Kostenrisiko offen“.
+- Der Knopf „Im Angebot eingeplant“ erledigt das Risiko mit einem Tipp.
+
+### 4.4 Unterschriften
+
+- Nur von Hand auf dem Unterschriftsfeld. Nie automatisch.
+- „Unterschrift Kunde“: Kunde bestätigt die Begehung und die aufgenommenen Angaben.
+- „Unterschrift Berater“: Berater bestätigt, dass die Angaben vor Ort aufgenommen wurden.
+- Nach dem Speichern schließt das Blatt.
+
+### 4.5 Texte
+
+- Keine Gedankenstriche (— und –) in UI-Texten. Punkt, Komma oder Mittelpunkt (·) verwenden.
+- Deutsch, kurz, ausgeschriebene Bauteilnamen statt Kürzel, wo Platz ist.
+
+### 4.6 Sperrzone Kamera
+
+`CameraViewfinderModal.tsx`, `cameraViewfinder.css`, `liveFrameCheck.ts` und `../photoQuality.ts` gehören zu Yangs Kamera-Arbeit. UI-Sitzungen ändern sie nicht und lassen in `AphanFieldStudio.tsx` die Props von `<CameraViewfinderModal>` unverändert.

@@ -3,6 +3,8 @@
 **APHAN turns unsorted site-visit photos, handheld walkthrough videos, and customer conversations into a completed, evidence-grounded Reonic checklist—flagging contradictions between what the homeowner said and what the camera saw, quantifying installation risks in euros, and requesting missing photos before a second site visit is needed.**
 Built for the **Reonic track** at **Big Berlin Hack 2026**, the live extraction, deterministic verifier, and Euro Risk Radar run schema-agnostically across any Reonic checklist template while enforcing strict guardrails so the AI never guesses behind sealed covers or fabricates citations.
 
+> **Team docs (German):** what we build, hard rules, product decisions and a map of the code live in [`docs/README.md`](docs/README.md).
+>
 > **Submission Assets (added at Sunday code freeze before 13:00 CET):** Final 2-minute walkthrough video link, final integrated Studio UI screenshots, and post-public Aikido Security 0-findings report screenshot.
 
 ---
@@ -112,7 +114,7 @@ Because real site-visit photos and recordings contain personal data under GDPR, 
 - **Full 9-case benchmark (`TC-01`–`TC-09`, 171 scored fields against Reonic `h360Offer` schema, measured 28.11.2026):**
   - **Deterministic (`npm run eval:deterministic`):** **100.0% field accuracy (`171/171`)**, **100% flag recall (`21/21`)**, **100% conflict recall (`10/10`)**, **0% hallucination on missing fields**.
   - **Live Gemini (`gemini-3.8-flash`, `--no-cache`, uncached):** **98.8% field accuracy (`169/171`)**, **100% flag recall (`21/21`)**, **100% conflict recall (`10/10`)**, **0% hallucination on missing fields**.
-- **Automated unit, pipeline, verifier, security & voice/video test suite (`npm test`):** **79/79 tests passing** (verified both with and without `data/reonic-challenge/`).
+- **Automated unit, pipeline, verifier, security & voice/video test suite (`npm test`):** **104/104 tests passing** (29.11.2026). The full suite including the UI and live-voice logic tests (`node --experimental-strip-types --test tests/*.test.ts tests/pipeline/*.test.ts`) runs **186/186**.
 - **Committed unedited live snapshots (`mode: "live-gemini"`, `gemini-3.8-flash` + live Tavily citations):**
   - **[`TC-03-old-meter-cabinet/live-result.json`](data/test-cases/TC-03-old-meter-cabinet/live-result.json) (`16.2 s` uncached):** **36 items filled, 0 false conflicts**, tight component `box_2d` boxes (Diazed fuse row `7.3%` area, HAK `23.5%` area), **both** expected high-risk flags triggered (`MC_FULL_REPLACEMENT_MANDATORY` **2,500–4,500 €** + `MAIN_FUSE_BOTTLENECK_DIVERSITY` **1,000–3,000 €** = **3,500–7,500 €** DACH guideline range, both `tavily-live`), and all `Signature` items left empty (`needs_human`).
   - **[`TC-04-hot-water-conflict/live-result.json`](data/test-cases/TC-04-hot-water-conflict/live-result.json) (`10.0 s` uncached):** **25 items filled, exact `1` conflict** (`How is hot water supplied?`: photo `["Hot water storage tank"]` with `12.0%` tight tank `box_2d` vs. verbatim transcript `["Instantaneous water heater"]`), **both** expected high-risk flags triggered (`CONFLICT_HOT_WATER_SUPPLY` **1,200–2,200 €** + `WP_NOISE_NEIGHBOR_CLOSE` **600–1,600 €** = **1,800–3,800 €** DACH guideline range, both `tavily-live`).
@@ -122,7 +124,7 @@ Because real site-visit photos and recordings contain personal data under GDPR, 
 ### Running the Evaluation & Tests
 
 ```sh
-# Run unit, pipeline, verifier, security, and voice/video test suites (79 tests):
+# Run unit, pipeline, verifier, security, and voice/video test suites (104 tests):
 npm test
 
 # Run deterministic benchmark without API keys (works on a fresh public clone):
@@ -223,6 +225,7 @@ The local backend listens on `http://127.0.0.1:8787` (configurable via `API_PORT
 | `POST /api/analyze`                      | 30 req / 10 min  | Runs the 5-stage site-visit pipeline (`runSiteVisitPipeline`) for `{ visitId, schemaId, testCaseId, photos, reonicPhotoFiles, reonicTranscriptFile, transcript, note }`, logs telemetry to ClickHouse asynchronously, and returns `SiteVisitPipelineResult`.                                                                                    |
 | `POST /api/voice-note`                   | 30 req / 10 min  | Transcribes a consultant's solo on-site voice memo (`{ audioBase64, mimeType, language, fallbackText }`) via Gradium STT (with parallel chunking >24 s and guarded Gemini fallback). Silent, empty, or too-short audio returns `text: ""` with a `reason` and is never sent to a model.                                                         |
 | `POST /api/voice-live-turn`              | 120 req / 10 min | Processes an optional live voice turn during a consented on-site walkthrough (transcribes spoken segment and updates pending question/checklist context).                                                                                                                                                                                       |
+| `POST /api/voice-live-turn-batch`        | 60 req / 10 min  | Same as `/api/voice-live-turn` for several buffered turns at once (used when the device comes back online after recording offline).                                                                                                                                                                                                             |
 | `POST /api/live-frame`                   | 300 req / 10 min | Fast **live camera feedback** (`mode: "video-scan" \| "photo-verify"`, `gemini-3.8-flash`, `thinkingLevel: MINIMAL`) returning `{ verdict, matchedItemId, component, hint, sharpEnough, infoSufficient, rejectReasons }`. Checks photo usability & subject match only; never fills checklist values directly.                                   |
 | `POST /api/video-ingest`                 | 10 req / 10 min  | Takes one walkthrough video (raw `Content-Type: video/mp4`, `video/quicktime`, `video/webm` up to 96 MB, or JSON `{ mimeType, base64Data }` up to ~32 MB), extracts up to 8 sharp stills with `ffmpeg`, and transcribes the soundtrack. Returns `photos` and `transcript` ready for `/api/analyze`. See [`docs/CONTRACT.md`](docs/CONTRACT.md). |
 | `POST /api/voice-warning`                | 30 req / 10 min  | Synthesizes a short hands-free German spoken warning (`{ text }`) as `audio/wav` base64 via Gradium TTS (`Anton`, `rewrite_rules: "de"`), with disk caching and demo WAV fallback.                                                                                                                                                              |
@@ -254,7 +257,7 @@ Implemented in [`server/security.ts`](server/security.ts), [`server/partners/von
 - **HTTP Security Headers & CSRF/Error Protection:** Every API response sets `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'`, `Permissions-Policy`, `CORP`, and `COOP`. Cross-site POSTs (`Sec-Fetch-Site: cross-site`) receive HTTP `403`. Internal stack traces and keys are redacted before logging (`redactSecrets`).
 - **GDPR & § 201 StGB Compliance by Design:**
   - The official Reonic challenge dataset (`data/reonic-challenge/`) is excluded from version control and CI-guarded.
-  - Because covertly recording a two-party conversation in a private home without explicit consent violates **§ 201 StGB**, on-site audio capture is built for **short solo consultant voice notes** recorded before leaving the site, alongside pre-consented meeting transcripts.
+  - Because covertly recording a two-party conversation in a private home without explicit consent violates **§ 201 StGB**, no recording starts before the consultant picks a mode on a per-visit consent sheet: **"Kunde ist einverstanden"** (the conversation is recorded and transcribed) or **"Nur eigene Notizen"** (everything spoken counts as the consultant's own note, never as a customer statement). The choice is stored with the visit and can be changed.
 
 ---
 
