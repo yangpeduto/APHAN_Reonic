@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, RotateCcw, SwitchCamera, X } from 'lucide-react';
+import { Check, ChevronDown, ImagePlus, RotateCcw, SwitchCamera, X } from 'lucide-react';
 import { analyzeImageBlob, assessRgbaPixels, type QualityIssueCode } from '../photoQuality';
+import { addCenterSharpnessCheck } from './centerSharpness';
 import type { Status } from '../../domain';
 import {
   TOUR_CANVAS_HEIGHT,
@@ -15,7 +16,20 @@ import {
   type LoadedTourScene,
   type PhotoCheckDecision,
 } from './liveFrameCheck';
+import {
+  allChipsSeen,
+  cameraFailLine,
+  cameraPassLine,
+  inferCameraGuideForItem,
+  liveFrameElements,
+  type CameraGuide,
+  type FrameShape,
+} from './cameraGuide';
+import { matchExamplePhotoKey } from './detailManualAndExampleLogic';
+import { EXAMPLE_PHOTO_URL_BY_KEY } from './examplePhotos';
 import './cameraViewfinder.css';
+
+export { inferCameraGuideForItem } from './cameraGuide';
 
 type CaptureMode = 'photo' | 'video';
 
@@ -25,307 +39,18 @@ export type CameraTargetSlot = {
   zoneLabel: string;
   status: Status;
   hint: string;
-  frameShape: 'plate' | 'tall' | 'wide';
+  frameShape: FrameShape;
 };
 
-type FrameShape = 'plate' | 'tall' | 'wide';
+type InternalCameraSlot = CameraTargetSlot & {
+  requirement: string;
+  guide: CameraGuide;
+  /** Real example photo ("so fotografieren"), when the point has one. */
+  exampleUrl?: string;
+};
 
-type StencilKind = 'meter' | 'hak' | 'nameplate' | 'roof' | 'outdoor' | 'water' | 'generic';
-
-function inferStencilKind(slot?: { id: string; label: string }): StencilKind {
-  if (!slot) return 'generic';
-  const s = `${slot.id} ${slot.label}`.toLowerCase();
-  if (s.includes('nameplate') || s.includes('typenschild')) return 'nameplate';
-  if (s.includes('hak') || s.includes('hausanschluss') || s.includes('service connection'))
-    return 'hak';
-  if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) return 'meter';
-  if (s.includes('outdoor') || s.includes('aufstellort') || s.includes('nachbar')) return 'outdoor';
-  if (s.includes('roof') || s.includes('dach') || s.includes('garag')) return 'roof';
-  if (
-    s.includes('water') ||
-    s.includes('warmwasser') ||
-    s.includes('boiler') ||
-    s.includes('tank')
-  ) {
-    return 'water';
-  }
-  return 'generic';
-}
-
-/**
- * Ausweis-Scan-artige, präzise technische Objekt-Vorlagen im Sucherrahmen
- * (abgeleitet aus echten deutschen Baustellen-Bauteilen, monochrom & unaufdringlich).
- */
-function ViewfinderStencil({ kind }: { kind: StencilKind }) {
-  const common = {
-    className: 'apc-stencil',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.6,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true as const,
-  };
-
-  switch (kind) {
-    case 'meter':
-      // Offener deutscher Zählerschrank (Tür links offen, Zählerfeld + SLS/SPD links, Verteilfelder rechts)
-      return (
-        <svg viewBox="0 0 240 165" {...common}>
-          {/* Offene Schranktür links perspektivisch */}
-          <path d="M12 16 L46 26 L46 144 L12 154 Z" strokeDasharray="4 3" />
-          <line x1="20" y1="78" x2="20" y2="92" strokeWidth="2.2" />
-          {/* Hauptkorpus */}
-          <rect x="46" y="22" width="182" height="126" rx="5" strokeWidth="2" />
-          {/* Spaltentrennung 3 Felder */}
-          <line x1="108" y1="22" x2="108" y2="148" />
-          <line x1="168" y1="22" x2="168" y2="148" />
-          {/* Links oben: Stromzähler mit LCD-Display & optischem Kopf */}
-          <rect x="58" y="36" width="38" height="44" rx="3" />
-          <rect x="64" y="42" width="26" height="10" rx="1.5" />
-          <circle cx="84" cy="60" r="4" />
-          {/* Links unten: SLS / Hauptschalter + Überspannungsschutz */}
-          <rect x="56" y="102" width="22" height="24" rx="2" />
-          <rect x="82" y="102" width="18" height="24" rx="2" />
-          <line x1="67" y1="80" x2="67" y2="102" strokeDasharray="2 2" />
-          <line x1="88" y1="80" x2="88" y2="102" strokeDasharray="2 2" />
-          {/* Mitte: APZ / Kommunikationsfeld */}
-          <rect x="118" y="42" width="40" height="20" rx="2" strokeDasharray="3 3" />
-          <rect x="122" y="76" width="32" height="26" rx="2" />
-          <line x1="128" y1="89" x2="148" y2="89" />
-          {/* Rechts: Hutschienen / Sicherungsautomaten */}
-          <rect x="176" y="40" width="44" height="16" rx="2" />
-          <rect x="176" y="70" width="44" height="16" rx="2" />
-          <rect x="176" y="102" width="44" height="24" rx="2" strokeDasharray="3 3" />
-          {/* Leitungen oben & unten */}
-          <line x1="74" y1="8" x2="74" y2="22" />
-          <line x1="138" y1="8" x2="138" y2="22" />
-          <line x1="74" y1="148" x2="74" y2="160" />
-          <text x="137" y="159" className="apc-stencil-label" textAnchor="middle">
-            TÜR OFFEN · ZÄHLER · SICHERUNGEN · ANSCHLUSSRAUM
-          </text>
-        </svg>
-      );
-    case 'hak':
-      // Quadratischer grauer HAK mit Scharnieren links, 4 Schrauben, NH00-Schild, Warndreieck, Draht-Plombe rechts, Erdkabel links/unten
-      return (
-        <svg viewBox="0 0 210 185" {...common}>
-          {/* Dicke Erdkabel-Zuleitung links in Bogen nach unten */}
-          <path d="M16 66 L50 66" strokeWidth="4" />
-          <path d="M40 66 C26 98 30 132 52 146 C64 152 76 150 82 138" strokeWidth="3.2" />
-          {/* Abgehendes Kabel unten rechts */}
-          <line x1="134" y1="138" x2="134" y2="174" strokeWidth="3.2" />
-          {/* Kasten-Gehäuse mit Deckel-Falz */}
-          <rect x="52" y="24" width="108" height="114" rx="9" strokeWidth="2" />
-          <rect x="64" y="36" width="84" height="90" rx="5" strokeDasharray="4 3" />
-          {/* Scharniere links */}
-          <rect x="46" y="42" width="6" height="16" rx="1.5" />
-          <rect x="46" y="102" width="6" height="16" rx="1.5" />
-          {/* 4 Deckelschrauben */}
-          <circle cx="60" cy="32" r="2.5" />
-          <circle cx="152" cy="32" r="2.5" />
-          <circle cx="60" cy="130" r="2.5" />
-          <circle cx="152" cy="130" r="2.5" />
-          {/* Zentrales Nenndaten-Schild (NH00 3x63A) */}
-          <rect x="76" y="50" width="60" height="36" rx="3" />
-          <line x1="84" y1="60" x2="128" y2="60" strokeWidth="2" />
-          <line x1="88" y1="69" x2="124" y2="69" />
-          <line x1="92" y1="78" x2="120" y2="78" />
-          {/* Blitz-Warndreieck */}
-          <path d="M84 114 L94 96 L104 114 Z" />
-          <path d="M95 101 L92 107 L96 107 L93 112" />
-          {/* Verschlusslasche rechts + hängende Plombe */}
-          <rect x="156" y="72" width="12" height="18" rx="2" />
-          <path d="M164 81 C178 84 176 98 158 104" strokeDasharray="2 2" />
-          <rect x="134" y="98" width="24" height="16" rx="2" transform="rotate(-24 146 106)" />
-          <text x="106" y="176" className="apc-stencil-label" textAnchor="middle">
-            GESCHLOSSEN LASSEN · PLOMBE &amp; SCHILD
-          </text>
-        </svg>
-      );
-    case 'nameplate':
-      // Metall-Typenschild mit 4 Nieten, Hersteller-Kopfzeile, CE-Logo, Datenzeilen & Barcode
-      return (
-        <svg viewBox="0 0 220 135" {...common}>
-          <rect x="14" y="14" width="192" height="104" rx="8" strokeWidth="2" />
-          <rect x="20" y="20" width="180" height="92" rx="5" strokeDasharray="4 3" />
-          <circle cx="28" cy="28" r="3" />
-          <circle cx="192" cy="28" r="3" />
-          <circle cx="28" cy="104" r="3" />
-          <circle cx="192" cy="104" r="3" />
-          {/* Kopfzeile + CE */}
-          <line x1="40" y1="36" x2="128" y2="36" strokeWidth="2.4" />
-          <path d="M166 30 A7 7 0 1 0 166 42" />
-          <path d="M180 30 A7 7 0 1 0 180 42" />
-          <line x1="173" y1="36" x2="180" y2="36" />
-          {/* Tabellen-Zeilen */}
-          <line x1="36" y1="52" x2="184" y2="52" strokeDasharray="2 3" />
-          <line x1="36" y1="66" x2="184" y2="66" strokeDasharray="2 3" />
-          <line x1="36" y1="80" x2="184" y2="80" strokeDasharray="2 3" />
-          {/* Barcode unten */}
-          <line x1="56" y1="90" x2="56" y2="102" strokeWidth="2.5" />
-          <line x1="64" y1="90" x2="64" y2="102" />
-          <line x1="72" y1="90" x2="72" y2="102" strokeWidth="2.2" />
-          <line x1="82" y1="90" x2="82" y2="102" />
-          <line x1="90" y1="90" x2="90" y2="102" strokeWidth="2.6" />
-          <line x1="100" y1="90" x2="100" y2="102" />
-          <line x1="110" y1="90" x2="110" y2="102" strokeWidth="2" />
-          <line x1="120" y1="90" x2="120" y2="102" />
-          <line x1="132" y1="90" x2="132" y2="102" strokeWidth="2.5" />
-          <line x1="142" y1="90" x2="142" y2="102" />
-          <line x1="154" y1="90" x2="154" y2="102" strokeWidth="2" />
-          <text x="110" y="131" className="apc-stencil-label" textAnchor="middle">
-            MODELL · SERIEN-NR. · BAUJAHR LESBAR
-          </text>
-        </svg>
-      );
-    case 'roof':
-      // Perspektivisches Satteldach mit Giebel links, First, Ziegelreihen & Regenrinne
-      return (
-        <svg viewBox="0 0 230 145" {...common}>
-          {/* Giebelwand links */}
-          <path d="M18 82 L54 20 L102 114" strokeWidth="2" />
-          <line x1="30" y1="74" x2="30" y2="122" strokeDasharray="3 3" />
-          {/* Firstlinie & Dachfläche rechts */}
-          <path d="M54 20 L176 34 L214 96 L102 114" strokeWidth="2" />
-          {/* Ziegelreihen auf der Dachfläche */}
-          <line x1="66" y1="42" x2="186" y2="54" strokeDasharray="5 3" />
-          <line x1="78" y1="64" x2="196" y2="74" strokeDasharray="5 3" />
-          <line x1="90" y1="88" x2="206" y2="88" strokeDasharray="5 3" />
-          {/* Regenrinne + Fallrohr */}
-          <line x1="100" y1="118" x2="214" y2="100" strokeWidth="2.2" />
-          <line x1="108" y1="117" x2="108" y2="130" />
-          <text x="115" y="140" className="apc-stencil-label" textAnchor="middle">
-            DACHFLÄCHE · ZIEGELPROFIL · HINDERNISSE
-          </text>
-        </svg>
-      );
-    case 'outdoor':
-      // Hauswand rechts perspektivisch, Kiesbett/Standfläche davor, Zaun/Nachbargrenze links + Abstandspfeil
-      return (
-        <svg viewBox="0 0 230 145" {...common}>
-          {/* Nachbarzaun links perspektivisch */}
-          <path d="M14 126 L14 66 L76 48 L76 74" strokeDasharray="4 3" />
-          <line x1="34" y1="60" x2="34" y2="112" strokeDasharray="2 3" />
-          <line x1="54" y1="54" x2="54" y2="96" strokeDasharray="2 3" />
-          {/* Hauswand rechts */}
-          <path d="M114 18 L216 14 L216 118 L114 82 Z" strokeWidth="2" />
-          {/* Kiesbett / Fundamentfläche vor der Hauswand */}
-          <path d="M84 96 L132 82 L188 106 L132 124 Z" strokeDasharray="5 3" strokeWidth="1.9" />
-          {/* Abstandspfeil Zaun ↔ Aufstellfläche */}
-          <line x1="38" y1="108" x2="94" y2="108" strokeWidth="1.8" />
-          <path d="M44 103 L38 108 L44 113" />
-          <path d="M88 103 L94 108 L88 113" />
-          <text x="115" y="139" className="apc-stencil-label" textAnchor="middle">
-            HAUSWAND · STANDFLÄCHE · ABSTAND GRENZE
-          </text>
-        </svg>
-      );
-    case 'water':
-      // Wand-Gastherme links + isolierte Rohre & Ausdehnungsgefäß Mitte + zylindrischer Warmwasserspeicher rechts
-      return (
-        <svg viewBox="0 0 230 150" {...common}>
-          {/* Wand-Heizgerät links */}
-          <rect x="20" y="26" width="52" height="68" rx="4" strokeWidth="2" />
-          <rect x="34" y="72" width="24" height="14" rx="2" />
-          <path d="M46 26 L46 12" strokeWidth="2.4" />
-          {/* Rohre & Ausdehnungsgefäß Mitte */}
-          <path d="M46 94 L46 114 L138 114" />
-          <path d="M98 14 L98 100 L146 100" strokeWidth="2" />
-          <rect x="108" y="108" width="22" height="28" rx="9" strokeDasharray="3 3" />
-          {/* Großer Warmwasserspeicher rechts */}
-          <ellipse cx="176" cy="34" rx="28" ry="8" />
-          <path d="M148 34 L148 128 C148 134 204 134 204 128 L204 34" strokeWidth="2" />
-          <circle cx="176" cy="60" r="6" />
-          <circle cx="176" cy="112" r="10" strokeDasharray="3 3" />
-          <line x1="168" y1="12" x2="168" y2="27" />
-          <line x1="184" y1="12" x2="184" y2="27" />
-          <text x="115" y="145" className="apc-stencil-label" textAnchor="middle">
-            HEIZGERÄT · SPEICHER · ROHRANSCHLÜSSE
-          </text>
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 180 125" {...common}>
-          <rect x="22" y="16" width="136" height="86" rx="10" strokeDasharray="5 4" />
-          <line x1="90" y1="46" x2="90" y2="72" />
-          <line x1="77" y1="59" x2="103" y2="59" />
-          <text x="90" y="118" className="apc-stencil-label" textAnchor="middle">
-            BAUTEIL MITTIG AUSRICHTEN
-          </text>
-        </svg>
-      );
-  }
-}
-
-type InternalCameraSlot = CameraTargetSlot & { requirement: string };
-
-/**
- * Per checklist point: `hint` is the caption in the viewfinder (max. 4 words),
- * `requirement` is the full expectation the live check judges a frame against.
- */
-export function inferCameraGuideForItem(item: {
-  id: string;
-  label: string;
-  zoneId?: string;
-  note?: string;
-}): { hint: string; requirement: string; frameShape: FrameShape } {
-  const s = `${item.id} ${item.label}`.toLowerCase();
-  if (s.includes('nameplate') || s.includes('typenschild')) {
-    return {
-      frameShape: 'plate',
-      hint: 'Formatfüllend, leicht schräg',
-      requirement: 'Modell, Seriennummer und Baujahr formatfüllend und lesbar',
-    };
-  }
-  if (s.includes('hak') || s.includes('hausanschluss') || s.includes('service connection')) {
-    return {
-      frameShape: 'tall',
-      hint: 'Geschlossen mit Plombe zeigen',
-      requirement:
-        'Geschlossener, verplombter Kasten komplett im Bild; Abdeckung bleibt zu, Sicherungswert und Zuleitung sichtbar',
-    };
-  }
-  if (s.includes('meter') || s.includes('zähler') || s.includes('cabinet')) {
-    return {
-      frameShape: 'tall',
-      hint: 'Tür offen, komplett zeigen',
-      requirement: 'Schranktür offen: Zählerfeld, Sicherungen und unterer Anschlussraum komplett',
-    };
-  }
-  if (s.includes('outdoor') || s.includes('aufstellort') || s.includes('nachbar')) {
-    return {
-      frameShape: 'wide',
-      hint: 'Wand und Grenze zeigen',
-      requirement: 'Aufstellfläche mit Wandabstand und Richtung Nachbargrenze zusammen im Bild',
-    };
-  }
-  if (s.includes('roof') || s.includes('dach') || s.includes('garag')) {
-    return {
-      frameShape: 'wide',
-      hint: 'Fläche und Ziegel zeigen',
-      requirement: 'Dachfläche mit erkennbarem Ziegelprofil bzw. Dacheindeckung',
-    };
-  }
-  if (
-    s.includes('water') ||
-    s.includes('warmwasser') ||
-    s.includes('boiler') ||
-    s.includes('tank')
-  ) {
-    return {
-      frameShape: 'tall',
-      hint: 'Komplett mit Rohranschlüssen',
-      requirement: 'Speicher bzw. Wärmeerzeuger komplett mit Rohranschlüssen',
-    };
-  }
-  return {
-    frameShape: 'plate',
-    hint: 'Scharf und hell ausrichten',
-    requirement: 'Bauteil vollständig, scharf und gut ausgeleuchtet',
-  };
-}
+type ChipState = 'ok' | 'missing' | 'open';
+type ReviewChip = { name: string; state: ChipState };
 
 function drawFallbackNameplate(canvas: HTMLCanvasElement) {
   const w = 720;
@@ -441,14 +166,29 @@ type LiveStatus =
 
 type CameraState = 'pending' | 'live' | 'none';
 
+/** What the review card shows: one line, at most a second line for safety or offline. */
+type ReviewView = {
+  line: string;
+  sub?: string;
+  chips: ReviewChip[];
+};
+
 type PhotoReviewState =
-  | { phase: 'checking'; previewUrl: string; slotId?: string; slotLabel: string }
+  | {
+      phase: 'checking';
+      previewUrl: string;
+      slotId?: string;
+      slotLabel: string;
+      /** Local verdict (sharp and bright) is in, the AI verdict is pending. */
+      localOk?: boolean;
+    }
   | {
       phase: 'pass';
       previewUrl: string;
       slotId?: string;
       slotLabel: string;
       decision: PhotoCheckDecision;
+      view: ReviewView;
     }
   | {
       phase: 'reject';
@@ -458,6 +198,7 @@ type PhotoReviewState =
       slotId?: string;
       slotLabel: string;
       decision: PhotoCheckDecision;
+      view: ReviewView;
     };
 
 /** Gap between two live checks after an answer arrived. The check itself takes ~2–3 s. */
@@ -465,7 +206,7 @@ const LIVE_GAP_MS = 500;
 /** How long a confirmed point stays green on screen before the next one is searched. */
 const LIVE_CONFIRM_HOLD_MS = 1650;
 /** How long an accepted photo shows its green e-scooter check before moving on. */
-const PHOTO_PASS_HOLD_MS = 1150;
+const PHOTO_PASS_HOLD_MS = 1000;
 /** A steady but soft frame is sent anyway after this time, so the model decides. */
 const LIVE_BLUR_PATIENCE_MS = 2500;
 const LIVE_FRAME_MAX_SIDE = 896;
@@ -509,6 +250,10 @@ export function CameraViewfinderModal({
   const [recordingVideo, setRecordingVideo] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  /** Chips seen on each point so far (union over live frames). */
+  const [seenChips, setSeenChips] = useState<Record<string, string[]>>({});
+  const [exampleOpen, setExampleOpen] = useState(false);
+  const [pointsOpen, setPointsOpen] = useState(false);
 
   const photoReviewUrlRef = useRef<string | null>(null);
 
@@ -533,10 +278,16 @@ export function CameraViewfinderModal({
     const order = slotOrderRef.current;
     return [...targetSlots]
       .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-      .map((slot) => ({
-        ...slot,
-        requirement: inferCameraGuideForItem(slot).requirement,
-      }));
+      .map((slot) => {
+        const guide = inferCameraGuideForItem(slot);
+        const exampleKey = matchExamplePhotoKey(slot);
+        return {
+          ...slot,
+          requirement: guide.requirement,
+          guide,
+          exampleUrl: exampleKey ? EXAMPLE_PHOTO_URL_BY_KEY[exampleKey] : undefined,
+        };
+      });
   }, [targetSlots]);
   const currentSlot = useMemo(
     () => (slots.length ? (slots.find((s) => s.id === activeSlotId) ?? slots[0]) : undefined),
@@ -549,6 +300,8 @@ export function CameraViewfinderModal({
     currentSlot,
     capturedSlotIds,
     cameraState,
+    mode,
+    seenChips,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -558,6 +311,8 @@ export function CameraViewfinderModal({
     currentSlot,
     capturedSlotIds,
     cameraState,
+    mode,
+    seenChips,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -572,6 +327,10 @@ export function CameraViewfinderModal({
   const prevLumaRef = useRef<Float32Array | null>(null);
   const timersRef = useRef<number[]>([]);
   const thumbUrlRef = useRef<string | null>(null);
+  /** Video: the frame that showed the most chips of the current point, for the auto still. */
+  const bestFrameRef = useRef<{ slotId: string; canvas: HTMLCanvasElement; score: number } | null>(
+    null,
+  );
 
   const tourScenesRef = useRef<LoadedTourScene[] | null>(null);
   const tourIndexRef = useRef(0);
@@ -580,9 +339,9 @@ export function CameraViewfinderModal({
   const tourCheckedRef = useRef(0);
   const [tourEnded, setTourEnded] = useState(false);
 
+  // Photo and video: the same live loop ticks the chips while aiming. Only video captures by itself.
   const liveActive =
     open &&
-    mode === 'video' &&
     !photoReview &&
     !isOffline &&
     !tourEnded &&
@@ -610,6 +369,26 @@ export function CameraViewfinderModal({
 
   function selectSlot(slotId: string) {
     latest.current.onSelectSlot?.(slotId);
+  }
+
+  /** Live check targets: every point, the chips only for the one being aimed at. */
+  function liveTargets(focusId: string | undefined) {
+    return latest.current.slots.map((s) => ({
+      id: s.id,
+      label: s.label,
+      requirement: s.requirement,
+      ...(s.id === focusId ? { elements: liveFrameElements(s.guide) } : {}),
+    }));
+  }
+
+  function markChipsSeen(slotId: string, names: string[]) {
+    const prev = latest.current.seenChips[slotId] ?? [];
+    const union = [...new Set([...prev, ...names])];
+    if (union.length === prev.length) return union;
+    const next = { ...latest.current.seenChips, [slotId]: union };
+    latest.current.seenChips = next;
+    setSeenChips(next);
+    return union;
   }
 
   function isSlotDone(slot: { id: string; status: Status }) {
@@ -643,6 +422,10 @@ export function CameraViewfinderModal({
     setRecordingVideo(false);
     setRecordSeconds(0);
     setFacingMode('environment');
+    setSeenChips({});
+    setExampleOpen(false);
+    setPointsOpen(false);
+    bestFrameRef.current = null;
     setTourEnded(false);
     probeRef.current = null;
     prevLumaRef.current = null;
@@ -880,11 +663,27 @@ export function CameraViewfinderModal({
     res: LiveFrameResponse,
     evidence: HTMLCanvasElement,
     session: number,
+    focusId: string | undefined,
   ): Promise<void> | void {
     if (res.mode === 'unavailable') {
       setLive({ kind: 'unavailable' });
       return;
     }
+
+    // Chips: a chip gets its check as soon as one frame of this point shows it.
+    const focus = latest.current.slots.find((s) => s.id === focusId);
+    let chipsComplete = false;
+    if (focus && res.matchedItemId === focus.id && res.elements?.length) {
+      const visible = res.elements.filter((e) => e.visible).map((e) => e.name);
+      const union = markChipsSeen(focus.id, visible);
+      const best = bestFrameRef.current;
+      if (visible.length && (!best || best.slotId !== focus.id || visible.length >= best.score)) {
+        bestFrameRef.current = { slotId: focus.id, canvas: evidence, score: visible.length };
+      }
+      chipsComplete = allChipsSeen(focus.guide, union);
+    }
+    // Photo mode: the chips are all the live loop does. The shutter stays with the person.
+    if (latest.current.mode === 'photo') return;
     const scene = tourScenesRef.current?.[tourIndexRef.current];
     const endSceneOn = (kind: 'none' | 'retry', afterMs: number) => {
       if (scene?.advanceOn?.includes(kind)) {
@@ -912,22 +711,31 @@ export function CameraViewfinderModal({
       return;
     }
 
-    if (res.verdict === 'retry') {
+    // Every chip of the point was seen across frames: take the best still and move on.
+    const autoStill = chipsComplete && matched.id === focus?.id && res.verdict !== 'check';
+    if (res.verdict === 'retry' && !autoStill) {
       selectSlot(matched.id);
       setLive({ kind: 'retry', label: matched.label, text: res.hint });
       endSceneOn('retry', 2800);
       return;
     }
+    const best = bestFrameRef.current;
+    const still = autoStill && best?.slotId === matched.id ? best.canvas : evidence;
+    if (res.verdict === 'check')
+      markChipsSeen(
+        matched.id,
+        matched.guide.chips.map((c) => c.name),
+      );
 
     return (async () => {
-      const blob = await canvasToJpegBlob(evidence, 0.9);
+      const blob = await canvasToJpegBlob(still, 0.9);
       if (!blob || session !== sessionRef.current) return;
       const prefix = tour ? 'demo-rundgang' : cameraState === 'live' ? 'live' : 'demo-live';
       const file = new File([blob], `${prefix}-${safeName(matched.id)}-${Date.now()}.jpg`, {
         type: 'image/jpeg',
       });
       // Same local check the checklist runs on every photo: a frame it would reject is no ✓.
-      const report = await analyzeImageBlob(file);
+      const report = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
       if (session !== sessionRef.current) return;
       if (report.status === 'warn') {
         selectSlot(matched.id);
@@ -941,6 +749,7 @@ export function CameraViewfinderModal({
 
       latest.current.onCaptureFiles([file], matched.id);
       rememberCapture(matched.id, blob);
+      bestFrameRef.current = null;
       const next = nextOpenSlot(matched.id, [matched.id]);
       setLive({ kind: 'check', label: matched.label, nextLabel: next?.label });
       setConfirmKey((k) => k + 1);
@@ -959,11 +768,8 @@ export function CameraViewfinderModal({
   }
 
   async function sendLiveFrame() {
-    const targets = latest.current.slots.map((s) => ({
-      id: s.id,
-      label: s.label,
-      requirement: s.requirement,
-    }));
+    const focusId = latest.current.currentSlot?.id;
+    const targets = liveTargets(focusId);
     if (!targets.length) return;
     const small = grabVisibleFrame(LIVE_FRAME_MAX_SIDE);
     const evidence = grabVisibleFrame(EVIDENCE_MAX_SIDE);
@@ -980,12 +786,14 @@ export function CameraViewfinderModal({
         mimeType: 'image/jpeg',
         targets,
         mode: 'video-scan',
-        focusItemId: latest.current.currentSlot?.id,
+        focusItemId: focusId,
       });
       if (session !== sessionRef.current) return;
-      await handleLiveAnswer(res, evidence, session);
+      await handleLiveAnswer(res, evidence, session, focusId);
     } catch {
-      if (session === sessionRef.current) setLive({ kind: 'error' });
+      if (session === sessionRef.current && latest.current.mode === 'video') {
+        setLive({ kind: 'error' });
+      }
     } finally {
       if (inFlightSessionRef.current === session) inFlightSessionRef.current = 0;
       if (session === sessionRef.current) {
@@ -1189,7 +997,7 @@ export function CameraViewfinderModal({
 
     // Video-tour manual shutter keeps the instant QR-green capture behavior
     if (mode === 'video') {
-      const report = await analyzeImageBlob(file);
+      const report = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
       if (session !== sessionRef.current) return;
       if (report.status === 'warn') {
         showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
@@ -1218,10 +1026,20 @@ export function CameraViewfinderModal({
     const previewUrl = URL.createObjectURL(blob);
     updatePhotoReview({ phase: 'checking', previewUrl, slotId: slot?.id, slotLabel });
 
-    const localReport = await analyzeImageBlob(file);
+    const localReport = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
     if (session !== sessionRef.current) {
       URL.revokeObjectURL(previewUrl);
       return;
+    }
+    // Instant local verdict: sharp and bright. The AI verdict follows (3 to 5 s).
+    if (localReport.status === 'good' && !isOffline) {
+      updatePhotoReview({
+        phase: 'checking',
+        previewUrl,
+        slotId: slot?.id,
+        slotLabel,
+        localOk: true,
+      });
     }
 
     let liveResult: LiveFrameResponse | null = null;
@@ -1234,11 +1052,7 @@ export function CameraViewfinderModal({
             {
               imageBase64: await blobToBase64(smallBlob),
               mimeType: 'image/jpeg',
-              targets: latest.current.slots.map((s) => ({
-                id: s.id,
-                label: s.label,
-                requirement: s.requirement,
-              })),
+              targets: liveTargets(slot?.id),
               mode: 'photo-verify',
               focusItemId: slot?.id,
             },
@@ -1264,19 +1078,40 @@ export function CameraViewfinderModal({
       liveError,
     });
 
+    const guide = slot?.guide ?? inferCameraGuideForItem({ id: 'aufnahme', label: slotLabel });
+    const offlineSub = isOffline ? 'KI prüft, sobald online' : undefined;
+    const aiElements = decision.source === 'live-ai' ? liveResult?.elements : undefined;
+
     if (decision.status === 'pass') {
       setGreenFlashKey((k) => k + 1);
       navigator.vibrate?.([25, 35, 25]);
+      if (slot) markChipsSeen(slot.id, aiElements ? guide.chips.map((c) => c.name) : []);
       updatePhotoReview({
         phase: 'pass',
         previewUrl,
         slotId: slot?.id,
         slotLabel,
         decision,
+        view: {
+          line: cameraPassLine(guide, isOffline),
+          sub: offlineSub,
+          chips: aiElements ? guide.chips.map((c) => ({ name: c.name, state: 'ok' })) : [],
+        },
       });
       acceptCapturedPhoto(file, blob, slot?.id);
     } else {
       navigator.vibrate?.([60, 40, 60]);
+      const other =
+        decision.matchedItemId && decision.matchedItemId !== slot?.id
+          ? latest.current.slots.find((s) => s.id === decision.matchedItemId)
+          : undefined;
+      const fail = cameraFailLine({
+        guide,
+        reasons: decision.reasons,
+        missing: aiElements?.filter((e) => !e.visible).map((e) => e.name),
+        otherShort: other?.guide.short,
+      });
+      const showChips = Boolean(aiElements?.length) || fail.missingChips.length > 0;
       updatePhotoReview({
         phase: 'reject',
         previewUrl,
@@ -1285,6 +1120,20 @@ export function CameraViewfinderModal({
         slotId: slot?.id,
         slotLabel,
         decision,
+        view: {
+          line: fail.line,
+          sub: fail.warning ?? offlineSub,
+          chips: showChips
+            ? guide.chips.map((c) => ({
+                name: c.name,
+                state: fail.missingChips.includes(c.name)
+                  ? 'missing'
+                  : aiElements?.find((e) => e.name === c.name)?.visible
+                    ? 'ok'
+                    : 'open',
+              }))
+            : [],
+        },
       });
     }
   }
@@ -1315,40 +1164,36 @@ export function CameraViewfinderModal({
 
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
+  // A new point starts with its example closed and the point list shut.
+  useEffect(() => {
+    setExampleOpen(false);
+    setPointsOpen(false);
+  }, [currentSlot?.id]);
+
   if (!open) return null;
 
   /* ---------------- What the person sees ---------------- */
 
   const warnWord = probe
     ? !probe.steady && mode === 'video' && liveActive
-      ? 'Langsamer schwenken · kurz ruhig halten'
+      ? 'Langsamer schwenken'
       : qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
     : null;
   const fallbackTitle = targetLabel ?? 'Aufnahme';
-  const stencilKind = inferStencilKind(currentSlot);
 
   let title = currentSlot?.label ?? fallbackTitle;
-  let line = notice ?? currentSlot?.hint ?? 'Scharf und hell ausrichten';
+  // No hint line by default: the chips say what is needed. A line only for a status.
+  let line: string | null = notice;
   let confirmed = false;
   let retrying = false;
 
   if (mode === 'video' && !notice) {
     if (isOffline && !tour) {
-      line = recordingVideo
-        ? 'Aufnahme läuft · wird offline gesichert (KI-Prüfung folgt online)'
-        : 'Rundgang filmen · wird lokal gesichert (KI-Prüfung folgt online)';
+      line = recordingVideo ? 'Aufnahme läuft · offline gesichert' : 'Wird offline gesichert';
     } else {
       switch (live.kind) {
         case 'searching':
-          line = recordingVideo
-            ? `Aufnahme läuft · 2 Sek. ruhig auf „${currentSlot?.label ?? 'Bauteil'}“ halten bis es grün blitzt`
-            : tour
-              ? busy
-                ? 'Prüfe Schärfe & Infos …'
-                : `Anleitung: ${currentSlot?.requirement ?? currentSlot?.hint ?? 'Bauteil ins Bild halten'}`
-              : busy
-                ? `Prüft live · kurz ruhig halten (${currentSlot?.hint ?? 'scharf zeigen'})`
-                : `2 Sek. ruhig in die Vorlage halten · automatisch grün ✓ bei Treffer`;
+          line = recordingVideo ? 'Aufnahme läuft · ruhig halten' : busy ? 'Prüft live' : null;
           break;
         case 'retry':
           title = live.label;
@@ -1358,22 +1203,22 @@ export function CameraViewfinderModal({
         case 'check':
           title = live.label;
           line = live.nextLabel
-            ? `Erfasst ✓ · weiter zu ${live.nextLabel}`
-            : 'Erfasst ✓ · alle Punkte vollständig';
+            ? `Erfasst · weiter zu ${live.nextLabel}`
+            : 'Erfasst · alles vollständig';
           confirmed = true;
           break;
         case 'known':
           title = live.label;
           line = live.nextLabel
-            ? `Schon erfasst ✓ · weiter zu ${live.nextLabel}`
-            : 'Schon erfasst ✓ · alle Punkte fertig';
+            ? `Schon erfasst · weiter zu ${live.nextLabel}`
+            : 'Schon erfasst · alles vollständig';
           confirmed = true;
           break;
         case 'error':
-          line = tour ? 'Verbindung hängt · Auslöser tippen' : 'Rundgang filmen & sprechen';
+          line = tour ? 'Verbindung hängt · Auslöser tippen' : 'Rundgang filmen und sprechen';
           break;
         case 'unavailable':
-          line = tour ? 'Live-Check nicht verfügbar' : 'Rundgang filmen & sprechen';
+          line = tour ? 'Live-Check nicht verfügbar' : 'Rundgang filmen und sprechen';
           break;
         case 'tour-failed':
           title = 'Testrundgang';
@@ -1391,23 +1236,23 @@ export function CameraViewfinderModal({
   const tag = recordingVideo
     ? formatDuration(recordSeconds)
     : tour
-      ? 'Demo · Testbilder'
+      ? 'Demo'
       : cameraState === 'none'
-        ? 'Demo-Bild · keine Kamera'
+        ? 'Demo-Bild'
         : isOffline
           ? 'Offline'
           : liveActive
-            ? 'Live-Scan'
+            ? 'Live'
             : null;
 
-  const showDots = slots.length > 1 && slots.length <= 9;
-  const doneCount = slots.filter((s) => isSlotDone(s)).length;
-  const currentStepIdx = currentSlot
-    ? Math.max(
-        0,
-        slots.findIndex((s) => s.id === currentSlot.id),
-      ) + 1
-    : 1;
+  const currentIndex = currentSlot ? slots.findIndex((s) => s.id === currentSlot.id) : -1;
+  const currentSeen = currentSlot ? (seenChips[currentSlot.id] ?? []) : [];
+  // The chips guide this shot, also on a point that already has a photo: open until seen.
+  const liveChips: ReviewChip[] = (currentSlot?.guide.chips ?? []).map((c) => ({
+    name: c.name,
+    state: currentSeen.includes(c.name) ? 'ok' : 'open',
+  }));
+  const showExample = Boolean(currentSlot?.exampleUrl) && !photoReview && !confirmed;
   const isPhotoPass = photoReview?.phase === 'pass';
   const isPhotoReject = photoReview?.phase === 'reject';
   const shellToneClass =
@@ -1466,40 +1311,32 @@ export function CameraViewfinderModal({
             }}
             aria-label="Kamera schließen"
           >
-            <X size={18} strokeWidth={2.2} />
+            <X size={18} strokeWidth={2} />
           </button>
 
-          {showDots ? (
-            <div className="apc-dots" role="tablist" aria-label="Aufnahmepunkte">
-              {slots.map((slot) => (
-                <button
-                  key={slot.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={currentSlot?.id === slot.id}
-                  aria-label={`${slot.label}${isSlotDone(slot) ? ' (erfasst)' : ''}`}
-                  className={`apc-dot ${currentSlot?.id === slot.id ? 'is-active' : ''} ${isSlotDone(slot) ? 'is-done' : ''}`}
-                  disabled={Boolean(photoReview)}
-                  onClick={() => {
-                    selectSlot(slot.id);
-                    if (mode === 'video') setLive({ kind: 'searching' });
-                  }}
-                >
-                  <span />
-                </button>
-              ))}
-            </div>
-          ) : slots.length > 9 ? (
-            <span className="apc-count">
-              {doneCount} / {slots.length}
-            </span>
+          {currentSlot ? (
+            <button
+              type="button"
+              className="apc-point-chip"
+              aria-haspopup="listbox"
+              aria-expanded={pointsOpen}
+              aria-label={`Punkt ${currentIndex + 1} von ${slots.length}: ${currentSlot.label}`}
+              disabled={Boolean(photoReview) || slots.length < 2}
+              onClick={() => setPointsOpen((v) => !v)}
+            >
+              <span className="apc-point-count">
+                {currentIndex + 1}/{slots.length}
+              </span>
+              <span className="apc-point-name">{currentSlot.guide.short}</span>
+              {slots.length > 1 && <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />}
+            </button>
           ) : (
             <span />
           )}
 
           <div className="apc-top-right">
             {tag && (
-              <span className={`apc-tag ${tag === 'Live-Scan' || recordingVideo ? 'is-live' : ''}`}>
+              <span className={`apc-tag ${tag === 'Live' || recordingVideo ? 'is-live' : ''}`}>
                 {tag}
               </span>
             )}
@@ -1512,39 +1349,38 @@ export function CameraViewfinderModal({
                 aria-label="Kamera umdrehen"
                 title="Kamera umdrehen"
               >
-                <SwitchCamera size={18} strokeWidth={2.1} />
+                <SwitchCamera size={18} strokeWidth={2} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Video-Anleitungs-Banner oben (QR-Scanner-Führung: erklärt konkret WAS & WIE gefilmt wird) */}
-        {mode === 'video' && !photoReview && currentSlot && (
-          <div
-            className={`apc-guide-banner ${confirmed ? 'is-confirmed' : retrying ? 'is-retry' : ''}`}
-            role="status"
-          >
-            <div className="apc-guide-head">
-              <span className="apc-guide-step">
-                {confirmed ? '✓ Erfasst' : `Schritt ${currentStepIdx}/${Math.max(1, slots.length)}`}
-              </span>
-              <strong className="apc-guide-title">
-                {confirmed ? currentSlot.label : `Jetzt filmen: ${currentSlot.label}`}
-              </strong>
-            </div>
-            <span className="apc-guide-text">
-              {confirmed
-                ? live.kind === 'check' && live.nextLabel
-                  ? `Weiter zu: ${live.nextLabel}`
-                  : 'Alle Punkte vollständig'
-                : retrying
-                  ? line
-                  : currentSlot.requirement}
-            </span>
+        {pointsOpen && !photoReview && (
+          <div className="apc-points" role="listbox" aria-label="Aufnahmepunkte">
+            {slots.map((slot, index) => (
+              <button
+                key={slot.id}
+                type="button"
+                role="option"
+                aria-selected={currentSlot?.id === slot.id}
+                className={`apc-points-row ${currentSlot?.id === slot.id ? 'is-active' : ''}`}
+                onClick={() => {
+                  selectSlot(slot.id);
+                  setPointsOpen(false);
+                  setExampleOpen(false);
+                  if (mode === 'video') setLive({ kind: 'searching' });
+                }}
+              >
+                <span className={`apc-points-mark ${isSlotDone(slot) ? 'is-done' : ''}`}>
+                  {isSlotDone(slot) ? <Check size={12} strokeWidth={3} /> : index + 1}
+                </span>
+                <span className="apc-points-name">{slot.guide.short}</span>
+              </button>
+            ))}
           </div>
         )}
 
-        {/* Sucher-Rahmen (Foto & Video mit Ausweis-Scan-Vorlage) */}
+        {/* Sucher-Rahmen: vier Ecken, das Beispielfoto liegt klein oben links */}
         {!photoReview && (
           <div
             className={`apc-frame shape-${currentSlot?.frameShape ?? 'plate'} ${mode === 'video' && liveActive && !confirmed && !retrying ? 'is-scanning' : ''}`}
@@ -1554,7 +1390,6 @@ export function CameraViewfinderModal({
             <span className="corner tr" />
             <span className="corner bl" />
             <span className="corner br" />
-            {!confirmed && <ViewfinderStencil kind={stencilKind} />}
             {mode === 'video' && liveActive && !confirmed && !retrying && (
               <span className="apc-scan-line" aria-hidden="true" />
             )}
@@ -1571,7 +1406,20 @@ export function CameraViewfinderModal({
           </div>
         )}
 
-        {/* E-Roller Foto-Prüf-Overlay (Prüfung → Grün ✓ oder Rot ✕ + Neu aufnehmen) */}
+        {showExample && currentSlot?.exampleUrl && (
+          <button
+            type="button"
+            className={`apc-example ${exampleOpen ? 'is-open' : ''}`}
+            onClick={() => setExampleOpen((v) => !v)}
+            aria-label={exampleOpen ? 'Beispielfoto schließen' : 'Beispielfoto ansehen'}
+            aria-expanded={exampleOpen}
+          >
+            <img src={currentSlot.exampleUrl} alt="" draggable={false} />
+            {exampleOpen && <span className="apc-example-tag">Beispiel</span>}
+          </button>
+        )}
+
+        {/* Foto-Prüfung: lokal sofort, dann KI. Grün ✓ oder Rot ✕ mit einer Zeile */}
         {photoReview && (
           <div
             className={`apc-photo-review phase-${photoReview.phase}`}
@@ -1581,35 +1429,42 @@ export function CameraViewfinderModal({
             {photoReview.phase === 'checking' && (
               <div className="apc-review-card is-checking">
                 <span className="apc-spinner" aria-hidden="true" />
-                <strong>Prüfe Schärfe &amp; Infos …</strong>
-                <span>{photoReview.slotLabel}</span>
+                <strong>Wird geprüft</strong>
+                {photoReview.localOk && (
+                  <span className="apc-review-local">
+                    <Check size={13} strokeWidth={3} aria-hidden="true" />
+                    Scharf · hell
+                  </span>
+                )}
               </div>
             )}
 
             {photoReview.phase === 'pass' && (
               <div className="apc-review-card is-pass">
                 <span className="apc-review-badge is-pass" aria-hidden="true">
-                  <Check size={38} strokeWidth={3} />
+                  <Check size={26} strokeWidth={2.6} />
                 </span>
-                <strong>{photoReview.decision.headline}</strong>
-                <span>{photoReview.decision.detail}</span>
+                <strong>{photoReview.view.line}</strong>
+                {photoReview.view.sub && <span>{photoReview.view.sub}</span>}
+                <ChipRow chips={photoReview.view.chips} onCard />
               </div>
             )}
 
             {photoReview.phase === 'reject' && (
               <div className="apc-review-card is-reject">
                 <span className="apc-review-badge is-reject" aria-hidden="true">
-                  <X size={38} strokeWidth={3} />
+                  <X size={26} strokeWidth={2.6} />
                 </span>
-                <strong>{photoReview.decision.headline}</strong>
-                <span>{photoReview.decision.detail}</span>
+                <strong>{photoReview.view.line}</strong>
+                {photoReview.view.sub && <span>{photoReview.view.sub}</span>}
+                <ChipRow chips={photoReview.view.chips} onCard />
                 <div className="apc-review-actions">
                   <button
                     type="button"
                     className="apc-retake-btn"
                     onClick={() => updatePhotoReview(null)}
                   >
-                    <RotateCcw size={16} strokeWidth={2.2} />
+                    <RotateCcw size={16} strokeWidth={2} />
                     <span>Neu aufnehmen</span>
                   </button>
                   <button
@@ -1617,6 +1472,9 @@ export function CameraViewfinderModal({
                     className="apc-keep-anyway-btn"
                     onClick={() => {
                       const kept = photoReview;
+                      const keptGuide =
+                        slots.find((s) => s.id === kept.slotId)?.guide ??
+                        inferCameraGuideForItem({ id: 'aufnahme', label: kept.slotLabel });
                       updatePhotoReview({
                         phase: 'pass',
                         previewUrl: kept.previewUrl,
@@ -1625,10 +1483,11 @@ export function CameraViewfinderModal({
                         decision: {
                           status: 'pass',
                           headline: `Übernommen · ${kept.slotLabel}`,
-                          detail: 'Manuell trotz Warnung gespeichert',
+                          detail: 'Trotz Hinweis gespeichert',
                           source: 'offline-local',
                           reasons: [],
                         },
+                        view: { line: `Übernommen · ${keptGuide.short}`, chips: [] },
                       });
                       acceptCapturedPhoto(kept.file, kept.blob, kept.slotId);
                     }}
@@ -1652,9 +1511,12 @@ export function CameraViewfinderModal({
                 )}
                 <span>{title}</span>
               </strong>
-              <span className={mode === 'video' && busy && !confirmed ? 'is-busy' : ''}>
-                {line}
-              </span>
+              {line && (
+                <span className={mode === 'video' && busy && !confirmed ? 'is-busy' : ''}>
+                  {line}
+                </span>
+              )}
+              {!retrying && <ChipRow chips={liveChips} />}
             </div>
 
             <div className="apc-modes" role="tablist" aria-label="Aufnahmemodus">
@@ -1692,7 +1554,7 @@ export function CameraViewfinderModal({
                 className={`apc-side-btn ${recordingVideo ? 'is-disabled' : ''}`}
                 title="Foto oder Video auswählen"
               >
-                <ImagePlus size={20} strokeWidth={1.9} />
+                <ImagePlus size={20} strokeWidth={1.8} />
                 <span className="apc-sr">Foto oder Video auswählen</span>
                 <input
                   type="file"
@@ -1752,6 +1614,25 @@ export function CameraViewfinderModal({
         )}
       </div>
     </div>
+  );
+}
+
+/** The point's chips: open, seen (✓) or missing (✕). Monochrome, wraps at 375 px. */
+function ChipRow({ chips, onCard = false }: { chips: ReviewChip[]; onCard?: boolean }) {
+  if (!chips.length) return null;
+  return (
+    <ul className={`apc-chips ${onCard ? 'is-on-card' : ''}`} aria-label="Was ins Bild gehört">
+      {chips.map((chip) => (
+        <li key={chip.name} className={`apc-chip is-${chip.state}`}>
+          {chip.state === 'ok' && <Check size={12} strokeWidth={3} aria-hidden="true" />}
+          {chip.state === 'missing' && <X size={12} strokeWidth={3} aria-hidden="true" />}
+          <span>{chip.name}</span>
+          <span className="apc-sr">
+            {chip.state === 'ok' ? ' erkannt' : chip.state === 'missing' ? ' fehlt' : ' offen'}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

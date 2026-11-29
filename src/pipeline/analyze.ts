@@ -1574,6 +1574,13 @@ export async function runSiteVisitPipeline(params: {
     return evId;
   };
 
+  // A photo assigned to two slots carries one box per slot; a part slot falls back to its parent.
+  const slotValue = <T>(
+    bySlot: Record<string, T> | undefined,
+    item: { id: string; parentItemId?: string },
+  ): T | undefined =>
+    bySlot?.[item.id] ?? (item.parentItemId ? bySlot?.[item.parentItemId] : undefined);
+
   const findTightPhotoComponentBox = (
     photoId: string,
     preferredBox?: PhotoTriageItem['focusBox2d'],
@@ -1797,8 +1804,11 @@ export async function runSiteVisitPipeline(params: {
                 photoId: gp.photoId,
                 proposedValues: [gp.fileName],
                 confidence: 0.95,
-                box_2d: findTightPhotoComponentBox(gp.photoId, gp.focusBox2d),
-                observation: gp.summary,
+                box_2d: findTightPhotoComponentBox(
+                  gp.photoId,
+                  slotValue(gp.slotBoxes, item) ?? gp.focusBox2d,
+                ),
+                observation: slotValue(gp.slotSummaries, item) ?? gp.summary,
               }),
             );
             const missingNote =

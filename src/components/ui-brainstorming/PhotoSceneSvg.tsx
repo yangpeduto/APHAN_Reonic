@@ -6,6 +6,11 @@ import {
 } from 'react-zoom-pan-pinch';
 import { Camera, ImageOff, ScanSearch } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
+import {
+  computeDetectionTagPlacement,
+  computeTagStageStyle,
+  shortenDetectionTag,
+} from './detectionTagPlacement';
 import { localizePhotoObservation } from './visitCaseHelpers';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -428,29 +433,6 @@ export function SceneThumbnail({
   );
 }
 
-/**
- * The tag on the box names the part, not the whole sentence (that stays in the caption
- * under the photo). Cut at the first clause or relation word, never mid-word, no ellipsis.
- */
-function shortenDetectionTag(text: string): string {
-  let tag = text.split(/[,.;:(]/)[0].trim();
-  if (tag.length > 30) {
-    const relation = tag.search(
-      /\s(neben|mit|an|am|im|auf|unter|über|hinter|vor|zum|zur|bei|vorhanden|sichtbar|erkennbar)\s/i,
-    );
-    if (relation > 8) tag = tag.slice(0, relation).trim();
-  }
-  if (tag.length > 40) {
-    const words = tag.split(/\s+/);
-    tag = '';
-    for (const w of words) {
-      if ((tag + ' ' + w).trim().length > 40) break;
-      tag = (tag + ' ' + w).trim();
-    }
-  }
-  return tag || text;
-}
-
 function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = false): string {
   if (isRealImage && boxLabel) {
     const localized = localizePhotoObservation(boxLabel) ?? boxLabel;
@@ -500,6 +482,7 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
+  const tagPlacement = box2d ? computeDetectionTagPlacement(box2d) : null;
   const localizedCaption = localizePhotoObservation(boxLabel);
 
   // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
@@ -514,6 +497,8 @@ export function ZoomablePhotoStage({
     top: number;
     width: number;
     height: number;
+    stageWidth: number;
+    stageHeight: number;
   } | null>(null);
   useEffect(() => {
     const img = imgRef.current;
@@ -527,7 +512,14 @@ export function ZoomablePhotoStage({
       const ratio = nw / nh;
       const width = cw / ch > ratio ? ch * ratio : cw;
       const height = width / ratio;
-      setPhotoRect({ left: (cw - width) / 2, top: (ch - height) / 2, width, height });
+      setPhotoRect({
+        left: (cw - width) / 2,
+        top: (ch - height) / 2,
+        width,
+        height,
+        stageWidth: cw,
+        stageHeight: ch,
+      });
       const shell = shellRef.current;
       if (shell) {
         const imgBox = img.getBoundingClientRect();
@@ -549,6 +541,21 @@ export function ZoomablePhotoStage({
       ro?.disconnect();
     };
   }, [src]);
+
+  // Measured: pixel position on the whole stage, so the tag may use the dark bars beside a
+  // portrait photo. Before the photo is measured: percent position inside the photo.
+  const tagStageStyle =
+    box2d && photoRect
+      ? computeTagStageStyle(
+          box2d,
+          photoRect,
+          {
+            width: photoRect.stageWidth,
+            height: photoRect.stageHeight,
+          },
+          detectionTag,
+        )
+      : null;
 
   useEffect(() => {
     setFocused(false);
@@ -606,48 +613,71 @@ export function ZoomablePhotoStage({
                     if (hasCustomImage) setImgFailed(true);
                   }}
                 />
-                {box2d && (
-                  <div
-                    className="ap-bbox-frame"
-                    style={
-                      photoRect
-                        ? {
-                            left: photoRect.left,
-                            top: photoRect.top,
-                            width: photoRect.width,
-                            height: photoRect.height,
-                          }
-                        : { inset: 0 }
-                    }
-                  >
-                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
-                      <rect
-                        id={`bbox-${evidenceKey}`}
-                        x={box2d[1]}
-                        y={box2d[0]}
-                        width={box2d[3] - box2d[1]}
-                        height={box2d[2] - box2d[0]}
-                        rx={18}
-                        fill="rgba(255, 255, 255, 0.08)"
-                        stroke="rgba(255, 255, 255, 0.95)"
-                        strokeWidth={2}
-                        strokeDasharray="8 6"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
+                {box2d && tagPlacement && (
+                  <>
+                    <div
+                      className="ap-bbox-frame"
+                      style={
+                        photoRect
+                          ? {
+                              left: photoRect.left,
+                              top: photoRect.top,
+                              width: photoRect.width,
+                              height: photoRect.height,
+                            }
+                          : { inset: 0 }
+                      }
+                    >
+                      <svg
+                        viewBox="0 0 1000 1000"
+                        preserveAspectRatio="none"
+                        className="ap-bbox-svg"
+                      >
+                        <rect
+                          id={`bbox-${evidenceKey}`}
+                          x={box2d[1]}
+                          y={box2d[0]}
+                          width={box2d[3] - box2d[1]}
+                          height={box2d[2] - box2d[0]}
+                          rx={18}
+                          fill="rgba(255, 255, 255, 0.08)"
+                          stroke="rgba(255, 255, 255, 0.95)"
+                          strokeWidth={2}
+                          strokeDasharray="8 6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    </div>
                     <span
                       aria-hidden="true"
                       style={{
                         position: 'absolute',
-                        ...(box2d[0] >= 150
-                          ? { bottom: `calc(${100 - box2d[0] / 10}% + 6px)` }
-                          : { top: `calc(${Math.min(88, box2d[2] / 10)}% + 6px)` }),
-                        // Anchored on the side the box sits on and bounded by the photo on both
+                        // Above the box, else below it, else inside its top edge: the tag never
+                        // leaves the stage, also when the box fills the photo.
+                        ...(tagStageStyle
+                          ? {
+                              top: tagStageStyle.top,
+                              bottom: tagStageStyle.bottom,
+                              left: tagStageStyle.left,
+                              right: tagStageStyle.right,
+                              maxWidth: tagStageStyle.maxWidth,
+                            }
+                          : tagPlacement.vertical === 'above'
+                            ? { bottom: `calc(${(tagPlacement.bottom ?? 0) / 10}% + 6px)` }
+                            : tagPlacement.vertical === 'below'
+                              ? { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 6px)` }
+                              : { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 8px)` }),
+                        // Anchored on the side the box sits on and bounded by the stage on both
                         // sides, so a long observation wraps instead of running out of the frame.
-                        ...((box2d[1] + box2d[3]) / 2 > 500
-                          ? { right: `max(8px, ${100 - box2d[3] / 10}%)` }
-                          : { left: `max(8px, ${box2d[1] / 10}%)` }),
-                        maxWidth: 'min(calc(100% - 16px), 300px)',
+                        ...(tagStageStyle
+                          ? {}
+                          : {
+                              [tagPlacement.horizontal]:
+                                tagPlacement.vertical === 'inside'
+                                  ? `calc(${tagPlacement.inset / 10}% + 8px)`
+                                  : `max(8px, ${tagPlacement.inset / 10}%)`,
+                              maxWidth: 'min(calc(100% - 16px), 300px)',
+                            }),
                         display: 'inline-flex',
                         alignItems: 'flex-start',
                         gap: 6,
@@ -663,7 +693,8 @@ export function ZoomablePhotoStage({
                         letterSpacing: '0.01em',
                         lineHeight: 1.25,
                         whiteSpace: 'normal',
-                        overflowWrap: 'anywhere',
+                        // Break only words that do not fit on a line at all, never "Hausanschlus|skasten".
+                        overflowWrap: 'break-word',
                         pointerEvents: 'none',
                         boxSizing: 'border-box',
                       }}
@@ -680,7 +711,7 @@ export function ZoomablePhotoStage({
                       />
                       <span>{detectionTag}</span>
                     </span>
-                  </div>
+                  </>
                 )}
               </div>
             </TransformComponent>
