@@ -90,6 +90,7 @@ import {
   NextQuestionCheckButton,
   settlePendingAudioEvidence,
 } from './NextQuestionCard';
+import { decideQuestionCardTap, isNoteQuestionStillOpen } from './soloNotesTap.ts';
 import {
   AnswerProposalPanel,
   expandTradeAbbreviations,
@@ -1301,6 +1302,13 @@ export function AphanFieldStudio({
     isOffline,
     getChecklistSnapshot: buildVoiceChecklistSnapshot,
     getActiveQuestion: computeLiveActiveQuestion,
+    isQuestionStillOpen: (itemId) =>
+      isNoteQuestionStillOpen(
+        itemsRef.current.find((it) => it.id === itemId),
+        pendingAnswersRef.current.some(
+          (p) => p.visitId === activeAppointmentIdRef.current && p.itemId === itemId,
+        ),
+      ),
     getInstantQuestionTarget: computeInstantQuestionTarget,
     onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
@@ -1738,6 +1746,13 @@ export function AphanFieldStudio({
   }
 
   function handleMarkQuestionPendingEvidence(itemId: string) {
+    // Own notes: the answer just spoken goes out first, bound to this question.
+    if (
+      voiceCopilot.isListening &&
+      recordingConsentsRef.current[activeAppointmentIdRef.current]?.mode === 'solo_notes'
+    ) {
+      voiceCopilot.flushAnswerNow();
+    }
     const atSeconds = voiceCopilot.getCurrentTimelineSeconds();
     const nextItems = markQuestionAnsweredPendingEvidence(itemsRef.current, itemId, atSeconds);
     if (nextItems === itemsRef.current) return;
@@ -1852,7 +1867,16 @@ export function AphanFieldStudio({
   const activeSignedConsent = activeConsent?.signed ?? null;
 
   function handleQuestionCardRecordingToggle() {
-    if (voiceCopilot.isListening) {
+    const tap = decideQuestionCardTap({
+      isListening: voiceCopilot.isListening,
+      recordingMode: activeConsent?.mode,
+    });
+    if (tap === 'flush_answer') {
+      // Own notes: evaluate the answer now, the recording keeps running (`soloNotesTap.ts`).
+      voiceCopilot.flushAnswerNow();
+      return;
+    }
+    if (tap === 'stop') {
       voiceCopilot.stopListening();
       return;
     }
@@ -3299,7 +3323,9 @@ export function AphanFieldStudio({
                   aria-pressed={voiceCopilot.isListening}
                   aria-label={
                     voiceCopilot.isListening
-                      ? `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
+                      ? activeConsent?.mode === 'solo_notes'
+                        ? 'Antwort jetzt auswerten (Nur eigene Notizen)'
+                        : `Sprachaufnahme beenden (${formatActiveConsentMode(activeConsent?.mode)})`
                       : 'Tippen, um Sprachaufnahme zu starten'
                   }
                   onClick={handleQuestionCardRecordingToggle}
