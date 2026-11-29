@@ -27,11 +27,24 @@ function clampConfidence(raw: unknown, fallback = 0.88): number {
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
 }
 
+/**
+ * One spelling for a current rating: "63A", "63 Ampere", "3x 63A" all become "63 A", so the
+ * same fuse from photo and conversation never shows up as two different values.
+ */
+export function normalizeAmpereValue(value: string): string {
+  const m = value.trim().match(/^(?:[1-3]\s*[x×]\s*)?(\d{2,3})\s*(?:a|amps?|ampere)$/i);
+  return m ? `${m[1]} A` : value.trim();
+}
+
 function normalizeProposedValues(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String).filter((s) => s.trim().length > 0);
-  if (typeof raw === 'string' && raw.trim().length > 0) return [raw.trim()];
-  if (typeof raw === 'number' && Number.isFinite(raw)) return [String(raw)];
-  return [];
+  const values = Array.isArray(raw)
+    ? raw.map(String)
+    : typeof raw === 'string'
+      ? [raw]
+      : typeof raw === 'number' && Number.isFinite(raw)
+        ? [String(raw)]
+        : [];
+  return values.map(normalizeAmpereValue).filter((s) => s.length > 0);
 }
 
 function unwrapArray<T>(val: unknown, key: string): T[] {

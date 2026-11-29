@@ -35,3 +35,15 @@ test('german text: no dashes in sentences', () => {
     'Zählerschrank: Tür offen, Sicherungen sichtbar',
   );
 });
+
+test('values: one spelling for a fuse rating', async () => {
+  const { normalizeAmpereValue } = await import('../../server/gemini-hooks.ts');
+  // F-40 runde 1: photo said "63A", the expected value is "63 A".
+  for (const raw of ['63A', '63 A', '63 Ampere', '3x 63A', '3 x 63 A', ' 63a ']) {
+    assert.equal(normalizeAmpereValue(raw), '63 A', raw);
+  }
+  assert.equal(normalizeAmpereValue('35 A'), '35 A');
+  // Anything else stays as it is.
+  assert.equal(normalizeAmpereValue('Frankfurter Pfanne'), 'Frankfurter Pfanne');
+  assert.equal(normalizeAmpereValue('400 V'), '400 V');
+});
