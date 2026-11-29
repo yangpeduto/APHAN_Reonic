@@ -35,9 +35,26 @@ export type LiveFrameTarget = {
   shot?: LiveFrameShot;
 };
 
-/** Roof: overview from the ground, then a tile close-up (one point or two). */
-export type LiveFrameShot = 'roof_overview' | 'roof_tile';
-const LIVE_FRAME_SHOTS: readonly LiveFrameShot[] = ['roof_overview', 'roof_tile'];
+/** Which photo of a point the camera asks for, when a part needs more than one. */
+export type LiveFrameShot =
+  | 'roof_overview'
+  | 'roof_tile'
+  | 'meter_overview'
+  | 'meter_reading'
+  | 'heating_overview'
+  | 'heating_nameplate'
+  | 'heating_storage'
+  | 'heating_distribution';
+const LIVE_FRAME_SHOTS: readonly LiveFrameShot[] = [
+  'roof_overview',
+  'roof_tile',
+  'meter_overview',
+  'meter_reading',
+  'heating_overview',
+  'heating_nameplate',
+  'heating_storage',
+  'heating_distribution',
+];
 
 export type LiveFrameElementResult = { name: string; visible: boolean };
 
@@ -254,14 +271,32 @@ function clip(text: string, max: number): string {
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
 }
 
+const NAMEPLATE_CRITERIA =
+  'Das Typenschild ist das Hauptmotiv und seine Schrift ist waagerecht lesbar. Es muss nicht das ganze Foto füllen, solange alles lesbar ist. Leicht schräg gegen Spiegelung ist gut. Steht kein Baujahr drauf, zählt ein ganz lesbares Schild.';
+
+/** Criteria per shot, when one point asks for several photos (same tolerance as the chips). */
+const SHOT_CRITERIA: Partial<Record<LiveFrameShot, string>> = {
+  meter_reading:
+    'Nahaufnahme des Stromzählers: Zählernummer und Zählerstand (1.8.0) sind lesbar. Ein ganzer Zählerschrank aus der Entfernung mit unlesbarem Zähler ist cropped, die Elemente sind visible=false, kein wrong_subject.',
+  heating_overview:
+    'Übersicht des Heizraums: Heizkessel oder Therme, vorhandener Speicher und Rohre zusammen, der Platz daneben ist erkennbar. In engen Heizräumen darf ein Rand fehlen. Nur Heizkörper oder Rohre zählen nicht (wrong_subject).',
+  heating_nameplate: `Typenschild des Wärmeerzeugers. ${NAMEPLATE_CRITERIA} Ein Übersichtsfoto des ganzen Kessels mit kleinem, unlesbarem Schild ist cropped mit unreadable_details, die Elemente sind visible=false, kein wrong_subject.`,
+  heating_storage:
+    'Warmwasserspeicher als Hauptmotiv, im engen Raum darf ein Rand fehlen. Eine vorhandene Liter-Angabe ist lesbar; gibt es keine, zählt der ganz sichtbare Speicher.',
+  heating_distribution:
+    'Heizungsverteiler: Umwälzpumpen oder Mischer und abgehende Heizkreis-Rohre mit Ventilen oder Verteilerbalken sind zu sehen.',
+};
+
 /**
  * What makes a photo count for a component, beyond the requirement the camera sends:
  * the main subject, and the look-alikes that do not count. Matched on id and label.
  */
 export function componentCriteria(target: LiveFrameTarget): string | undefined {
   const s = `${target.id} ${target.label}`.toLowerCase();
+  const byShot = target.shot ? SHOT_CRITERIA[target.shot] : undefined;
+  if (byShot) return byShot;
   if (/nameplate|typenschild/.test(s)) {
-    return 'Das Typenschild ist das Hauptmotiv und seine Schrift ist waagerecht lesbar. Es muss nicht das ganze Foto füllen, solange alles lesbar ist. Leicht schräg gegen Spiegelung ist gut. Steht kein Baujahr drauf, zählt ein ganz lesbares Schild. Ein ganzes Gerät aus der Entfernung mit unlesbarem Schild zählt nicht (wrong_subject).';
+    return `${NAMEPLATE_CRITERIA} Ein ganzes Gerät aus der Entfernung mit unlesbarem Schild zählt nicht (wrong_subject).`;
   }
   if (isSealedConnectionBox(target)) {
     return 'Geschlossenes Gehäuse ganz im Bild, auch leicht schräg von unten, Plombe zu sehen (klein reicht). Ein vorhandener Aufdruck mit dem Sicherungswert ist lesbar und nicht überstrahlt; hat der Kasten außen gar keinen Aufdruck, zählt das Foto trotzdem, der Wert wird nie geraten. Ein offener Kasten oder ein Zählerschrank zählt nicht.';
