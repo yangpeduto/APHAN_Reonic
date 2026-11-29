@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { getServerConfig } from '../env.ts';
+import { openSafeCache } from '../safe-cache.ts';
 
 export type GeminiInlinePart =
   { text: string } | { inlineData: { mimeType: string; data: string } };
@@ -22,22 +21,6 @@ function extractJsonPayload(raw: string): unknown {
   return JSON.parse(cleaned);
 }
 
-function enforceCacheCap(cacheDir: string, maxEntries = 300): void {
-  try {
-    const entries = fs.readdirSync(cacheDir);
-    if (entries.length <= maxEntries) return;
-    const toRemove = entries.slice(0, entries.length - maxEntries);
-    for (const f of toRemove) {
-      const p = path.resolve(cacheDir, f);
-      if (p.startsWith(cacheDir + path.sep)) {
-        fs.unlinkSync(p);
-      }
-    }
-  } catch {
-    // Non-critical cache housekeeping
-  }
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -45,7 +28,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * - Uses `thinkingConfig: { thinkingLevel }` (NEVER `thinkingBudget`, NEVER Gemini 2.5!)
  * - Supports `mediaResolution` with targeted fallback that preserves `thinkingConfig`
  * - Retries transient Wi-Fi connect/503 errors quickly without starving fallback models
- * - Fast incremental SHA-256 disk cache in `.cache/gemini/` (capped at 300 entries)
+ * - Incremental SHA-256 disk cache over the full request in `.cache/gemini/` (symlink-safe,
+ *   owner-only file modes, capped at 300 entries)
  */
 export async function generateGeminiJson<T>(params: {
   systemInstruction: string;
@@ -64,26 +48,32 @@ export async function generateGeminiJson<T>(params: {
   const thinkingLevel = params.thinkingLevel ?? 'LOW';
   const mediaResolution = params.mediaResolution;
   const cacheEnabled = params.useCache !== false;
-  const cacheDir = path.resolve(process.cwd(), '.cache', 'gemini');
+  const cache = cacheEnabled
+    ? openSafeCache('gemini', { entryPattern: /^[0-9a-f]{32}\.json$/, maxEntries: 300 })
+    : null;
 
+  // The key covers every byte that reaches the model (full inline media, schema, part
+  // boundaries), so two different photos/recordings can never share a cached answer.
   const hasher = crypto
     .createHash('sha256')
+    .update('v2|')
     .update(params.systemInstruction)
-    .update(`|t:${thinkingLevel}|m:${mediaResolution ?? 'DEFAULT'}|`);
+    .update(`|t:${thinkingLevel}|m:${mediaResolution ?? 'DEFAULT'}|`)
+    .update(JSON.stringify(params.responseJsonSchema ?? null));
   for (const part of params.parts) {
     if ('text' in part) {
-      hasher.update(part.text);
+      hasher.update(`|text:${part.text.length}:`).update(part.text);
     } else {
       const d = part.inlineData.data;
-      hasher.update(`${part.inlineData.mimeType}:${d.length}:${d.slice(0, 128)}:${d.slice(-128)}`);
+      hasher.update(`|inline:${part.inlineData.mimeType}:${d.length}:`).update(d);
     }
   }
-  const hash = hasher.digest('hex').slice(0, 32);
-  const cacheFile = path.resolve(cacheDir, `${hash}.json`);
+  const cacheFileName = `${hasher.digest('hex').slice(0, 32)}.json`;
 
-  if (cacheEnabled && fs.existsSync(cacheFile)) {
+  const cachedRaw = cache?.read(cacheFileName);
+  if (cachedRaw) {
     try {
-      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as {
+      const cached = JSON.parse(cachedRaw.toString('utf8')) as {
         data: T;
         modelUsed: string;
       };
@@ -211,11 +201,7 @@ export async function generateGeminiJson<T>(params: {
         }
 
         const parsed = extractJsonPayload(text) as T;
-        if (cacheEnabled) {
-          fs.mkdirSync(cacheDir, { recursive: true });
-          enforceCacheCap(cacheDir, 300);
-          fs.writeFileSync(cacheFile, JSON.stringify({ data: parsed, modelUsed: model }));
-        }
+        cache?.write(cacheFileName, JSON.stringify({ data: parsed, modelUsed: model }));
         return { data: parsed, modelUsed: model };
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e));
