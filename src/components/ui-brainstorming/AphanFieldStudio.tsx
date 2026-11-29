@@ -136,6 +136,7 @@ import {
   pickInitialSelectedItem,
   resolveConflictSources,
   shouldShowDetailNote,
+  buildItemDisplayLabels,
   getItemDisplayLabel,
   getSignatureCopy,
 } from './visitCaseHelpers';
@@ -1400,6 +1401,10 @@ export function AphanFieldStudio({
   const needsAttention = (item: BrainstormChecklistItem) =>
     item.status !== 'filled' || hasOpenRisk(item);
 
+  const displayLabels = useMemo(() => buildItemDisplayLabels(scopedItems), [scopedItems]);
+  const labelFor = (item: BrainstormChecklistItem) =>
+    displayLabels.get(item.id) ?? getItemDisplayLabel(item);
+
   const visibleItems = useMemo(() => {
     const openRisk = (item: BrainstormChecklistItem) =>
       riskItemIds.has(item.id) && !item.humanEdited;
@@ -1623,7 +1628,7 @@ export function AphanFieldStudio({
     );
     itemsRef.current = nextItems;
     setItems(nextItems);
-    notify(`Kostenrisiko für „${item.label}“ eingeplant`);
+    // No toast: the card itself switches to "Kalkulationsrisiko · eingeplant".
   }
 
   function confirmPendingAnswer(proposal: PendingAnswer) {
@@ -2332,7 +2337,6 @@ export function AphanFieldStudio({
     } else {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
-      notify('Aufnahme lokal geprüft: scharf & gut ausgeleuchtet');
       void runAutoPipelineSync();
     }
   }
@@ -2358,7 +2362,6 @@ export function AphanFieldStudio({
     );
     itemsRef.current = nextItems;
     setItems(nextItems);
-    notify(`Geklärt & geschützt: ${choiceLabel}`);
   }
 
   /** The only way a signature gets filled: real human strokes from the SignaturePad. */
@@ -2372,7 +2375,6 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setResigningItemId(null);
-    notify(`Unterschrift gespeichert: ${getItemDisplayLabel(updated)}`);
     // Signed means done: close the sheet on the phone and move on to the next open point.
     setMobileDrawerOpen(false);
     const nextOpen = nextItems.find(
@@ -2391,11 +2393,6 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setAskAgainItemId((id) => (id === updated.id ? null : id));
-    notify(
-      updated.status === 'needs_human'
-        ? `Vermerk gespeichert: ${updated.label}`
-        : `Antwort gespeichert: ${updated.shortValue}`,
-    );
   }
 
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
@@ -2433,11 +2430,13 @@ export function AphanFieldStudio({
       notify(
         data.deliveryMode === 'demo-outbox'
           ? // No SMS leaves the server in this mode: do not claim one was sent.
-            `Anfrage für „${item.label}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
-          : `Vonage-SMS für „${item.label}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+            `Anfrage für „${getItemDisplayLabel(item)}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
+          : `Vonage-SMS für „${getItemDisplayLabel(item)}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
-      notify(`SMS-Anfrage für „${item.label}“ nicht gesendet: Server nicht erreichbar`);
+      notify(
+        `SMS-Anfrage für „${getItemDisplayLabel(item)}“ nicht gesendet: Server nicht erreichbar`,
+      );
     }
   }
 
@@ -2491,7 +2490,7 @@ export function AphanFieldStudio({
             : x,
         ),
       );
-      notify(`Demo: Rückweg für „${item.label}“ simuliert (kein echtes Kundenfoto)`);
+      notify(`Demo: Rückweg für „${getItemDisplayLabel(item)}“ simuliert (kein echtes Kundenfoto)`);
       return;
     }
 
@@ -2519,7 +2518,9 @@ export function AphanFieldStudio({
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Demo: nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
+    notify(
+      `Demo: nachgereichtes Kundenfoto für „${getItemDisplayLabel(item)}“ übernommen (Beispielfall)`,
+    );
   }
 
   const conflictSources = selectedItem
@@ -2888,11 +2889,10 @@ export function AphanFieldStudio({
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
+                          {/* Minimal: dot, what the card asks, running time. No consent or how-to text. */}
                           <span>
-                            {isOffline
-                              ? 'Offline · wird lokal gespeichert'
-                              : formatActiveConsentMode(activeConsent?.mode)}{' '}
-                            · {voiceCopilot.formattedTimer}
+                            {currentProposal ? 'Antwort erkannt' : questionCard.eyebrow} ·{' '}
+                            {voiceCopilot.formattedTimer}
                           </span>
                         </span>
                       ) : simulatingVoice ? (
@@ -2930,14 +2930,7 @@ export function AphanFieldStudio({
                       </div>
                     ) : (
                       <div className="ap-question-top-actions">
-                        {/* Idle needs no label: the waveform and the card itself invite the tap. */}
-                        {(voiceCopilot.isListening || isOffline) && (
-                          <span className="ap-question-action-hint">
-                            {voiceCopilot.isListening
-                              ? 'Tippen zum Stoppen'
-                              : 'Offline · speichert lokal'}
-                          </span>
-                        )}
+                        {/* No how-to text on the card: the red dot shows recording, a tap stops it. */}
                         {questionCard.kind === 'question' &&
                           questionCard.item &&
                           !caseLoading &&
@@ -3190,11 +3183,12 @@ export function AphanFieldStudio({
                           className={`ap-row ${isCurrent ? 'active' : ''}`}
                           onClick={() => openItem(item, true)}
                         >
-                          {/* A filled point with an undecided cost risk still needs attention. */}
+                          {/* "!" only for real problems. A proven answer with an open cost risk
+                              keeps its check and gets a small euro mark. */}
                           <span
                             className={`ap-check ${
                               riskOpen && item.status === 'filled'
-                                ? 'needs_human'
+                                ? 'filled has-cost'
                                 : item.status !== 'filled' &&
                                     item.pendingAudioEvidenceState === 'pending'
                                   ? 'pending_evidence'
@@ -3205,13 +3199,18 @@ export function AphanFieldStudio({
                             }`}
                             aria-hidden="true"
                           >
-                            {item.status === 'filled' && !riskOpen ? (
-                              <Check size={15} strokeWidth={2.5} />
-                            ) : item.status !== 'filled' &&
-                              item.pendingAudioEvidenceState === 'pending' ? (
+                            {item.status === 'filled' ? (
+                              <>
+                                <Check size={15} strokeWidth={2.5} />
+                                {riskOpen && (
+                                  <span className="ap-check-cost" aria-hidden="true">
+                                    €
+                                  </span>
+                                )}
+                              </>
+                            ) : item.pendingAudioEvidenceState === 'pending' ? (
                               <Check size={13} strokeWidth={2.3} />
-                            ) : riskOpen ||
-                              item.status === 'conflict' ||
+                            ) : item.status === 'conflict' ||
                               item.status === 'needs_human' ||
                               item.pendingAudioEvidenceState === 'missing_in_audio' ? (
                               <span className="ap-bang">!</span>
@@ -3219,7 +3218,7 @@ export function AphanFieldStudio({
                           </span>
 
                           <span className="ap-row-copy">
-                            <span className="ap-row-title">{getItemDisplayLabel(item)}</span>
+                            <span className="ap-row-title">{labelFor(item)}</span>
                             <span
                               className={`ap-row-sub ${item.status} ${pendingAnswer ? 'is-pending-answer' : ''}`}
                             >
@@ -3510,7 +3509,7 @@ export function AphanFieldStudio({
                     )}
                   </div>
 
-                  <h3>{getItemDisplayLabel(selectedItem)}</h3>
+                  <h3>{labelFor(selectedItem)}</h3>
                   {selectedPendingAnswer && (
                     <PendingAnswerNotice
                       proposal={selectedPendingAnswer}

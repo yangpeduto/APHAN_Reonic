@@ -13,7 +13,7 @@ import {
   type VisitHandoverDocument,
   type VisitHandoverMetaInput,
 } from './visitHandover';
-import { getItemDisplayLabel } from './visitCaseHelpers';
+import { buildItemDisplayLabels, getItemDisplayLabel } from './visitCaseHelpers';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -100,6 +100,7 @@ export function VisitSummarySheet({
     ],
   );
 
+  const displayLabels = useMemo(() => buildItemDisplayLabels(items), [items]);
   const openChecklistItems = useMemo(() => {
     const rank = (s: BrainstormChecklistItem['status']) =>
       s === 'conflict' ? 0 : s === 'needs_human' ? 1 : 2;
@@ -252,7 +253,7 @@ export function VisitSummarySheet({
                         >
                           <span className="ap-summary-open-copy">
                             <span className="ap-summary-open-title">
-                              {getItemDisplayLabel(item)}
+                              {displayLabels.get(item.id) ?? getItemDisplayLabel(item)}
                             </span>
                             <span className="ap-summary-open-meta">
                               {openStatusSubtitle(
