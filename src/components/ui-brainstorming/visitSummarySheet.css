@@ -474,3 +474,30 @@
     animation: none;
   }
 }
+
+/* Open point with an optional "ask the customer by SMS" follow-up (finish sheet only). */
+.ap-summary-open-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ap-summary-sms-link {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ap-ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ap-summary-sms-link:active {
+  transform: scale(0.98);
+}

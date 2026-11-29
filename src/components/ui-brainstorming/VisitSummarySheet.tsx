@@ -31,6 +31,9 @@ export type VisitSummarySheetProps = {
   } | void> | void;
   onClose: () => void;
   onSelectOpenItem: (item: BrainstormChecklistItem) => void;
+  /** Open photo points the homeowner may still send in after the visit (SMS request). */
+  canRequestFromCustomer?: (item: BrainstormChecklistItem) => boolean;
+  onRequestFromCustomer?: (item: BrainstormChecklistItem) => void;
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
@@ -54,6 +57,8 @@ export function VisitSummarySheet({
   onBeforeCompleteVisit,
   onClose,
   onSelectOpenItem,
+  canRequestFromCustomer,
+  onRequestFromCustomer,
   onCompleteVisit,
 }: VisitSummarySheetProps) {
   const [completedDoc, setCompletedDoc] = useState<VisitHandoverDocument | null>(null);
@@ -224,18 +229,28 @@ export function VisitSummarySheet({
                 {openChecklistItems.length > 0 ? (
                   <div className="ap-summary-list">
                     {openChecklistItems.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="ap-summary-open-row"
-                        onClick={() => onSelectOpenItem(item)}
-                      >
-                        <span className="ap-summary-open-copy">
-                          <span className="ap-summary-open-title">{item.label}</span>
-                          <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
-                        </span>
-                        <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
-                      </button>
+                      <div key={item.id} className="ap-summary-open-entry">
+                        <button
+                          type="button"
+                          className="ap-summary-open-row"
+                          onClick={() => onSelectOpenItem(item)}
+                        >
+                          <span className="ap-summary-open-copy">
+                            <span className="ap-summary-open-title">{item.label}</span>
+                            <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
+                          </span>
+                          <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                        </button>
+                        {onRequestFromCustomer && canRequestFromCustomer?.(item) && (
+                          <button
+                            type="button"
+                            className="ap-summary-sms-link"
+                            onClick={() => onRequestFromCustomer(item)}
+                          >
+                            Kunde per SMS fragen
+                          </button>
+                        )}
+                      </div>
                     ))}
                   </div>
                 ) : (

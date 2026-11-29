@@ -2735,7 +2735,9 @@ export function AphanFieldStudio({
                             <span>Foto aufnehmen</span>
                           </button>
                         )}
-                        {pendingSmsTicket?.itemId === selectedItem.id ? (
+                        {/* The SMS request is only offered in the finish sheet. Here the card
+                            just completes a request that is already running. */}
+                        {pendingSmsTicket?.itemId === selectedItem.id && (
                           <button
                             type="button"
                             className="ap-light-action"
@@ -2744,25 +2746,7 @@ export function AphanFieldStudio({
                             <Check size={16} />
                             <span>Code bestätigen & Foto übernehmen</span>
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="ap-text-btn ap-demo-link"
-                            onClick={() => void requestCustomerViaServer(selectedItem)}
-                          >
-                            Kunde per SMS fragen
-                          </button>
                         )}
-                        {isPhotoChecklistItem(selectedItem) &&
-                          pendingSmsTicket?.itemId !== selectedItem.id && (
-                            <button
-                              type="button"
-                              className="ap-text-btn ap-demo-link"
-                              onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
-                            >
-                              Demo: nachgereichtes Foto testen
-                            </button>
-                          )}
                       </div>
                     )}
 
@@ -2929,6 +2913,10 @@ export function AphanFieldStudio({
         risks={scopedRisks}
         localFileNamesByUrl={localFileNamesByUrl}
         isReconciling={isReconcilingFinish}
+        canRequestFromCustomer={(item) =>
+          isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
+        }
+        onRequestFromCustomer={(item) => void requestCustomerViaServer(item)}
         onBeforeCompleteVisit={async () => {
           const reconciled = await reconcileVoiceEvidenceBeforeFinish();
           const relevant = reconciled.items.filter((it) =>
