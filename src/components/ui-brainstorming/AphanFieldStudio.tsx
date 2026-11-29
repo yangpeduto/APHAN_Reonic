@@ -2223,13 +2223,14 @@ export function AphanFieldStudio({
                       </div>
                     ) : (
                       <div className="ap-question-top-actions">
-                        <span className="ap-question-action-hint">
-                          {voiceCopilot.isListening
-                            ? 'Tippen zum Stoppen'
-                            : isOffline
-                              ? 'Offline · speichert lokal'
-                              : 'Aufnahme starten'}
-                        </span>
+                        {/* Idle needs no label: the waveform and the card itself invite the tap. */}
+                        {(voiceCopilot.isListening || isOffline) && (
+                          <span className="ap-question-action-hint">
+                            {voiceCopilot.isListening
+                              ? 'Tippen zum Stoppen'
+                              : 'Offline · speichert lokal'}
+                          </span>
+                        )}
                         {questionCard.kind === 'question' &&
                           questionCard.item &&
                           !caseLoading &&
