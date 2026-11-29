@@ -19,7 +19,21 @@ import { InputError } from './security.ts';
 
 export { componentNameFromLabel };
 
-export type LiveFrameTarget = { id: string; label: string; requirement?: string };
+/**
+ * One thing the camera shows as a chip ("Ziegel erkennbar"). `name` is what the model returns,
+ * `check` tells it what exactly counts as visible.
+ */
+export type LiveFrameElement = { name: string; check?: string };
+
+export type LiveFrameTarget = {
+  id: string;
+  label: string;
+  requirement?: string;
+  /** The chips of this point: the model judges exactly these instead of choosing its own. */
+  elements?: LiveFrameElement[];
+};
+
+export type LiveFrameElementResult = { name: string; visible: boolean };
 
 export type LiveFrameMode = 'video-scan' | 'photo-verify';
 
@@ -50,6 +64,8 @@ export type LiveFrameResult = {
   infoSufficient: boolean;
   /** Concrete blocking issues when verdict !== 'check'. */
   rejectReasons: LiveFrameRejectReason[];
+  /** The focus point's chips, in request order, when the request named them. */
+  elements?: LiveFrameElementResult[];
   modelUsed?: string;
   latencyMs: number;
 };
@@ -58,6 +74,9 @@ export const LIVE_FRAME_LIMITS = {
   maxImageBase64Chars: 1_400_000, // ~1 MB JPEG still, far above the ~100 KB the client sends
   maxTargets: 40,
   maxRequirementChars: 200,
+  maxElements: 4,
+  maxElementNameChars: 32,
+  maxElementCheckChars: 140,
   maxHintChars: 110,
   maxComponentChars: 80,
   allowedMime: /^image\/(jpeg|png|webp)$/i,
@@ -147,7 +166,13 @@ export function validateLiveFrameBody(body: Record<string, unknown>): {
       typeof r.requirement === 'string' && r.requirement.trim()
         ? singleLine(r.requirement).slice(0, LIVE_FRAME_LIMITS.maxRequirementChars)
         : undefined;
-    targets.push({ id: r.id, label: singleLine(r.label), requirement });
+    const elements = validateElements(r.elements);
+    targets.push({
+      id: r.id,
+      label: singleLine(r.label),
+      requirement,
+      ...(elements.length ? { elements } : {}),
+    });
   }
 
   const mode: LiveFrameMode = body.mode === 'photo-verify' ? 'photo-verify' : 'video-scan';
@@ -158,6 +183,58 @@ export function validateLiveFrameBody(body: Record<string, unknown>): {
   const focusItemId = rawFocus && seen.has(rawFocus) ? rawFocus : undefined;
 
   return { imageBase64, mimeType, targets, mode, ...(focusItemId ? { focusItemId } : {}) };
+}
+
+function validateElements(raw: unknown): LiveFrameElement[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LiveFrameElement[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    if (typeof e.name !== 'string') continue;
+    const name = singleLine(e.name);
+    if (!name || name.length > LIVE_FRAME_LIMITS.maxElementNameChars) continue;
+    if (out.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
+    const check =
+      typeof e.check === 'string' && e.check.trim()
+        ? singleLine(e.check).slice(0, LIVE_FRAME_LIMITS.maxElementCheckChars)
+        : undefined;
+    out.push(check ? { name, check } : { name });
+    if (out.length >= LIVE_FRAME_LIMITS.maxElements) break;
+  }
+  return out;
+}
+
+/**
+ * The model's element answers mapped onto the requested chips, in request order. Matched by
+ * name; when the model renamed them but kept the count, by position. Unanswered = not visible.
+ */
+export function elementsForTarget(
+  raw: unknown,
+  target: LiveFrameTarget | undefined,
+): LiveFrameElementResult[] | undefined {
+  const wanted = target?.elements;
+  if (!wanted?.length) return undefined;
+  const answers = Array.isArray(raw)
+    ? raw.filter(
+        (e): e is { name?: unknown; visible?: unknown } => Boolean(e) && typeof e === 'object',
+      )
+    : [];
+  const norm = (text: unknown) =>
+    typeof text === 'string' ? singleLine(text).toLowerCase().replace(/[.:]$/, '') : '';
+  return wanted.map((element, index) => {
+    const byName = answers.find((a) => norm(a.name) === element.name.toLowerCase());
+    const byIndex = answers.length === wanted.length ? answers[index] : undefined;
+    const answer = byName ?? byIndex;
+    return { name: element.name, visible: answer?.visible === true };
+  });
+}
+
+/** Prompt lines for the chips: `- "Ziegel erkennbar": Eindeckung oder Ziegelprofil erkennbar`. */
+function elementLines(target: LiveFrameTarget): string {
+  return (target.elements ?? [])
+    .map((e) => `- "${e.name}"${e.check ? `: ${e.check}` : ''}`)
+    .join('\n');
 }
 
 function singleLine(text: string): string {
@@ -319,12 +396,41 @@ export function normalizeLiveFrameAnswer(
   | 'sharpEnough'
   | 'infoSufficient'
   | 'rejectReasons'
+  | 'elements'
 > {
   const mode = options?.mode ?? 'video-scan';
   const focusTarget = options?.focusItemId
     ? targets.find((t) => t.id === options.focusItemId)
     : undefined;
+  const elements = elementsForTarget(raw.elements, focusTarget);
+  const core = normalizeVerdict(raw, targets, mode, focusTarget, elements);
+  if (!elements) return core;
+  // A chip only counts on the point it belongs to: another component or no component in the
+  // frame sees none of them.
+  const onFocus = core.matchedItemId === focusTarget?.id;
+  if (mode === 'video-scan' && !onFocus) return core;
+  return {
+    ...core,
+    elements: onFocus ? elements : elements.map((e) => ({ ...e, visible: false })),
+  };
+}
 
+function normalizeVerdict(
+  raw: RawLiveFrameAnswer,
+  targets: LiveFrameTarget[],
+  mode: LiveFrameMode,
+  focusTarget: LiveFrameTarget | undefined,
+  elements: LiveFrameElementResult[] | undefined,
+): Pick<
+  LiveFrameResult,
+  | 'verdict'
+  | 'matchedItemId'
+  | 'component'
+  | 'hint'
+  | 'sharpEnough'
+  | 'infoSufficient'
+  | 'rejectReasons'
+> {
   const component =
     typeof raw.component === 'string'
       ? clip(cleanGermanModelText(raw.component), LIVE_FRAME_LIMITS.maxComponentChars)
@@ -341,7 +447,13 @@ export function normalizeLiveFrameAnswer(
   const rejectReasons = sanitizeRejectReasons(raw.rejectReasons);
   // photo-verify: the model lists what of the requirement it cannot see. Anything listed blocks
   // a pass, whatever verdict it gave (measured: "check" with the wall missing, F-37 runde 1).
-  const missing = mode === 'photo-verify' ? sanitizeMissing(raw) : [];
+  // With chips from the camera, exactly those count (the model may not drop or rename one).
+  const missing =
+    mode !== 'photo-verify'
+      ? []
+      : elements
+        ? elements.filter((e) => !e.visible).map((e) => e.name)
+        : sanitizeMissing(raw);
   const turned =
     raw.textOrientation === 'sideways' ||
     raw.textOrientation === 'upside_down' ||
@@ -493,6 +605,7 @@ Prüfe streng nach echtem Bildinhalt und AUSSCHLIESSLICH anhand der übergebenen
 7. rejectReasons: leeres Array [] bei "check". Sonst die zutreffenden Gründe aus ["blurry","too_dark","glare","obstructed","cropped","wrong_subject","unreadable_details"].
 8. verdict: "check" nur wenn matchedItemId gesetzt ist UND sharpEnough UND fullyVisible UND legible UND infoSufficient UND rejectReasons leer. "retry" wenn der Punkt im Bild ist, aber Schärfe oder Infos noch nicht reichen. "none" wenn kein Punkt im Bild ist.
 9. hint: bei "retry" genau EINE kurze, klare deutsche Anweisung (max. 7 Wörter, Imperativ, z. B. "Näher ran, Sicherungen scharf zeigen" oder "Schritt zurück, ganzen Schrank zeigen"). Sonst "".
+10. elements: Nur wenn Elemente des AKTUELLEN ZIELS genannt sind: jedes genannte Element mit visible=true nur, wenn genau dieses Element im Standbild klar zu sehen ist. Sonst [].
 
 Regeln:
 - Ein Hausanschlusskasten (HAK) bleibt IMMER geschlossen und verplombt. Fordere niemals dazu auf, ihn zu öffnen. Ein scharfes Foto des geschlossenen Kastens genügt.
@@ -561,6 +674,14 @@ const RESPONSE_SCHEMA = {
     },
     verdict: { type: 'string', enum: ['check', 'retry', 'none'] },
     hint: { type: 'string' },
+    elements: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { name: { type: 'string' }, visible: { type: 'boolean' } },
+        required: ['name', 'visible'],
+      },
+    },
   },
   required: [
     'component',
@@ -679,10 +800,15 @@ export async function checkLiveFrame(input: {
     )
     .join('\n');
 
+  const chips = focusTarget?.elements?.length
+    ? mode === 'photo-verify'
+      ? `\nElemente: Bewerte genau diese Elemente, in dieser Reihenfolge, name wörtlich übernehmen (statt selbst zu zerlegen):\n${elementLines(focusTarget)}`
+      : `\n\nElemente des AKTUELLEN ZIELS (für das Feld elements, name wörtlich übernehmen):\n${elementLines(focusTarget)}`
+    : '';
   const promptPrefix =
     mode === 'photo-verify' && focusTarget
-      ? `Gefordertes Ziel-Feld (focusItemId="${focusTarget.id}"): ${focusTarget.label}${focusTarget.requirement ? `, Anforderung: ${focusTarget.requirement}` : ''}${componentCriteria(focusTarget) ? `\nPrüfmerkmale: ${componentCriteria(focusTarget)}` : ''}\n\nAlle Checklisten-Punkte:\n${targetLines}\n\nAufgenommenes Foto:`
-      : `Checklisten-Punkte:\n${targetLines}\n\nStandbild:`;
+      ? `Gefordertes Ziel-Feld (focusItemId="${focusTarget.id}"): ${focusTarget.label}${focusTarget.requirement ? `, Anforderung: ${focusTarget.requirement}` : ''}${componentCriteria(focusTarget) ? `\nPrüfmerkmale: ${componentCriteria(focusTarget)}` : ''}${chips}\n\nAlle Checklisten-Punkte:\n${targetLines}\n\nAufgenommenes Foto:`
+      : `Checklisten-Punkte:\n${targetLines}${chips}\n\nStandbild:`;
 
   // photo-verify: a second, independent question only about the rotation runs alongside: the
   // photo in four quarter turns, which one is upright? Measured 29.11.2026 on 13 photos: all
