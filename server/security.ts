@@ -19,7 +19,7 @@ export const LIMITS = {
   maxSegmentChars: 4000,
   maxNoteChars: 2000,
   maxWarningChars: 500,
-  maxLabelChars: 120,
+  maxLabelChars: 500, // Reonic templates contain checklist labels > 120 chars (h360Offer: 132)
   maxIdChars: 120,
   allowedImageMime: /^image\/(jpeg|png|webp|heic|heif)$/i,
   allowedAudioMime: /^audio\/(webm|wav|x-wav|ogg|mp4|mpeg|mp3)$/i,
@@ -346,7 +346,7 @@ function parseOptionalActiveQuestion(
   const q = raw as Record<string, unknown>;
   const itemId = shortString(q.itemId, LIMITS.maxIdChars, 'activeQuestion.itemId');
   const label = shortString(q.label, LIMITS.maxLabelChars, 'activeQuestion.label');
-  const question = shortString(q.question, 240, 'activeQuestion.question');
+  const question = shortString(q.question, LIMITS.maxLabelChars, 'activeQuestion.question');
   if (!itemId || !question) return undefined;
   return { itemId, label: label || question, question };
 }

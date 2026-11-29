@@ -611,3 +611,18 @@ test('Aikido retest #11/#12/#13/#14: safe-cache uses fd-based read/write and own
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('voice live turn accepts long Reonic checklist labels (132 chars) but still caps oversized ones', async () => {
+  const { validateVoiceLiveTurnBody, InputError } = await import('../../server/security.ts');
+  const reonicLabel = 'x'.repeat(132);
+  const body = (label: string) => ({
+    visitId: 'visit-1',
+    segmentText: 'Wir haben nur einen kleinen Durchlauferhitzer.',
+    checklistItems: [{ id: 'hot_water', label, status: 'missing', value: [] }],
+    activeQuestion: { itemId: 'hot_water', label, question: label },
+  });
+  const ok = validateVoiceLiveTurnBody(body(reonicLabel));
+  assert.equal(ok.checklistItems[0].label, reonicLabel);
+  assert.equal(ok.activeQuestion?.label, reonicLabel);
+  assert.throws(() => validateVoiceLiveTurnBody(body('x'.repeat(501))), InputError);
+});
