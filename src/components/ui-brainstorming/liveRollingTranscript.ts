@@ -1,5 +1,10 @@
 import type { Status } from '../../domain.ts';
 import { isPhotoOnlyItem } from './nextQuestion.ts';
+import {
+  isDateQuestionItem,
+  parseSpokenGermanDate,
+  SPOKEN_DATE_QUOTE_PATTERN,
+} from './spokenDate.ts';
 
 export type RollingSpeakerLabel = 'Kunde' | 'Berater (Solo-Notiz)';
 
@@ -83,6 +88,11 @@ export type InstantQuestionMatchResult = {
   note: string;
   /** The heard answer around the quote, so the client can tell a guess ("ich denke …") apart. */
   answerText?: string;
+  /**
+   * The value can still change while the words come in ("2000" before "2006"): an interim
+   * browser result ticks only after it stayed the same for a moment; a final result at once.
+   */
+  settleBeforeTick?: boolean;
 };
 
 const NON_SPEECH_NOISE_RE =
@@ -843,6 +853,7 @@ type RawDomainMatch = {
   proposedValue: string;
   shortValue?: string;
   quotePattern: RegExp;
+  settleBeforeTick?: boolean;
   requiresHumanReview?: boolean;
   hazard?: InstantHazardKind;
 };
@@ -863,6 +874,18 @@ function matchQuestionDomain(
     !/\b(aber\s+aktuell|sicher\s+ist|definitiv)\b/i.test(lower)
   ) {
     return null;
+  }
+
+  // 0. Datum (Geburtsdatum): only a complete date, always as "16.06.2006".
+  if (isDateQuestionItem({ id: item.id, label: `${item.label} ${item.questionText ?? ''}` })) {
+    const parsed = parseSpokenGermanDate(declarativeText);
+    if (parsed?.kind !== 'date') return null;
+    return {
+      proposedValue: parsed.value,
+      shortValue: parsed.value,
+      quotePattern: SPOKEN_DATE_QUOTE_PATTERN,
+      settleBeforeTick: true,
+    };
   }
 
   // 1. Warmwasser (Warmwasserspeicher vs. Durchlauferhitzer / Frischwasserstation / Kombitherme / Untertischgerät)
@@ -1504,5 +1527,6 @@ export function tryInstantMatchActiveQuestion(params: {
     hazard: 'none',
     note: sanitizeNoDashes(`Live aus Gespräch (${timestamp}) belegt: „${verbatimQuote}“.`),
     answerText: declarativeText,
+    ...(domainMatch.settleBeforeTick ? { settleBeforeTick: true } : {}),
   };
 }
