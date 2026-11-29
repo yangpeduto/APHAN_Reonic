@@ -156,6 +156,7 @@ import {
   useDeviceLayout,
   type DeviceView,
 } from './useDeviceLayout';
+import { withConversationQuestions } from './conversationQuestions';
 import './aphanFieldStudio.css';
 import './tabletLayout.css';
 
@@ -1352,6 +1353,7 @@ export function AphanFieldStudio({
     },
     apply: (restored) => {
       visitStatesRef.current = restored.visitStates;
+      restored.items = withConversationQuestions(restored.items);
       itemsRef.current = restored.items;
       evidenceMapRef.current = restored.evidenceMap;
       activeAppointmentIdRef.current = restored.activeAppointment.id;
@@ -2160,6 +2162,7 @@ export function AphanFieldStudio({
     if (restored) {
       loadRequestSeqRef.current += 1;
       visitLoadedRef.current = true;
+      restored.items = withConversationQuestions(restored.items);
       itemsRef.current = restored.items;
       evidenceMapRef.current = restored.evidenceMap;
       setItems(restored.items);
@@ -2314,10 +2317,7 @@ export function AphanFieldStudio({
       const nextChecklist = itemsRef.current.map((it) => {
         if (it.id !== linkedItemId) return it;
         const updatedEvidenceIds = [evId, ...it.evidenceIds];
-        if (
-          it.status === 'missing' ||
-          (it.status === 'needs_human' && isStrictPhotoOnlySlot(it))
-        ) {
+        if (it.status === 'missing' || (it.status === 'needs_human' && isStrictPhotoOnlySlot(it))) {
           return {
             ...it,
             status: 'filled' as const,
@@ -2552,12 +2552,12 @@ export function AphanFieldStudio({
   );
   const canShootSelectedPhoto = Boolean(
     selectedItem &&
-      !isSignatureItem(selectedItem) &&
-      isPhotoChecklistItem(selectedItem) &&
-      (selectedItem.status === 'missing' ||
-        (selectedItem.status === 'needs_human' &&
-          !selectedItem.humanEdited &&
-          (selectedExamplePhotoKey !== null || isStrictPhotoOnlySlot(selectedItem)))),
+    !isSignatureItem(selectedItem) &&
+    isPhotoChecklistItem(selectedItem) &&
+    (selectedItem.status === 'missing' ||
+      (selectedItem.status === 'needs_human' &&
+        !selectedItem.humanEdited &&
+        (selectedExamplePhotoKey !== null || isStrictPhotoOnlySlot(selectedItem)))),
   );
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(

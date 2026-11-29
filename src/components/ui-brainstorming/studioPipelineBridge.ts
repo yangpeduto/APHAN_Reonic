@@ -1,3 +1,4 @@
+import { withConversationQuestions } from './conversationQuestions.ts';
 import tc03Snapshot from '../../../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
 import tc04Snapshot from '../../../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
 import {
@@ -410,26 +411,25 @@ export function adaptPipelineResultForUi(
   const risks: BrainstormRisk[] = studio.risks
     .filter((r) => !infoRiskIds.has(r.id))
     .map((r) => ({
-    id: r.id,
-    relatedItemId: r.relatedItemId,
-    severity: r.severity,
-    title: sanitizeUiRiskTitle(r.title),
-    explanation: sanitizeUiRiskExplanation(r.explanation),
-    costMinEur: r.costMinEur,
-    costMaxEur: r.costMaxEur,
-    normCode: r.normCode,
-    normSnippet: r.normSnippet,
-    normUrl: r.normUrl,
-    normSource: r.normSource,
-  }));
+      id: r.id,
+      relatedItemId: r.relatedItemId,
+      severity: r.severity,
+      title: sanitizeUiRiskTitle(r.title),
+      explanation: sanitizeUiRiskExplanation(r.explanation),
+      costMinEur: r.costMinEur,
+      costMaxEur: r.costMaxEur,
+      normCode: r.normCode,
+      normSnippet: r.normSnippet,
+      normUrl: r.normUrl,
+      normSource: r.normSource,
+    }));
 
   return {
-    items,
+    items: withConversationQuestions(items),
     evidenceMap,
     risks,
     sourceLabel:
-      options?.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
+      options?.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
     mode: result.mode,
     isSnapshot: Boolean(options?.isSnapshot),
   };
@@ -519,8 +519,7 @@ export async function analyzeUploadedPayloadsForUi(params: {
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     currentItems: params.currentItems,
     sourceLabel:
-      params.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
+      params.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
     isSnapshot: false,
   });
 }
