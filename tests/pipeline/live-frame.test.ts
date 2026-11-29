@@ -8,7 +8,11 @@ import {
   type LiveFrameTarget,
 } from '../../server/live-frame-check.ts';
 import { InputError } from '../../server/security.ts';
-import type { PhotoQualityReport } from '../../src/components/photoQuality.ts';
+import {
+  assessRgbaPixels,
+  largestInnerHotspotRatio,
+  type PhotoQualityReport,
+} from '../../src/components/photoQuality.ts';
 import { evaluateCapturedPhotoDecision } from '../../src/components/ui-brainstorming/liveFrameCheck.ts';
 
 const TARGETS: LiveFrameTarget[] = [
@@ -383,4 +387,149 @@ test('live frame hints: name the component, stay short, no dashes, no technical 
     liveError: 'HTTP 500',
   });
   assert.doesNotMatch(`${offline.headline} ${offline.detail}`, /KI|HTTP|500/);
+});
+
+function texturedFrame(
+  w: number,
+  h: number,
+  white: (x: number, y: number) => boolean,
+): Uint8ClampedArray {
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const v = white(x, y) ? 255 : (x + y) % 4 < 2 ? 70 : 150; // sharp texture, mid grey
+      px[i] = px[i + 1] = px[i + 2] = v;
+      px[i + 3] = 255;
+    }
+  }
+  return px;
+}
+
+test('local check: a torch hotspot burning out the label is glare, sky at the edge is not', () => {
+  const w = 320;
+  const h = 180;
+  // F-28 (runde 1): white ellipse over the HAK label, ~4.6 % of the photo, accepted by the AI.
+  const hotspot = texturedFrame(w, h, (x, y) => ((x - 160) / 40) ** 2 + ((y - 85) / 26) ** 2 <= 1);
+  assert.ok(largestInnerHotspotRatio(hotspot, w, h) >= 0.025);
+  const report = assessRgbaPixels(hotspot, w, h, 1280, 720);
+  assert.equal(report.status, 'warn');
+  assert.ok(report.issues.includes('glare'));
+
+  // Bright sky along the top edge (roof photos) and a small reflection stay fine.
+  const sky = texturedFrame(w, h, (_x, y) => y < 16);
+  assert.equal(largestInnerHotspotRatio(sky, w, h), 0);
+  assert.ok(!assessRgbaPixels(sky, w, h, 1280, 720).issues.includes('glare'));
+  const small = texturedFrame(w, h, (x, y) => ((x - 160) / 12) ** 2 + ((y - 90) / 10) ** 2 <= 1);
+  assert.ok(!assessRgbaPixels(small, w, h, 1280, 720).issues.includes('glare'));
+});
+
+test('photo decision title stays short with the full checklist label', () => {
+  const decision = evaluateCapturedPhotoDecision({
+    slotLabel: 'Fotos des geplanten Außen-Aufstellorts',
+    localReport: {
+      status: 'good',
+      issues: [],
+      summary: 'Schärfe und Licht ok',
+      guidance: '',
+      metrics: { width: 1280, height: 960, brightness: 130, sharpness: 240, glareRatio: 0 },
+    },
+    liveResult: {
+      mode: 'live-gemini',
+      verdict: 'check',
+      matchedItemId: 'photos_hp_location',
+      component: 'Aufstellfläche an Hauswand',
+      hint: '',
+      latencyMs: 900,
+    },
+    isOffline: false,
+  });
+  assert.equal(decision.headline, 'Passt · Außen-Aufstellort');
+  assert.ok(decision.headline.length <= 40);
+});
+
+test('photo-verify: a part of the requirement the model cannot see, or a turned photo, blocks a pass', () => {
+  const t: LiveFrameTarget[] = [
+    {
+      id: 'hp',
+      label: 'Fotos des geplanten Außen-Aufstellorts',
+      requirement: 'Fläche und Hauswand',
+    },
+    { id: 'hak', label: 'Foto vom Hausanschlusskasten (HAK)' },
+  ];
+  const pass = {
+    component: 'Aufstellfläche',
+    matchedItemId: 'hp',
+    sharpEnough: true,
+    fullyVisible: true,
+    legible: true,
+    infoSufficient: true,
+    rejectReasons: [],
+    verdict: 'check',
+    hint: '',
+    textOrientation: 'none',
+    upright: true,
+  };
+  const opts = { mode: 'photo-verify' as const, focusItemId: 'hp' };
+
+  const ok = normalizeLiveFrameAnswer(
+    {
+      ...pass,
+      elements: [
+        { name: 'Aufstellfläche', visible: true },
+        { name: 'Hauswand', visible: true },
+      ],
+    },
+    t,
+    opts,
+  );
+  assert.equal(ok.verdict, 'check');
+
+  // The model says "check" but marks the wall as not visible (F-37 shape).
+  const noWall = normalizeLiveFrameAnswer(
+    {
+      ...pass,
+      elements: [
+        { name: 'Aufstellfläche', visible: true },
+        { name: 'Hauswand', visible: false },
+      ],
+    },
+    t,
+    opts,
+  );
+  assert.equal(noWall.verdict, 'retry');
+  assert.deepEqual(noWall.rejectReasons, ['cropped']);
+  assert.equal(noWall.hint, 'Nicht im Bild: Hauswand');
+
+  // Writing upside down (F-40) or sideways (F-63): tilted, whatever the verdict.
+  for (const textOrientation of ['upside_down', 'sideways']) {
+    const turned = normalizeLiveFrameAnswer(
+      { ...pass, matchedItemId: 'hak', textOrientation, elements: [] },
+      t,
+      { mode: 'photo-verify', focusItemId: 'hak' },
+    );
+    assert.equal(turned.verdict, 'retry');
+    assert.ok(turned.rejectReasons.includes('tilted'));
+  }
+
+  // A "tilted" the model contradicts in its own fields (upright, writing normal) is dropped (F-77).
+  const contradicted = normalizeLiveFrameAnswer(
+    {
+      ...pass,
+      textOrientation: 'normal',
+      rejectReasons: ['tilted'],
+      verdict: 'retry',
+      elements: [],
+    },
+    t,
+    opts,
+  );
+  assert.ok(!contradicted.rejectReasons.includes('tilted'));
+
+  // video-scan ignores these photo-only fields.
+  const scan = normalizeLiveFrameAnswer(
+    { ...pass, upright: false, elements: [{ name: 'Hauswand', visible: false }] },
+    t,
+  );
+  assert.equal(scan.verdict, 'check');
 });

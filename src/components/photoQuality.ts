@@ -21,6 +21,13 @@ const DARK_LUMA_THRESHOLD = 46;
 const GLARE_LUMA_THRESHOLD = 246;
 const GLARE_RATIO_THRESHOLD = 0.18;
 const BLUR_LAPLACIAN_THRESHOLD = 90;
+/**
+ * A flash or torch hotspot on a label: one burnt-out patch inside the photo (not touching the
+ * edge like sky or a window) near the middle. Measured on the media lab set (29.11.2026): the
+ * flash hotspots cover 2.9 % and 4.6 % of the photo, no accepted photo has such a patch
+ * above 1.5 %; bright sky always touches the edge.
+ */
+const GLARE_BLOB_MIN_RATIO = 0.025;
 
 const ISSUE_LABELS: Record<QualityIssueCode, string> = {
   too_dark: 'Zu dunkel',
@@ -86,6 +93,7 @@ export function assessRgbaPixels(
   }
 
   const brightness = lumaSum / pixelCount;
+  const hotspot = largestInnerHotspotRatio(rgba, sampleWidth, sampleHeight);
   const glareRatio = glarePixels / pixelCount;
 
   // 2D Laplacian variance across interior pixels (focus / edge sharpness metric)
@@ -122,7 +130,7 @@ export function assessRgbaPixels(
   if (brightness < DARK_LUMA_THRESHOLD) {
     issues.push('too_dark');
   }
-  if (glareRatio > GLARE_RATIO_THRESHOLD) {
+  if (glareRatio > GLARE_RATIO_THRESHOLD || hotspot >= GLARE_BLOB_MIN_RATIO) {
     issues.push('glare');
   }
   if (brightness >= DARK_LUMA_THRESHOLD * 0.65 && sharpness < BLUR_LAPLACIAN_THRESHOLD) {
@@ -154,6 +162,68 @@ export function assessRgbaPixels(
     guidance: issues.map((code) => ISSUE_GUIDANCE[code]).join(' '),
     metrics,
   };
+}
+
+/**
+ * Size of the largest burnt-out patch (near white, colourless) that does not touch the photo
+ * edge and whose centre lies in the middle half of the photo, as a share of all pixels.
+ */
+export function largestInnerHotspotRatio(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): number {
+  const total = width * height;
+  if (total === 0 || rgba.length < total * 4) return 0;
+  const hot = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    const r = rgba[i * 4];
+    const g = rgba[i * 4 + 1];
+    const b = rgba[i * 4 + 2];
+    const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (y >= GLARE_LUMA_THRESHOLD && Math.max(r, g, b) - Math.min(r, g, b) < 18) hot[i] = 1;
+  }
+  const seen = new Uint8Array(total);
+  const stack: number[] = [];
+  const visit = (q: number) => {
+    if (hot[q] && !seen[q]) {
+      seen[q] = 1;
+      stack.push(q);
+    }
+  };
+  let best = 0;
+  for (let start = 0; start < total; start++) {
+    if (!hot[start] || seen[start]) continue;
+    seen[start] = 1;
+    stack.push(start);
+    let count = 0;
+    let touchesEdge = false;
+    let minX = width;
+    let maxX = 0;
+    let minY = height;
+    let maxY = 0;
+    while (stack.length > 0) {
+      const k = stack.pop()!;
+      count++;
+      const x = k % width;
+      const y = (k - x) / width;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesEdge = true;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (x > 0) visit(k - 1);
+      if (x < width - 1) visit(k + 1);
+      if (y > 0) visit(k - width);
+      if (y < height - 1) visit(k + width);
+    }
+    if (touchesEdge) continue;
+    const cx = (minX + maxX) / 2 / width;
+    const cy = (minY + maxY) / 2 / height;
+    if (cx < 0.25 || cx > 0.75 || cy < 0.25 || cy > 0.75) continue;
+    if (count > best) best = count;
+  }
+  return best / total;
 }
 
 async function decodeImageDimensionsAndDraw(

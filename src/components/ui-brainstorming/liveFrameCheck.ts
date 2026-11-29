@@ -3,6 +3,7 @@
  * that plays test-case photos through the viewfinder instead of a real camera.
  */
 
+import { componentNameFromLabel } from '../../pipeline/componentName.ts';
 import type { PhotoQualityReport } from '../photoQuality';
 
 export type LiveFrameTarget = { id: string; label: string; requirement?: string };
@@ -16,7 +17,8 @@ export type LiveFrameRejectReason =
   | 'obstructed'
   | 'cropped'
   | 'wrong_subject'
-  | 'unreadable_details';
+  | 'unreadable_details'
+  | 'tilted';
 
 export type LiveFrameResponse = {
   mode: 'live-gemini' | 'unavailable';
@@ -48,6 +50,7 @@ const REJECT_REASON_LABELS: Record<LiveFrameRejectReason, string> = {
   cropped: 'Abgeschnitten',
   wrong_subject: 'Falsches Motiv',
   unreadable_details: 'Details unlesbar',
+  tilted: 'Schief',
 };
 
 /**
@@ -61,7 +64,9 @@ export function evaluateCapturedPhotoDecision(params: {
   isOffline: boolean;
   liveError?: string | null;
 }): PhotoCheckDecision {
-  const { slotLabel, localReport, liveResult, isOffline, liveError } = params;
+  const { localReport, liveResult, isOffline, liveError } = params;
+  // Short title: "Passt · Hausanschlusskasten", not the full checklist label.
+  const slotLabel = componentNameFromLabel(params.slotLabel);
 
   if (localReport.status === 'warn') {
     return {
