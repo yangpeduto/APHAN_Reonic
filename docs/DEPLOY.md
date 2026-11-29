@@ -11,7 +11,7 @@ Ein Docker-Image, ein Node-Prozess: Die API (`server/index.ts`) liefert in Produ
    - Partner-Schlüssel nach Bedarf: `HACKATHON_GEMINI_API_KEY`, `GEMINI_MODEL`, `GRADIUM_API_KEY`, `GRADIUM_VOICE_ID`, `TAVILY_API_KEY`, `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `SMS_REDIRECT_TO` (Pflicht, sobald Vonage gesetzt ist: eigene Testnummer), `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`.
    - Leere Felder sind erlaubt; der jeweilige Partner läuft dann im gekennzeichneten Demo-/Mock-Pfad. `DEMO_FORCE_MOCK=1` erzwingt den reinen Demo-Modus.
 3. `PORT`/`API_PORT` stehen fest auf `8787` in `render.yaml` – nicht ändern.
-4. `autoDeploy` ist aus: Deploys bewusst per **Manual Deploy** auslösen.
+4. Auto-Deploy (`autoDeployTrigger: checksPass`): Jeder Merge auf den Blueprint-Branch `team` geht automatisch live, sobald die GitHub-Checks grün sind. Für einen sofortigen Neustart ohne Commit: **Manual Deploy**. Während einer Bewertung nichts mergen – der Instanzwechsel ist kurz spürbar.
 
 Schlüssel gehören nur in die Render-Umgebung, niemals ins Repo, ins Image oder als `VITE_*`-Variable.
 

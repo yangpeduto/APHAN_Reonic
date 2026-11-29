@@ -8,7 +8,8 @@ services:
     region: frankfurt
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
-    autoDeploy: false
+    # Jeder Merge auf den Blueprint-Branch (team) geht live, aber erst nach grüner GitHub-CI.
+    autoDeployTrigger: checksPass
     envVars:
       # Nicht geheim: Port, auf den Render routet und den der Server bindet.
       - key: PORT
