@@ -6,7 +6,13 @@
 import { componentNameFromLabel } from '../../pipeline/componentName.ts';
 import { getIssueLabel, type PhotoQualityReport } from '../photoQuality.ts';
 
-export type LiveFrameTarget = { id: string; label: string; requirement?: string };
+export type LiveFrameTarget = {
+  id: string;
+  label: string;
+  requirement?: string;
+  /** The point's chips: the model judges exactly these (see `cameraGuide.ts`). */
+  elements?: { name: string; check?: string }[];
+};
 
 export type LiveFrameMode = 'video-scan' | 'photo-verify';
 
@@ -30,6 +36,8 @@ export type LiveFrameResponse = {
   sharpEnough?: boolean;
   infoSufficient?: boolean;
   rejectReasons?: LiveFrameRejectReason[];
+  /** The focus point's chips in request order, when the request named them. */
+  elements?: { name: string; visible: boolean }[];
   modelUsed?: string;
   latencyMs: number;
 };

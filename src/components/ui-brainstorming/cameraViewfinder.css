@@ -184,7 +184,7 @@
   z-index: 2;
   padding: 16px 16px 0;
   display: grid;
-  grid-template-columns: minmax(40px, 1fr) auto minmax(40px, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
 }
@@ -217,58 +217,6 @@
 
 .apc-icon-btn:disabled {
   opacity: 0.4;
-  cursor: default;
-}
-
-.apc-dots {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-}
-
-.apc-dot {
-  width: 16px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: width 240ms var(--apc-ease);
-}
-
-.apc-dot span {
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(255, 255, 255, 0.6);
-  background: transparent;
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.35);
-  transition:
-    width 240ms var(--apc-ease),
-    background 200ms ease,
-    border-color 200ms ease;
-}
-
-.apc-dot.is-done span {
-  background: rgba(255, 255, 255, 0.6);
-  border-color: transparent;
-}
-
-.apc-dot.is-active {
-  width: 30px;
-}
-
-.apc-dot.is-active span {
-  width: 20px;
-  background: #ffffff;
-  border-color: #ffffff;
-}
-
-.apc-dot:disabled {
   cursor: default;
 }
 
@@ -338,7 +286,7 @@
   }
 }
 
-/* ---------- Mitte: vier feine Ecken und eine leise Vorlage ---------- */
+/* ---------- Mitte: vier feine Ecken ---------- */
 
 .apc-frame {
   position: absolute;
@@ -413,28 +361,6 @@
 
 .apc-shell.is-rejected .apc-frame .corner {
   border-color: var(--apc-reject);
-}
-
-.apc-stencil {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 84%;
-  height: 82%;
-  max-width: 260px;
-  max-height: 235px;
-  color: rgba(255, 255, 255, 0.34);
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.5));
-  pointer-events: none;
-  transition:
-    color 220ms ease,
-    opacity 220ms ease;
-}
-
-/* Keine Hinweiszeile im Bild: die Vorlage spricht für sich */
-.apc-stencil-label {
-  display: none;
 }
 
 .apc-scan-line {
@@ -986,4 +912,255 @@
 
 .apc-modes button.is-active:disabled {
   opacity: 1;
+}
+
+/* ---------- Punkt oben: "1/5 · Dach", Tipp öffnet die Liste ---------- */
+
+.apc-point-chip {
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--apc-glass-line);
+  background: var(--apc-glass);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.apc-point-chip:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.apc-point-count {
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.apc-point-count::after {
+  content: ' ·';
+}
+
+.apc-point-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apc-points {
+  position: absolute;
+  z-index: 6;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(240px, calc(100% - 32px));
+  padding: 6px;
+  border-radius: 20px;
+  border: 1px solid var(--apc-glass-line);
+  background: rgba(17, 17, 19, 0.88);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: apc-review-pop 200ms var(--apc-ease);
+}
+
+.apc-points-row {
+  min-height: 44px;
+  padding: 0 12px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.apc-points-row.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 600;
+}
+
+.apc-points-mark {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.5);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.apc-points-mark.is-done {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #09090b;
+}
+
+.apc-points-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Beispielfoto: klein oben links, Tipp vergrößert ---------- */
+
+.apc-example {
+  position: absolute;
+  z-index: 3;
+  top: calc(68px + env(safe-area-inset-top, 0px));
+  left: 16px;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  background: #111113;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  cursor: zoom-in;
+  transition:
+    width 300ms var(--apc-ease),
+    height 300ms var(--apc-ease),
+    top 300ms var(--apc-ease),
+    left 300ms var(--apc-ease),
+    border-radius 300ms var(--apc-ease);
+}
+
+.apc-example img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.apc-example.is-open {
+  z-index: 7;
+  top: 50%;
+  left: 50%;
+  width: calc(100% - 32px);
+  height: auto;
+  max-height: 62%;
+  aspect-ratio: 4 / 3;
+  border-radius: 26px;
+  transform: translate(-50%, -50%);
+  cursor: zoom-out;
+}
+
+.apc-example-tag {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  height: 26px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--apc-glass);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ---------- Chips: was ins Bild gehört ---------- */
+
+.apc-chips {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  text-shadow: none;
+}
+
+.apc-chip {
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: rgba(17, 17, 19, 0.42);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background-color 220ms ease,
+    color 220ms ease,
+    border-color 220ms ease;
+}
+
+.apc-chip.is-ok {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #09090b;
+}
+
+.apc-chip.is-missing {
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.apc-chips.is-on-card {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  margin-top: 12px;
+}
+
+.apc-chips.is-on-card .apc-chip {
+  border-color: var(--ap-hairline, rgba(0, 0, 0, 0.12));
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--ap-ink-soft, #52525b);
+}
+
+.apc-chips.is-on-card .apc-chip.is-ok {
+  border-color: transparent;
+  background: var(--ap-stone-pill, #ececef);
+  color: var(--ap-ink, #09090b);
+}
+
+.apc-chips.is-on-card .apc-chip.is-missing {
+  border-color: var(--ap-ink, #09090b);
+  background: var(--ap-ink, #09090b);
+  color: var(--ap-stone, #ffffff);
+}
+
+.apc-review-local {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
