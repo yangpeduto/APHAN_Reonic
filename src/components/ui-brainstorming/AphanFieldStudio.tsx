@@ -101,6 +101,8 @@ import {
   type PendingVideoItem,
 } from './mediaUploadGuard';
 import { useVisitPersistence } from './useVisitPersistence';
+import { isUntouchedOfflineSnapshot } from './visitStateStore';
+import { ACCESS_CODE_REQUIRED_MESSAGE, isAccessCodeRequired } from '../../apiAccess';
 import { deleteVisitRecording } from './visitRecordingStore';
 import {
   formatEvidencePillLabel,
@@ -279,7 +281,8 @@ export function AphanFieldStudio({
 
   useEffect(() => {
     void checkBackendHealth().then((info) => {
-      setBackendConnected(info.connected);
+      // /api/health answers without a session; a missing access code still means no live API.
+      setBackendConnected(info.connected && !isAccessCodeRequired());
     });
   }, []);
 
@@ -636,6 +639,15 @@ export function AphanFieldStudio({
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
       setRecordingConsents(restored.recordingConsents ?? {});
+      // An open visit that only shows the offline snapshot (e.g. first opened without access
+      // code) is analysed live again; a visit with human work is never replaced.
+      if (
+        restored.screenView === 'visit' &&
+        restored.activeAppointment.caseId &&
+        isUntouchedOfflineSnapshot(restored)
+      ) {
+        void loadCaseForAppointment(restored.activeAppointment);
+      }
     },
     onStorageError: notify,
   });
@@ -1320,7 +1332,11 @@ export function AphanFieldStudio({
       setBackendConnected(!mapped.isSnapshot);
       applyLoadedVisitState(appointment, mapped);
       if (mapped.isSnapshot) {
-        notify(`Offline-Snapshot geladen (${mapped.sourceLabel})`);
+        notify(
+          isAccessCodeRequired()
+            ? ACCESS_CODE_REQUIRED_MESSAGE
+            : `Offline-Snapshot geladen (${mapped.sourceLabel})`,
+        );
       }
     } catch (err) {
       if (
@@ -1366,7 +1382,8 @@ export function AphanFieldStudio({
     setScreenView('visit');
 
     const restored = visitStatesRef.current[appointment.id];
-    if (restored) {
+    // A stored offline snapshot without human work is re-analysed live instead of restored.
+    if (restored && !(appointment.caseId && isUntouchedOfflineSnapshot(restored))) {
       loadRequestSeqRef.current += 1;
       visitLoadedRef.current = true;
       itemsRef.current = restored.items;
@@ -1717,7 +1734,11 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
+  const homeBadgeLabel = backendConnected
+    ? 'Pipeline bereit'
+    : isAccessCodeRequired()
+      ? 'Zugangscode fehlt'
+      : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
       risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),
