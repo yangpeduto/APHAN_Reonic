@@ -448,15 +448,29 @@ export async function buildEuroRiskRadar(params: {
     blurryPhotos.length > 0 ||
     (qualityCheckItem?.status === 'needs_human' && qualityCheckItem.evidence.length > 0)
   ) {
-    const names = blurryPhotos.map((b) => b.fileName).join(', ') || 'Begehungsfoto';
+    const allDark =
+      blurryPhotos.length > 0 &&
+      blurryPhotos.every(
+        (b) => b.qualityIssues.includes('too_dark') && !b.qualityIssues.includes('blurry'),
+      );
+    const allBlur =
+      blurryPhotos.length > 0 &&
+      blurryPhotos.every(
+        (b) => b.qualityIssues.includes('blurry') && !b.qualityIssues.includes('too_dark'),
+      );
+    const qualityTitle = allDark
+      ? 'Foto zu dunkel: Neuaufnahme nötig'
+      : allBlur
+        ? 'Foto unscharf: Neuaufnahme nötig'
+        : 'Foto nicht lesbar: Neuaufnahme nötig';
     pending.push({
       id: 'risk-blurry-photo',
       code: 'POOR_PHOTO_QUALITY_BLURRY',
       level: 'high',
       category: 'photo_quality',
-      title: `Fotoqualität unzureichend (${names}): keine Werte geraten`,
+      title: qualityTitle,
       explanation:
-        'Stark verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Betroffene Felder auf needs_human/missing gesetzt; Neuaufnahme anfordern (DACH-Richtwert für Nachbearbeitung/Zweitanfahrt).',
+        'Verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Es wurden keine Werte geraten; bitte Foto neu aufnehmen (DACH-Richtwert für Nacharbeit oder Zweitanfahrt).',
       costMinEur: 180,
       costMaxEur: 320,
       costBasis: 'dach-guideline',

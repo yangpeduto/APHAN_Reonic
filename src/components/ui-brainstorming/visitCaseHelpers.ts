@@ -180,23 +180,26 @@ export function getChecklistRowSubtitle(
   if (isSignatureItem(item) && item.status !== 'filled') {
     return 'Unterschrift manuell erforderlich';
   }
+  const hasCostRisk = Boolean(risk && risk.costMaxEur > 0);
   if (item.status === 'conflict') {
-    return risk
+    return hasCostRisk && risk
       ? `Widerspruch · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
       : 'Widerspruch · Foto vs. Gespräch';
   }
   if (item.status === 'missing') {
     const base = isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Angabe fehlt';
-    return risk ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}` : base;
+    return hasCostRisk && risk
+      ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
+      : base;
   }
   const rawVal = item.shortValue || item.value.join(', ');
   const cleanVal = formatPhotoValueFallback(item, rawVal);
   if (item.status === 'needs_human') {
-    return risk
+    return hasCostRisk && risk
       ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
       : cleanVal || 'Manuell prüfen';
   }
-  if (risk) {
+  if (hasCostRisk && risk) {
     const val = cleanVal || 'Belegt';
     // Say what the amount is: without the word it reads like a second, unexplained value.
     return `${val} · Risiko ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
@@ -286,7 +289,9 @@ export function getAppointmentOpenCount(
   const effectiveScopes: VisitScopeTag[] = scopes.length > 0 ? scopes : ['solar', 'heatpump'];
   const scoped = items.filter((item) => item.scopes.some((s) => effectiveScopes.includes(s)));
   const relevant = scoped.length > 0 ? scoped : items;
-  const riskIds = risks ? new Set(risks.map((r) => r.relatedItemId)) : null;
+  const riskIds = risks
+    ? new Set(risks.filter((r) => r.costMaxEur > 0).map((r) => r.relatedItemId))
+    : null;
   return relevant.filter(
     (item) =>
       item.status !== 'filled' || (riskIds !== null && riskIds.has(item.id) && !item.humanEdited),
@@ -491,21 +496,118 @@ const PHOTO_TOPIC_TRANSLATIONS: [RegExp, string][] = [
     'Aufstellort Außen',
   ],
   [/gas[\s_-]*boiler.*tank|hot[\s_-]*water[\s_-]*tank|storage[\s_-]*tank/i, 'Heizung & Speicher'],
+  [/heating|oil[\s_-]*boiler|pellet|heat[\s_-]*source/i, 'Heizungsanlage'],
   [/nameplate|type[\s_-]*plate/i, 'Typenschild'],
   [/service[\s_-]*connection|hak\b/i, 'Hausanschluss (HAK)'],
   [/meter[\s_-]*(?:cabinet|main|subpanel)|diazed|hager|ehz/i, 'Zählerschrank'],
   [/roof[\s_-]*tile|closeup.*tile/i, 'Dachziegel'],
   [/scaffolding/i, 'Gerüstfläche'],
+  [/solar[\s_-]*thermal|collector|balcony[\s_-]*pv/i, 'Dach & PV'],
   [/roof|annex|corrugated/i, 'Dachansicht'],
   [/wall[\s_-]*penetration/i, 'Wanddurchführung'],
   [/radiator|underfloor/i, 'Heizfläche'],
+  [/cellar|basement|door|stairs/i, 'Kellerzugang'],
+  [/house|building|front|facade/i, 'Gebäudeansicht'],
 ];
+
+function inferPhotoQualityHint(raw: string): 'dark' | 'blur' | 'both' {
+  const lower = raw.toLowerCase();
+  const hasDark = lower.includes('too_dark') || lower.includes('zu dunkel') || lower.includes('dark');
+  const hasBlur =
+    lower.includes('blurry') || lower.includes('unscharf') || lower.includes('verwackelt');
+  if (hasDark && !hasBlur) return 'dark';
+  if (hasBlur && !hasDark) return 'blur';
+  return 'both';
+}
+
+function normalizeGermanAsciiUmlauts(text: string): string {
+  return text
+    .replace(/([Ff])laeche/g, '$1läche')
+    .replace(/([Zz])aehler/g, '$1ähler')
+    .replace(/([Ww])aerme/g, '$1ärme')
+    .replace(/([Gg])ebaeude/g, '$1ebäude')
+    .replace(/([Gg])eruest/g, '$1erüst')
+    .replace(/([Pp])ruef/g, '$1rüf')
+    .replace(/([Gg])roesse/g, '$1röße')
+    .replace(/([Uu])eber(?!gangs)/g, (_, c: string) => (c === 'U' ? 'Über' : 'über'));
+}
+
+function stripRawFileNames(text: string): string {
+  return text
+    .replace(/\s*\([^()]*\.(?:jpe?g|png|webp|heic)\)/gi, '')
+    .replace(/\b\d{2}_[a-z0-9_.-]+\.(?:jpe?g|png|webp|heic)\b/gi, 'Foto')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function sanitizeUiPipelineNote(note: string): string {
+  const trimmed = note.trim();
+  if (!trimmed) return '';
+  const qualityCaptureMatch =
+    trimmed.match(/^Aufnahme\s*\(([^)]*)\)\s*unscharf oder zu dunkel/i) ??
+    trimmed.match(/^Qualitätswarnung bei\s+([^:]+):/i);
+  if (qualityCaptureMatch) {
+    const fileKind = inferPhotoQualityHint(qualityCaptureMatch[1] ?? '');
+    const kind = fileKind !== 'both' ? fileKind : inferPhotoQualityHint(trimmed);
+    if (kind === 'dark') return 'Foto zu dunkel. Bitte neu aufnehmen.';
+    if (kind === 'blur') return 'Foto unscharf. Bitte neu aufnehmen.';
+    return 'Foto unscharf oder zu dunkel. Bitte neu aufnehmen.';
+  }
+  const triageMatch = trimmed.match(/^Aufnahme vom Zählerschrank\s*\(([^)]*)\)\s*unscharf/i);
+  if (triageMatch) {
+    const fileKind = inferPhotoQualityHint(triageMatch[1] ?? '');
+    const kind = fileKind !== 'both' ? fileKind : inferPhotoQualityHint(trimmed);
+    return kind === 'dark' ? 'Foto zu dunkel. Kein Wert geraten.' : 'Foto unscharf. Kein Wert geraten.';
+  }
+  const photoConflictMatch = trimmed.match(
+    /^Widerspruch zwischen Fotos:\s*„[^“]*\.(?:jpe?g|png|webp)“\s*zeigt\s*(„[^“]+“),\s*während\s*„[^“]*\.(?:jpe?g|png|webp)“\s*(„[^“]+“)\s*zeigt\.?\s*(.*)$/i,
+  );
+  if (photoConflictMatch) {
+    const tail = photoConflictMatch[3]?.trim();
+    return `Widerspruch zwischen zwei Fotos (${photoConflictMatch[1]} vs. ${photoConflictMatch[2]}).${tail ? ` ${tail}` : ''}`;
+  }
+  return stripRawFileNames(trimmed);
+}
+
+export function sanitizeUiRiskTitle(title: string): string {
+  const trimmed = title.trim();
+  const poorPhotoMatch = trimmed.match(/^Fotoqualität unzureichend\s*\(([^)]*)\):\s*keine Werte geraten$/i);
+  if (poorPhotoMatch) {
+    const kind = inferPhotoQualityHint(poorPhotoMatch[1] ?? '');
+    if (kind === 'dark') return 'Foto zu dunkel: Neuaufnahme nötig';
+    if (kind === 'blur') return 'Foto unscharf: Neuaufnahme nötig';
+    return 'Foto nicht lesbar: Neuaufnahme nötig';
+  }
+  return stripRawFileNames(trimmed);
+}
+
+export function sanitizeUiRiskExplanation(explanation: string): string {
+  return stripRawFileNames(
+    explanation
+      .replace(/Betroffene Felder auf needs_human\/missing gesetzt;/gi, 'Es wurden keine Werte geraten;')
+      .replace(/\bneeds_human\/missing\b/gi, 'offen'),
+  );
+}
 
 export function localizePhotoObservation(raw?: string): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
   if (!cleaned) return undefined;
   const lower = cleaned.toLowerCase();
+  if (
+    lower.includes('qualitätsprüfung fehlgeschlagen') ||
+    lower.includes('nicht lesbar') ||
+    lower.includes('zu unscharf zum ablesen') ||
+    /\((?:blurry|too_dark|closed_cover|obstructed)/.test(lower)
+  ) {
+    const kind = inferPhotoQualityHint(cleaned);
+    if (kind === 'dark') return 'Foto zu dunkel · bitte neu aufnehmen';
+    if (kind === 'blur') return 'Foto unscharf · bitte neu aufnehmen';
+    return 'Foto unscharf oder zu dunkel · bitte neu aufnehmen';
+  }
+  if (isRawImageFilename(cleaned)) {
+    return 'Originalaufnahme';
+  }
   if (lower.includes('heat pump base') && lower.includes('narrow')) {
     return 'Aufstellort im engen Durchgang zum Nachbarn (< 5 m)';
   }
@@ -536,7 +638,7 @@ export function localizePhotoObservation(raw?: string): string | undefined {
   if (lower.includes('scaffolding')) {
     return 'Zugang & Gerüststellfläche';
   }
-  return cleaned;
+  return normalizeGermanAsciiUmlauts(stripRawFileNames(cleaned));
 }
 
 export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
@@ -556,6 +658,7 @@ export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
       return `${photoNum} · ${germanLabel}`;
     }
   }
+  if (looksEnglish(shortName)) return photoNum;
   const compact = shortName.length > 18 ? `${shortName.slice(0, 17)}…` : shortName;
   return `${photoNum} · ${compact}`;
 }

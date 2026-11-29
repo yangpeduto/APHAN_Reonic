@@ -516,7 +516,7 @@ export function ZoomablePhotoStage({
               <div className="ap-stage-media">
                 <img
                   src={src}
-                  alt={boxLabel ?? 'Belegaufnahme'}
+                  alt={localizePhotoObservation(boxLabel) ?? 'Belegaufnahme'}
                   className="ap-stage-img"
                   onError={() => {
                     if (hasCustomImage) setImgFailed(true);
@@ -592,7 +592,9 @@ export function ZoomablePhotoStage({
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
                 {usingRealImage
-                  ? (localizePhotoObservation(boxLabel) ?? 'Originalaufnahme')
+                  ? box2d
+                    ? 'Originalaufnahme'
+                    : (localizePhotoObservation(boxLabel) ?? 'Originalaufnahme')
                   : `${localizePhotoObservation(boxLabel) ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">

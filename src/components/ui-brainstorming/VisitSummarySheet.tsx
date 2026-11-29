@@ -13,6 +13,7 @@ import {
   type VisitHandoverDocument,
   type VisitHandoverMetaInput,
 } from './visitHandover';
+import { isSignatureItem, sanitizeUiRiskTitle, splitVisitReason } from './visitCaseHelpers';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -33,15 +34,20 @@ export type VisitSummarySheetProps = {
   onSelectOpenItem: (item: BrainstormChecklistItem) => void;
   /** Open photo points the homeowner may still send in after the visit (SMS request). */
   canRequestFromCustomer?: (item: BrainstormChecklistItem) => boolean;
+  requestedCustomerItemId?: string | null;
   onRequestFromCustomer?: (item: BrainstormChecklistItem) => void;
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
 function openStatusSubtitle(item: BrainstormChecklistItem): string {
+  if (isSignatureItem(item)) return 'Unterschrift erforderlich';
   if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
   if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
-  if (item.status === 'conflict') return 'Widerspruch · Foto vs. Aussage';
-  if (item.status === 'needs_human') return 'Fachprüfung erforderlich';
+  if (item.status === 'conflict') return 'Widerspruch klären';
+  if (item.status === 'needs_human') {
+    if (item.humanEdited && item.shortValue) return item.shortValue;
+    return 'Fachprüfung erforderlich';
+  }
   return item.shortValue || 'Offen · Beleg fehlt';
 }
 
@@ -58,6 +64,7 @@ export function VisitSummarySheet({
   onClose,
   onSelectOpenItem,
   canRequestFromCustomer,
+  requestedCustomerItemId,
   onRequestFromCustomer,
   onCompleteVisit,
 }: VisitSummarySheetProps) {
@@ -187,7 +194,7 @@ export function VisitSummarySheet({
               {completedDoc ? 'Hausbesuch abgeschlossen' : doc.meta.customer}
             </h3>
             <p className="ap-summary-sub">
-              {doc.meta.address} · {doc.meta.visitReason}
+              {doc.meta.address} · {splitVisitReason(doc.meta.visitReason).kind}
             </p>
           </div>
           <button
@@ -241,14 +248,19 @@ export function VisitSummarySheet({
                           </span>
                           <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
                         </button>
-                        {onRequestFromCustomer && canRequestFromCustomer?.(item) && (
-                          <button
-                            type="button"
-                            className="ap-summary-sms-link"
-                            onClick={() => onRequestFromCustomer(item)}
-                          >
-                            Kunde per SMS fragen
-                          </button>
+                        {requestedCustomerItemId === item.id ? (
+                          <span className="ap-summary-sms-sent">SMS-Anfrage vorgemerkt</span>
+                        ) : (
+                          onRequestFromCustomer &&
+                          canRequestFromCustomer?.(item) && (
+                            <button
+                              type="button"
+                              className="ap-summary-sms-link"
+                              onClick={() => onRequestFromCustomer(item)}
+                            >
+                              Kunde per SMS fragen
+                            </button>
+                          )
                         )}
                       </div>
                     ))}
@@ -266,9 +278,13 @@ export function VisitSummarySheet({
                   <div className="ap-summary-list">
                     {doc.risks.map((risk) => (
                       <div key={risk.id} className="ap-summary-risk-card">
-                        <span className="ap-summary-risk-title">{risk.title}</span>
+                        <span className="ap-summary-risk-title">
+                          {sanitizeUiRiskTitle(risk.title)}
+                        </span>
                         <span className="ap-summary-risk-range">
-                          {formatEurRange(risk.costMinEur, risk.costMaxEur)} · {risk.normCode}
+                          {risk.costMaxEur > 0
+                            ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · ${risk.normCode}`
+                            : risk.normCode}
                         </span>
                       </div>
                     ))}
@@ -313,8 +329,11 @@ export function VisitSummarySheet({
               </div>
 
               <div className="ap-summary-file-box">
-                <span className="ap-summary-file-name">{fileName}</span>
-                <span className="ap-summary-file-note">{doc.meta.mediaNotice}</span>
+                <span className="ap-summary-file-name">Übergabeprotokoll bereit</span>
+                <span className="ap-summary-file-note">
+                  Fotos und Aufnahmen bleiben auf dem Gerät gespeichert und werden getrennt
+                  übergeben.
+                </span>
               </div>
 
               {feedback && (
