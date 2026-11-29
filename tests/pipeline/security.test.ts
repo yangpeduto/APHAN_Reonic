@@ -426,10 +426,188 @@ test('caller-controlled transcript segments are tagged source="client" and never
       items: { id: string; status: string }[];
     };
     const trEvs = data.evidence.filter((e) => e.type === 'transcript');
-    assert.ok(trEvs.length > 0);
-    assert.ok(trEvs.every((e) => e.source === 'client'));
+    // Client-supplied transcripts are tagged source='client' and NEVER become verbatimVerified evidence.
+    assert.equal(trEvs.length, 0);
     assert.equal(data.items.find((i) => i.id === 'photo_house_connection_box')?.status, 'missing');
   } finally {
     server.close();
+  }
+});
+
+test('Aikido retest #2: risk radar rejects 0 EUR baseline when required schema items are omitted from items array', async () => {
+  const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
+  const { getSchemaById } = await import('../../src/pipeline/schema.ts');
+  const schema = getSchemaById('reonic-pv-heatpump-v1');
+  const { risks, totalRiskMinEur } = await buildEuroRiskRadar({
+    schema,
+    items: [
+      {
+        id: 'meter_cabinet_replacement',
+        label: 'Zählerschrank ersetzen?',
+        type: 'Radio',
+        required: true,
+        value: ['Nein'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+      {
+        id: 'roof_tile_type',
+        label: 'Dacheindeckung',
+        type: 'Radio',
+        required: true,
+        value: ['Frankfurter Pfanne'],
+        status: 'filled',
+        confidence: 0.95,
+        evidence: [],
+        evidenceIds: [],
+        note: '',
+        humanEdited: false,
+      },
+    ],
+    photoFacts: [],
+  });
+  assert.ok(risks.some((r) => r.code === 'INCOMPLETE_REQUIRED_EVIDENCE'));
+  assert.ok(!risks.some((r) => r.code === 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS'));
+  assert.ok(totalRiskMinEur > 0);
+});
+
+test('Aikido retest #3: spoofed JPEG header without valid SOF/SOS/EOI structure lands as needs_human', async () => {
+  const { inspectJpegBuffer } = await import('../../server/test-case-loader.ts');
+  const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('not a real jpeg payload at all')]);
+  const info = inspectJpegBuffer(fakeJpeg);
+  assert.equal(info.decodable, false);
+  assert.equal(info.sharpness, 0);
+});
+
+test('Aikido retest #4: mapPipelineResultToStudioView preserves humanEdited items even when hiddenByCondition', async () => {
+  const { mapPipelineResultToStudioView } = await import('../../src/pipeline/client.ts');
+  const studio = mapPipelineResultToStudioView(
+    {
+      visitId: 'v-retest-4',
+      schemaId: 'reonic-pv-heatpump-v1',
+      schemaName: 'Test',
+      mode: 'demo-fallback',
+      analyzedAt: new Date().toISOString(),
+      totalDurationMs: 1,
+      photoTriage: [],
+      items: [
+        {
+          id: 'hot_water_supply',
+          label: 'Warmwasser',
+          type: 'Radio',
+          value: [],
+          status: 'filled',
+          confidence: 1,
+          evidence: [],
+          evidenceIds: [],
+          note: 'Hidden',
+          humanEdited: false,
+          hiddenByCondition: true,
+        },
+      ],
+      evidence: [],
+      inconsistencies: [],
+      risks: [],
+      totalRiskMinEur: 0,
+      totalRiskMaxEur: 0,
+      steps: [],
+    },
+    {
+      existingItems: [
+        {
+          id: 'hot_water_supply',
+          zoneId: 'heizung',
+          label: 'Warmwasser',
+          shortValue: 'Speicher',
+          value: ['Speicher'],
+          status: 'filled',
+          evidenceIds: ['ev-1'],
+          note: 'Manuell korrigiert',
+          humanEdited: true,
+        },
+      ],
+    },
+  );
+  const kept = studio.items.find((i) => i.id === 'hot_water_supply');
+  assert.ok(kept, 'humanEdited item must survive conditional hiding');
+  assert.equal(kept.humanEdited, true);
+  assert.deepEqual(kept.value, ['Speicher']);
+});
+
+test('Aikido retest #6: metadata-only photos without base64Data never produce filled in deterministic fallback', async () => {
+  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-meta-only-det',
+    schemaId: 'reonic-pv-heatpump-v1',
+    photos: [
+      {
+        id: 'p-meta-1',
+        fileName: 'dach_sued.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
+        quality: { sharpness: 88, brightness: 140 },
+      },
+    ],
+    transcript: [],
+  });
+  assert.equal(res.mode, 'demo-fallback');
+  assert.equal(res.photoTriage[0]?.qualityPassed, false);
+  const roofPhoto = res.items.find((i) => i.id === 'photo_roof_overview');
+  assert.notEqual(roofPhoto?.status, 'filled');
+});
+
+test('Aikido retest #7: verifyQuoteIsVerbatim always returns false for source=client', async () => {
+  const { verifyQuoteIsVerbatim } = await import('../../src/pipeline/verifier.ts');
+  const okClient = verifyQuoteIsVerbatim('Frankfurter Pfanne', {
+    id: 's1',
+    speaker: 'homeowner',
+    startSeconds: 0,
+    timestamp: '00:00',
+    text: 'Auf dem Dach liegt eine Frankfurter Pfanne.',
+    source: 'client',
+  });
+  assert.equal(okClient, false);
+  const okDataset = verifyQuoteIsVerbatim('Frankfurter Pfanne', {
+    id: 's2',
+    speaker: 'homeowner',
+    startSeconds: 0,
+    timestamp: '00:00',
+    text: 'Auf dem Dach liegt eine Frankfurter Pfanne.',
+    source: 'dataset',
+  });
+  assert.equal(okDataset, true);
+});
+
+test('Aikido retest #11/#12/#13/#14: safe-cache uses fd-based read/write and owner-only permissions', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openSafeCache, readRegularFileSafe } = await import('../../server/safe-cache.ts');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-safe-cache-'));
+  try {
+    const cache = openSafeCache('gemini', {
+      entryPattern: /^[0-9a-f]{8}\.json$/,
+      maxEntries: 5,
+      rootDir: tmpRoot,
+    });
+    assert.ok(cache);
+    cache.write('deadbeef.json', JSON.stringify({ ok: true }));
+    const raw = cache.read('deadbeef.json');
+    assert.ok(raw);
+    assert.deepEqual(JSON.parse(raw.toString('utf8')), { ok: true });
+    // Direct fd-based reader rejects non-existent/outside paths
+    assert.equal(readRegularFileSafe(path.join(tmpRoot, 'missing.json'), tmpRoot), null);
+    if (process.platform !== 'win32') {
+      const dirMode = fs.statSync(cache.dir).mode & 0o777;
+      const fileMode = fs.statSync(path.join(cache.dir, 'deadbeef.json')).mode & 0o777;
+      assert.equal(dirMode, 0o700);
+      assert.equal(fileMode, 0o600);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

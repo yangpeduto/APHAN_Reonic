@@ -198,7 +198,13 @@ function deterministicTriage(
       );
     }
 
+    const hasImageBytes = Boolean(p.base64Data && p.base64Data.trim().length > 0);
+    if (!hasImageBytes && !issues.includes('obstructed')) {
+      issues.push('obstructed');
+    }
+
     const hasBlockingQualityIssue =
+      !hasImageBytes ||
       issues.includes('blurry') ||
       issues.includes('too_dark') ||
       issues.includes('obstructed') ||
@@ -210,7 +216,9 @@ function deterministicTriage(
       assignedSlotItemIds,
       qualityPassed: !hasBlockingQualityIssue,
       qualityIssues: issues,
-      summary: p.visualCaptionHint ?? `Aufnahme ${p.fileName}`,
+      summary: !hasImageBytes
+        ? `Metadaten-Foto ohne Bilddaten (${p.fileName}) — kein geprüfter Bildbeleg.`
+        : (p.visualCaptionHint ?? `Aufnahme ${p.fileName}`),
     };
   });
 }
@@ -1579,8 +1587,8 @@ export async function runSiteVisitPipeline(params: {
         label: `${seg.speaker === 'homeowner' ? 'Hausbesitzer' : seg.speaker === 'voice_note' ? 'Sprachnotiz Berater' : 'Berater'} · ${seg.timestamp}`,
         timestamp: seg.timestamp,
         excerpt: tf.verbatimQuote,
-        verbatimVerified: true,
-        source: seg.source ?? 'client',
+        verbatimVerified: seg.source !== 'client',
+        ...(seg.source ? { source: seg.source } : {}),
       };
       evidenceMap.set(evId, ev);
       evidenceList.push(ev);
@@ -2216,6 +2224,7 @@ export async function runSiteVisitPipeline(params: {
   const t5 = Date.now();
   const { risks, totalRiskMinEur, totalRiskMaxEur } = await buildEuroRiskRadar({
     items: finalItems,
+    schema,
     photoFacts,
     photoTriage,
     transcript: params.transcript,

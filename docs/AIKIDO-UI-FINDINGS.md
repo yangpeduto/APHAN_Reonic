@@ -166,3 +166,25 @@ export async function analyzeImageBlob(blob: Blob): Promise<PhotoQualityReport> 
 ## Hinweis zur Integration mit Fix #8 (`src/pipeline/client.ts`)
 
 In `src/pipeline/client.ts` unterstützt `mapPipelineResultToStudioView` jetzt optional `localPhotoUrlsByPhotoId?: Record<string, string>` (primäre Zuordnung über eindeutige `photoId` statt Dateiname, damit doppelte Dateinamen wie `IMG_0001.jpg` nie das falsche Foto anzeigen). Wenn Sascha `studioPipelineBridge.ts` beim nächsten UI-Update anfasst, lohnt sich das Durchreichen von `localPhotoUrlsByPhotoId` parallel zu `localPhotoUrlsByFileName`.
+
+---
+
+## 4. Bedingte Re-Analyse verwirft geschützte menschliche Korrekturen (`humanEdited: true`) im Studio-Pfad
+
+- **Datei & Zeilen:** `src/components/ui-brainstorming/studioPipelineBridge.ts` — Zeilen `315–365` (`adaptPipelineResultForUi`)
+- **Problem:** `mapPipelineResultToStudioView(result)` filtert Items mit `hiddenByCondition: true` heraus. `adaptPipelineResultForUi()` iteriert anschließend nur über `studio.items.map(...)` und ruft `findPreservedHumanEdit(it.id, currentList)` nur für noch sichtbare Items auf. Wenn eine Re-Analyse ein bereits manuell korrigiertes Feld (`humanEdited: true`) per `conditionalAction` ausblendet, geht diese menschliche Korrektur im Studio-State verloren.
+- **Hinweis:** In `src/pipeline/client.ts` unterstützt `mapPipelineResultToStudioView()` ab sofort `existingItems?: StudioChecklistItem[]`, um `humanEdited: true`-Einträge auch bei `hiddenByCondition: true` zu bewahren. Zusätzlich sollte `adaptPipelineResultForUi()` in `studioPipelineBridge.ts` am Ende der `studio.items.map(...)`-Schleife alle nicht gemappten `humanEdited: true`-Items aus `currentList` anhängen:
+
+```ts
+// Am Ende von adaptPipelineResultForUi() (nach Zeile 365):
+const mappedIds = new Set(items.map((it) => it.id));
+for (const existing of currentList) {
+  if (!existing.humanEdited) continue;
+  const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+  const alreadyPresent =
+    mappedIds.has(existing.id) || aliases.some((alias) => mappedIds.has(alias));
+  if (!alreadyPresent) {
+    items.push({ ...existing });
+  }
+}
+```

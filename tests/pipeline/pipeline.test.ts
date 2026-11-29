@@ -181,6 +181,7 @@ test('5-step pipeline detects hot-water conflict, inline evidence, Euro risks, a
         id: 'p-meter',
         fileName: 'zaehler.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Alter Zählerschrank auf Holztafel mit Schraubsicherungen',
         quality: { sharpness: 80, brightness: 110 },
       },
@@ -188,6 +189,7 @@ test('5-step pipeline detects hot-water conflict, inline evidence, Euro risks, a
         id: 'p-boiler',
         fileName: 'heizung.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Gaskessel mit Warmwasserspeicher',
         quality: { sharpness: 80, brightness: 115 },
       },
@@ -254,6 +256,7 @@ test('POST /api/analyze HTTP endpoint returns filled checklist with inline evide
             id: 'p1',
             fileName: 'dach.jpg',
             mimeType: 'image/jpeg',
+            base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
             visualCaptionHint: 'Dach mit Frankfurter Pfanne, Gerüst frei',
             quality: { sharpness: 85, brightness: 140 },
           },
@@ -553,6 +556,7 @@ test('inconsistency verifier catches transcript-vs-transcript, photo-vs-photo, f
         id: 'p-roof-main',
         fileName: 'hauptdach_frankfurter_pfanne.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Hauptdach mit Frankfurter Pfanne',
         quality: { sharpness: 86, brightness: 145 },
       },
@@ -560,6 +564,7 @@ test('inconsistency verifier catches transcript-vs-transcript, photo-vs-photo, f
         id: 'p-roof-garage',
         fileName: 'garage_wellfaser_asbest.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Garagendach mit grauem Wellfaserzement (Asbest)',
         quality: { sharpness: 82, brightness: 138 },
       },
@@ -613,6 +618,7 @@ test('inconsistency verifier catches transcript-vs-transcript, photo-vs-photo, f
         id: 'p-old-mc',
         fileName: '03_meter_cabinet_old_diazed_wood.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'Alter Zählerschrank auf Holztafel mit Schraubsicherungen',
         quality: { sharpness: 82, brightness: 120 },
       },
@@ -686,6 +692,7 @@ test('inconsistency verifier catches transcript-vs-transcript, photo-vs-photo, f
         id: 'p-st',
         fileName: 'roof_solar_thermal.jpg',
         mimeType: 'image/jpeg',
+        base64Data: '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
         visualCaptionHint: 'South roof with two solar thermal collectors mounted on tiles',
         quality: { sharpness: 85, brightness: 140 },
       },
@@ -911,7 +918,8 @@ test('metadata-only photos cannot produce filled visual evidence in live mode, w
   });
   assert.equal(detRes.mode, 'demo-fallback');
   assert.equal(detRes.steps.find((s) => s.step === '1-photo-triage')?.mode, 'deterministic');
-  assert.equal(detRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'filled');
+  assert.equal(detRes.photoTriage.find((t) => t.photoId === 'p-meta-only')?.qualityPassed, false);
+  assert.equal(detRes.items.find((i) => i.id === 'roof_tile_type')?.status, 'missing');
 });
 
 test('risk radar never treats incomplete required evidence as a safe 0 EUR baseline', async () => {

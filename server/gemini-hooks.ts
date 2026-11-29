@@ -256,7 +256,11 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
 
         const localBlur = Boolean(p.quality && p.quality.sharpness < 35);
         const localDark = Boolean(p.quality && p.quality.brightness < 45);
-        const rawIssVal = found?.iss ?? found?.qualityIssues;
+        const rawIssVal = found?.iss !== undefined ? found.iss : found?.qualityIssues;
+        const hasValidIssuesField =
+          rawIssVal === undefined ||
+          (Array.isArray(rawIssVal) &&
+            rawIssVal.every((x) => typeof x === 'string' && VALID_ISSUES.has(x as 'blurry')));
         const issues = new Set<'blurry' | 'too_dark' | 'closed_cover' | 'obstructed'>();
         if (Array.isArray(rawIssVal)) {
           for (const x of rawIssVal) {
@@ -268,12 +272,14 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         if (localBlur) issues.add('blurry');
         if (localDark) issues.add('too_dark');
 
-        // Fail closed: a photo the model never saw (no image bytes) or never triaged (row missing)
-        // is not verified visual evidence.
+        // Fail closed: require image bytes, a matching triage row, strict boolean ok === true,
+        // and a valid issues array (never treat missing/malformed fields as passed).
+        const rawOk = found?.ok !== undefined ? found.ok : found?.qualityPassed;
         const modelOk =
           Boolean(p.base64Data) &&
           found !== undefined &&
-          (found.ok ?? found.qualityPassed) !== false;
+          rawOk === true &&
+          hasValidIssuesField;
         const qualityPassed =
           modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
 
