@@ -17,6 +17,8 @@ import shakyPhotoUrl from '../../../data/demo-camera/foto-verwackelt.jpg';
 import darkPhotoUrl from '../../../data/demo-camera/foto-zu-dunkel.jpg';
 import wrongPartPhotoUrl from '../../../data/demo-camera/foto-falsches-bauteil.jpg';
 import tileShakyUrl from '../../../data/demo-camera/foto-ziegel-verwackelt.jpg';
+import heatingRoomUrl from '../../../data/demo-camera/foto-heizung-uebersicht.jpg';
+import nameplateUrl from '../../../data/demo-camera/foto-typenschild-nah.jpg';
 import './demoPhotoPicker.css';
 
 type TestCameraOption = DemoCameraFeed & { subtitle: string; fault?: boolean };
@@ -97,6 +99,23 @@ export const TEST_CAMERA_OPTIONS: TestCameraOption[] = [
     part: 'roof_tile',
     title: 'Ziegel nah',
     subtitle: 'Profil erkennbar',
+  },
+  {
+    id: 'f-heizung',
+    kind: 'photo',
+    url: heatingRoomUrl,
+    part: 'heating',
+    title: 'Heizraum',
+    subtitle: 'Therme mit Speicher',
+  },
+  {
+    id: 'f-typenschild',
+    kind: 'photo',
+    url: nameplateUrl,
+    part: 'heating',
+    step: 1,
+    title: 'Typenschild nah',
+    subtitle: 'Modell, kW, Baujahr',
   },
   {
     id: 'f-hak',
