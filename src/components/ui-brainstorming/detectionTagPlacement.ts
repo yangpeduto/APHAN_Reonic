@@ -80,43 +80,54 @@ export function computeTagStageStyle(
   const boxLeft = photo.left + (xmin / 1000) * photo.width;
   const boxRight = photo.left + (xmax / 1000) * photo.width;
   const anchorRight = (xmin + xmax) / 2 > 500;
-
-  const maxWidth = Math.min(TAG_MAX_WIDTH_PX, stage.width - 2 * TAG_EDGE_PX);
   const textWidth = TAG_CHROME_X_PX + tagText.length * TAG_CHAR_PX;
-  // Keep room for the whole tag on one line where the stage allows it: the tag slides from
-  // the box edge towards the middle instead of wrapping.
-  const wanted = Math.min(maxWidth, textWidth);
-  const maxOffset = Math.max(TAG_EDGE_PX, stage.width - TAG_EDGE_PX - wanted);
-  const lines = Math.max(1, Math.ceil(textWidth / maxWidth));
-  const tagHeight = TAG_PAD_Y_PX + lines * TAG_LINE_HEIGHT_PX;
 
-  let vertical: Pick<TagStageStyle, 'top' | 'bottom'>;
-  let tagTop: number;
-  let inside = false;
-  if (boxTop - TAG_GAP_PX - tagHeight >= TAG_EDGE_PX) {
-    vertical = { bottom: stage.height - boxTop + TAG_GAP_PX };
-    tagTop = boxTop - TAG_GAP_PX - tagHeight;
-  } else if (boxBottom + TAG_GAP_PX + tagHeight <= stage.height - TAG_EDGE_PX) {
-    vertical = { top: boxBottom + TAG_GAP_PX };
-    tagTop = boxBottom + TAG_GAP_PX;
-  } else {
-    tagTop = Math.max(TAG_EDGE_PX, boxTop + TAG_EDGE_PX);
-    vertical = { top: tagTop };
-    inside = true;
+  // Try above, below, then inside the box top. Near the top or bottom edge the whole tag (both
+  // ends, F-90 runde 4) keeps 24 px from the round corners; it may wrap to fit.
+  type Layout = { top?: number; bottom?: number; inside: boolean; edge: number; avail: number };
+  let layout: Layout | null = null;
+  for (const place of ['above', 'below', 'inside'] as const) {
+    for (const edge of [TAG_EDGE_PX, STAGE_CORNER_PX]) {
+      const avail = Math.min(TAG_MAX_WIDTH_PX, stage.width - 2 * edge);
+      const height = TAG_PAD_Y_PX + Math.max(1, Math.ceil(textWidth / avail)) * TAG_LINE_HEIGHT_PX;
+      const tagTop =
+        place === 'above'
+          ? boxTop - TAG_GAP_PX - height
+          : place === 'below'
+            ? boxBottom + TAG_GAP_PX
+            : Math.max(TAG_EDGE_PX, boxTop + TAG_EDGE_PX);
+      if (place !== 'inside') {
+        if (tagTop < TAG_EDGE_PX || tagTop + height > stage.height - TAG_EDGE_PX) break;
+      }
+      const nearCorner =
+        tagTop < STAGE_CORNER_PX || tagTop + height > stage.height - STAGE_CORNER_PX;
+      if (nearCorner && edge < STAGE_CORNER_PX) continue;
+      layout = {
+        ...(place === 'above' ? { bottom: stage.height - boxTop + TAG_GAP_PX } : { top: tagTop }),
+        inside: place === 'inside',
+        edge,
+        avail,
+      };
+      break;
+    }
+    if (layout) break;
   }
-  const nearCorner =
-    tagTop < STAGE_CORNER_PX || tagTop + tagHeight > stage.height - STAGE_CORNER_PX;
-  const minOffset = nearCorner ? STAGE_CORNER_PX : TAG_EDGE_PX;
+  const { inside, edge, avail, ...vertical } = layout ?? {
+    top: TAG_EDGE_PX,
+    inside: true,
+    edge: STAGE_CORNER_PX,
+    avail: Math.min(TAG_MAX_WIDTH_PX, stage.width - 2 * STAGE_CORNER_PX),
+  };
 
+  // Hang from the box edge, but slide towards the middle so the tag keeps room for its whole
+  // text (one line where the width allows) and both ends stay `edge` away from the sides.
+  const maxOffset = Math.max(edge, stage.width - edge - Math.min(avail, textWidth));
   const offset = (edgeDistance: number) =>
-    Math.max(
-      minOffset,
-      Math.min(maxOffset, Math.max(TAG_EDGE_PX, edgeDistance + (inside ? TAG_EDGE_PX : 0))),
-    );
+    Math.min(maxOffset, Math.max(edge, edgeDistance + (inside ? TAG_EDGE_PX : 0)));
   const horizontal = anchorRight
     ? { right: offset(stage.width - boxRight) }
     : { left: offset(boxLeft) };
-  return { ...vertical, ...horizontal, maxWidth };
+  return { ...vertical, ...horizontal, maxWidth: avail };
 }
 
 const GENERIC_AREA =
@@ -129,7 +140,7 @@ const GENERIC_AREA =
  */
 export function shortenDetectionTag(text: string): string {
   const clauses = text
-    .split(/[,.;:(]/)
+    .split(/[,.;:()]/)
     .map((c) => c.trim())
     .filter(Boolean);
   let tag = clauses[0] ?? '';

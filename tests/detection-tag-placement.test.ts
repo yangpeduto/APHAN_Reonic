@@ -139,3 +139,28 @@ test('a lone area word gets the part it is about (F-15 runde 3)', () => {
     'Heizungsraum mit Buderus Gastherme',
   );
 });
+
+test('a wide tag below the box near the bottom keeps both ends clear of the round corners (F-90)', () => {
+  const stage = { width: 342, height: 257 };
+  const text = 'Gas-Brennwerttherme Viessmann Vitodens';
+  const style = computeTagStageStyle(
+    [0, 242, 839, 963],
+    { left: 99, top: 0, width: 145, height: 257 },
+    stage,
+    text,
+  );
+  const width = Math.min(style.maxWidth, 33 + text.length * 6.6);
+  const right = style.right ?? stage.width - (style.left ?? 0) - width;
+  const left = stage.width - right - width;
+  const top = style.top ?? 0;
+  if (top + 24.5 > stage.height - 24) {
+    assert.ok(left >= 24 - 0.5 && right >= 24 - 0.5, `left ${left}, right ${right}`);
+  }
+});
+
+test('tag drops a closing bracket (F-05 runde 4)', () => {
+  assert.equal(
+    shortenDetectionTag('Zählerschrank (Schraubsicherungen) mit Ferraris-Zähler'),
+    'Zählerschrank Schraubsicherungen',
+  );
+});
