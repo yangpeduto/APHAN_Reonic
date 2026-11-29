@@ -30,3 +30,8 @@ data/reonic-challenge
 data/private
 docs
 scripts/browser-smoke.py
+
+# Demo-Kamera: Vite bündelt diese Videos/Fotos ins Frontend (demoCameraPicker.tsx).
+# Muss nach `**/*.mp4` stehen, sonst greift der harte Ausschluss.
+!data/demo-camera
+!data/demo-camera/*.mp4
