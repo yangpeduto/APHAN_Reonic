@@ -62,6 +62,7 @@ import {
   filesToInputPhotos,
   ingestVideoViaServer,
   runEvalViaServer,
+  validatePhotoBatchLimits,
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
@@ -1000,7 +1001,7 @@ export function AphanFieldStudio({
 
       if (activeAppointmentIdRef.current !== reqAppointmentId) return;
 
-      const mergedVideoPhotos = [...ingestedVideoPhotos, ...newVideoPhotos].slice(-16);
+      const mergedVideoPhotos = [...ingestedVideoPhotos, ...newVideoPhotos];
       const mergedNotes = [...voiceNotes, ...newVideoTranscript];
       if (ingestedVideoIds.size > 0) {
         setIngestedVideoPhotos(mergedVideoPhotos);
@@ -1009,10 +1010,32 @@ export function AphanFieldStudio({
         setPendingVideos((prev) => prev.filter((v) => !ingestedVideoIds.has(v.id)));
       }
 
+      const existingVideoBase64Chars = mergedVideoPhotos.reduce(
+        (sum, p) => sum + (p.base64Data?.length ?? 0),
+        0,
+      );
       const allGoodCaptures = localCaptures.filter((c) => c.report.status === 'good');
+      const batchCheck = validatePhotoBatchLimits(
+        allGoodCaptures.map((c) => ({ name: c.name, size: c.file.size })),
+        {
+          photoCount: mergedVideoPhotos.length,
+          base64Chars: existingVideoBase64Chars,
+        },
+      );
+      if (!batchCheck.ok) {
+        notify(batchCheck.error);
+        return;
+      }
+
       const localInputPhotos =
         allGoodCaptures.length > 0
-          ? await filesToInputPhotos(allGoodCaptures.map((c) => c.file))
+          ? await filesToInputPhotos(
+              allGoodCaptures.map((c) => c.file),
+              {
+                photoCount: mergedVideoPhotos.length,
+                base64Chars: existingVideoBase64Chars,
+              },
+            )
           : [];
       localInputPhotos.forEach((photo, idx) => {
         const cap = allGoodCaptures[idx];
@@ -1028,7 +1051,7 @@ export function AphanFieldStudio({
         ...nextFrameUrls,
         ...Object.fromEntries(localCaptures.map((c) => [c.name, c.url])),
       };
-      const photosToAnalyze = [...localInputPhotos, ...mergedVideoPhotos].slice(-18);
+      const photosToAnalyze = [...localInputPhotos, ...mergedVideoPhotos];
 
       if (photosToAnalyze.length === 0 && mergedNotes.length === 0) {
         if (videoError) notify(`Video-Auswertung fehlgeschlagen: ${videoError}`);
@@ -1411,6 +1434,28 @@ export function AphanFieldStudio({
       }
     }
 
+    if (images.length > 0) {
+      const existingGoodCaptures = localCaptures.filter((c) => c.report.status === 'good');
+      const existingVideoBase64Chars = ingestedVideoPhotos.reduce(
+        (sum, p) => sum + (p.base64Data?.length ?? 0),
+        0,
+      );
+      const batchCheck = validatePhotoBatchLimits(
+        [
+          ...existingGoodCaptures.map((c) => ({ name: c.name, size: c.file.size })),
+          ...images.map((f) => ({ name: f.name, size: f.size })),
+        ],
+        {
+          photoCount: ingestedVideoPhotos.length,
+          base64Chars: existingVideoBase64Chars,
+        },
+      );
+      if (!batchCheck.ok) {
+        notify(batchCheck.error);
+        return;
+      }
+    }
+
     const next: LocalCaptureItem[] = [];
     for (const f of images) {
       const report = await analyzeImageBlob(f);
@@ -1520,6 +1565,7 @@ export function AphanFieldStudio({
             shortValue: choiceLabel,
             value: [choiceLabel],
             humanEdited: true,
+            conflictingProposal: undefined,
             note: `Vom Planer geklärt (${choiceLabel}). Beide Originalbelege bleiben erhalten.`,
           }
         : item,

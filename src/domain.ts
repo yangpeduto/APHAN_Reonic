@@ -6,6 +6,12 @@ export type Evidence = {
   excerpt?: string;
   timestamp?: string;
 };
+export type ConflictingProposal = {
+  value: string[];
+  status: Status;
+  evidenceIds: string[];
+  note: string;
+};
 export type Answer = {
   id: string;
   label: string;
@@ -14,6 +20,7 @@ export type Answer = {
   evidenceIds: string[];
   note: string;
   humanEdited: boolean;
+  conflictingProposal?: ConflictingProposal;
 };
 export type Media = {
   id: string;
@@ -126,7 +133,8 @@ function normalizeAnswerValues(values: readonly string[]): string {
 }
 
 // Integration boundary: re-analysis must never silently overwrite a human correction,
-// but later conflicts introduced by new unknown evidence must surface visibly.
+// and any conflicting proposal (different normalized value or status === 'conflict') MUST
+// surface visibly regardless of whether new evidenceIds arrived.
 export function mergeProposals(current: Answer[], proposals: Answer[]): Answer[] {
   return current.map((a) => {
     const proposal = proposals.find((p) => p.id === a.id);
@@ -137,26 +145,33 @@ export function mergeProposals(current: Answer[], proposals: Answer[]): Answer[]
     const newEvidenceIds = Array.from(
       new Set(proposal.evidenceIds.filter((id) => id && !knownEvidence.has(id))),
     );
-    if (newEvidenceIds.length === 0) {
-      return a;
-    }
 
     const proposalHasDifferentValue =
       proposal.value.length > 0 &&
       normalizeAnswerValues(proposal.value) !== normalizeAnswerValues(a.value);
-    const hasLaterConflict = proposal.status === 'conflict' || proposalHasDifferentValue;
+    const hasConflict = proposal.status === 'conflict' || proposalHasDifferentValue;
 
-    if (!hasLaterConflict) {
-      return a;
+    if (!hasConflict) {
+      return newEvidenceIds.length > 0
+        ? { ...a, evidenceIds: [...a.evidenceIds, ...newEvidenceIds] }
+        : a;
     }
 
     const proposalSummary =
       proposal.value.length > 0
         ? proposal.value.join(', ')
         : proposal.note.trim() || 'Widersprüchlicher Befund';
-    const conflictNotice = `Neuer Konflikt aus Re-Analyse (${newEvidenceIds.join(', ')}): Vorschlag „${proposalSummary}“ weicht von menschlicher Korrektur ab — bitte erneut prüfen.`;
+    const evidenceLabel =
+      newEvidenceIds.length > 0
+        ? newEvidenceIds.join(', ')
+        : proposal.evidenceIds.length > 0
+          ? proposal.evidenceIds.join(', ')
+          : 'Re-Analyse';
+    const conflictCore = `Vorschlag „${proposalSummary}“ weicht von menschlicher Korrektur ab — bitte erneut prüfen.`;
+    const conflictNotice = `Neuer Konflikt aus Re-Analyse (${evidenceLabel}): ${conflictCore}`;
     const trimmedNote = a.note.trim();
-    const note = trimmedNote.includes(conflictNotice)
+    const alreadyNoted = trimmedNote.includes(conflictNotice) || trimmedNote.includes(conflictCore);
+    const note = alreadyNoted
       ? a.note
       : trimmedNote
         ? `${trimmedNote} | ${conflictNotice}`
@@ -168,6 +183,12 @@ export function mergeProposals(current: Answer[], proposals: Answer[]): Answer[]
       evidenceIds: [...a.evidenceIds, ...newEvidenceIds],
       note,
       humanEdited: true,
+      conflictingProposal: {
+        value: [...proposal.value],
+        status: proposal.status,
+        evidenceIds: [...proposal.evidenceIds],
+        note: proposal.note,
+      },
     };
   });
 }

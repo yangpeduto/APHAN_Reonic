@@ -23,6 +23,12 @@ import {
   adaptPipelineResultForUi,
   mergeStudioItemsPreservingHumanEdits,
 } from '../src/components/ui-brainstorming/studioPipelineBridge.ts';
+import {
+  CLIENT_PHOTO_LIMITS,
+  filesToInputPhotos,
+  mediaToInputPhotos,
+  validatePhotoBatchLimits,
+} from '../src/pipeline/client.ts';
 import type { SiteVisitPipelineResult } from '../src/pipeline/types.ts';
 
 function buildPngHeader(width: number, height: number): Uint8Array {
@@ -470,4 +476,196 @@ test('Aikido UI #4 bonus: adaptPipelineResultForUi forwards localPhotoUrlsByPhot
 
   assert.equal(mapped.evidenceMap['ev-p1']?.customImageUrl, 'blob:first-cabinet');
   assert.equal(mapped.evidenceMap['ev-p2']?.customImageUrl, 'blob:second-tank');
+});
+
+// ---------------------------------------------------------------------------
+// Aikido Retest 3: Studio conflict surfacing, fail-closed image headers, batch limits
+// ---------------------------------------------------------------------------
+
+test('Aikido retest3 #1: Studio re-analysis (adaptPipelineResultForUi + mergeStudioItemsPreservingHumanEdits) surfaces conflicts on humanEdited items without overwriting value', () => {
+  const baseResult = structuredClone(tc04Snapshot) as unknown as SiteVisitPipelineResult;
+  const firstPass = adaptPipelineResultForUi(baseResult, {
+    testCaseId: 'TC-04-hot-water-conflict',
+  });
+  const target = firstPass.items.find((it) => it.status === 'conflict') ?? firstPass.items[0];
+  assert.ok(target);
+
+  const humanResolved = firstPass.items.map((it) =>
+    it.id === target.id
+      ? {
+          ...it,
+          status: 'filled' as const,
+          shortValue: 'Warmwasserspeicher',
+          value: ['Warmwasserspeicher'],
+          humanEdited: true,
+          note: 'Vom Planer geklärt.',
+        }
+      : it,
+  );
+
+  // 1. Re-analysis with SAME evidenceIds where model proposes a different value (status: 'filled')
+  const sameEvidenceResult = structuredClone(baseResult);
+  for (const raw of sameEvidenceResult.items) {
+    if (raw.id === target.id) {
+      raw.status = 'filled';
+      raw.value = ['Durchlauferhitzer'];
+      raw.evidenceIds = [...target.evidenceIds];
+      raw.note = 'Re-Analyse schlägt Durchlauferhitzer vor.';
+    }
+  }
+  const adapted = adaptPipelineResultForUi(sameEvidenceResult, {
+    testCaseId: 'TC-04-hot-water-conflict',
+    currentItems: humanResolved,
+  });
+  const adaptedTarget = adapted.items.find((it) => it.id === target.id)!;
+  assert.equal(adaptedTarget.humanEdited, true);
+  assert.deepEqual(adaptedTarget.value, ['Warmwasserspeicher']);
+  assert.equal(adaptedTarget.status, 'conflict');
+  assert.deepEqual(adaptedTarget.conflictingProposal?.value, ['Durchlauferhitzer']);
+  assert.match(adaptedTarget.note, /Vom Planer geklärt\./);
+  assert.match(adaptedTarget.note, /Neuer Konflikt aus Re-Analyse/);
+
+  // 2. React state merge (mergeStudioItemsPreservingHumanEdits) MUST NOT restore old 'filled' status
+  const stateMerged = mergeStudioItemsPreservingHumanEdits(humanResolved, adapted.items);
+  const mergedTarget = stateMerged.find((it) => it.id === target.id)!;
+  assert.equal(mergedTarget.humanEdited, true);
+  assert.deepEqual(mergedTarget.value, ['Warmwasserspeicher']);
+  assert.equal(mergedTarget.status, 'conflict');
+  assert.deepEqual(mergedTarget.conflictingProposal?.value, ['Durchlauferhitzer']);
+  assert.match(mergedTarget.note, /Neuer Konflikt aus Re-Analyse/);
+
+  // 3. Direct mergeStudioItemsPreservingHumanEdits with a raw unmerged conflicting nextItem also surfaces conflict
+  const rawConflictNext = humanResolved.map((it) =>
+    it.id === target.id
+      ? {
+          ...it,
+          status: 'filled' as const,
+          value: ['Zentrale Wärmepumpe'],
+          humanEdited: false,
+          note: 'Neuer Vorschlag',
+        }
+      : it,
+  );
+  const directMerged = mergeStudioItemsPreservingHumanEdits(humanResolved, rawConflictNext);
+  const directTarget = directMerged.find((it) => it.id === target.id)!;
+  assert.equal(directTarget.humanEdited, true);
+  assert.deepEqual(directTarget.value, ['Warmwasserspeicher']);
+  assert.equal(directTarget.status, 'conflict');
+  assert.deepEqual(directTarget.conflictingProposal?.value, ['Zentrale Wärmepumpe']);
+});
+
+test('Aikido retest3 #2a: analyzeImageBlob refuses to decode unknown/unparseable image headers', async () => {
+  const originalCreateImageBitmap = globalThis.createImageBitmap;
+  let decodeCalls = 0;
+  globalThis.createImageBitmap = (async () => {
+    decodeCalls += 1;
+    throw new Error(
+      'createImageBitmap must NOT be called when header parsing yields no dimensions',
+    );
+  }) as unknown as typeof globalThis.createImageBitmap;
+
+  try {
+    // 1. SVG payload (not a raster header with verifiable dimensions)
+    const svgBlob = new Blob(
+      ['<svg xmlns="http://www.w3.org/2000/svg" width="50000" height="50000"></svg>'],
+      {
+        type: 'image/svg+xml',
+      },
+    );
+    const svgReport = await analyzeImageBlob(svgBlob);
+    assert.equal(svgReport.status, 'warn');
+    assert.match(svgReport.summary, /Format nicht prüfbar/);
+    assert.equal(decodeCalls, 0);
+
+    // 2. Truncated JPEG without SOF marker
+    const truncatedJpeg = new Blob(
+      [new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0, 0, 0, 0, 0, 0])],
+      {
+        type: 'image/jpeg',
+      },
+    );
+    const jpegReport = await analyzeImageBlob(truncatedJpeg);
+    assert.equal(jpegReport.status, 'warn');
+    assert.match(jpegReport.summary, /Format nicht prüfbar/);
+    assert.equal(decodeCalls, 0);
+
+    // 3. Unknown binary format (e.g. AVIF/HEIC/random bytes)
+    const unknownBlob = new Blob([new Uint8Array(64).fill(0x42)], { type: 'image/avif' });
+    const unknownReport = await analyzeImageBlob(unknownBlob);
+    assert.equal(unknownReport.status, 'warn');
+    assert.match(unknownReport.summary, /Format nicht prüfbar/);
+    assert.equal(decodeCalls, 0);
+  } finally {
+    globalThis.createImageBitmap = originalCreateImageBitmap;
+  }
+});
+
+test('Aikido retest3 #2b: Studio batch path & filesToInputPhotos enforce count and total size limits BEFORE base64 conversion without silent slicing', async () => {
+  let arrayBufferCalls = 0;
+  const makeFakeImageFile = (name: string, size: number) =>
+    ({
+      name,
+      size,
+      type: 'image/jpeg',
+      arrayBuffer() {
+        arrayBufferCalls += 1;
+        throw new Error('arrayBuffer must NOT be called when photo batch exceeds limits');
+      },
+    }) as unknown as File;
+
+  // 1. Photo count > 40 rejected before reading any file bytes
+  const tooMany = Array.from({ length: CLIENT_PHOTO_LIMITS.maxPhotosPerVisit + 1 }, (_, i) =>
+    makeFakeImageFile(`p_${i}.jpg`, 1024),
+  );
+  await assert.rejects(() => filesToInputPhotos(tooMany), /Zu viele Fotos/);
+  assert.equal(arrayBufferCalls, 0);
+
+  // 2. Single photo > 6 MiB (~8 MiB base64) rejected before reading any file bytes
+  const oversizedSingle = [makeFakeImageFile('huge.jpg', CLIENT_PHOTO_LIMITS.maxPhotoBytes + 1024)];
+  await assert.rejects(() => filesToInputPhotos(oversizedSingle), /Einzel-Limit|6,0 MB/);
+  assert.equal(arrayBufferCalls, 0);
+
+  // 3. Combined batch > 18 MiB (~24 MiB base64) rejected before reading any file bytes (4 x 5 MiB = 20 MiB)
+  const oversizedBatch = Array.from({ length: 4 }, (_, i) =>
+    makeFakeImageFile(`batch_${i}.jpg`, 5 * 1024 * 1024),
+  );
+  await assert.rejects(() => filesToInputPhotos(oversizedBatch), /Gesamtgröße/);
+  assert.equal(arrayBufferCalls, 0);
+
+  // 4. Existing ingested video base64 chars count toward the combined batch budget
+  const withVideoBudget = validatePhotoBatchLimits([{ name: 'extra.jpg', size: 4 * 1024 * 1024 }], {
+    photoCount: 8,
+    base64Chars: 20 * 1024 * 1024,
+  });
+  assert.equal(withVideoBudget.ok, false);
+  if (!withVideoBudget.ok) {
+    assert.equal(withVideoBudget.code, 'TOTAL_SIZE_EXCEEDED');
+    assert.match(withVideoBudget.error, /Gesamtgröße/);
+  }
+
+  // 5. mediaToInputPhotos also enforces batch limits before arrayBuffer()
+  await assert.rejects(
+    () =>
+      mediaToInputPhotos(
+        oversizedBatch.map((f, idx) => ({
+          id: `m-${idx}`,
+          name: f.name,
+          type: 'image/jpeg',
+          bytes: f.size,
+          blob: f as unknown as Blob,
+          createdAt: '2026-11-29',
+        })),
+      ),
+    /Gesamtgröße/,
+  );
+  assert.equal(arrayBufferCalls, 0);
+
+  // 6. AphanFieldStudio enforces validatePhotoBatchLimits before decoding/base64 and does not silently slice photosToAnalyze
+  const studioPath = path.resolve(
+    process.cwd(),
+    'src/components/ui-brainstorming/AphanFieldStudio.tsx',
+  );
+  const studioSrc = fs.readFileSync(studioPath, 'utf8');
+  assert.match(studioSrc, /validatePhotoBatchLimits\(/);
+  assert.doesNotMatch(studioSrc, /photosToAnalyze\s*=\s*\[[^\]]+\]\.slice\(/);
 });

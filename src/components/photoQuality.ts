@@ -451,23 +451,36 @@ async function decodeImageDimensionsAndDraw(
   }
 }
 
+function unverifiedFormatReport(): PhotoQualityReport {
+  return {
+    status: 'warn',
+    issues: ['low_resolution'],
+    summary: 'Format nicht prüfbar – bitte JPEG/PNG/WebP',
+    guidance:
+      'Bildabmessungen konnten vorab nicht sicher aus dem Datei-Header gelesen werden. Bitte ein reguläres JPEG-, PNG- oder WebP-Foto verwenden.',
+    metrics: { width: 0, height: 0, brightness: 0, sharpness: 0, glareRatio: 0 },
+  };
+}
+
 export async function analyzeImageBlob(blob: Blob): Promise<PhotoQualityReport> {
   const sizeCheck = validateImageLimits({ byteLength: blob.size });
   if (!sizeCheck.ok) {
     return oversizeReport(sizeCheck.width, sizeCheck.height, sizeCheck.reason);
   }
 
-  // Inspect header dimensions before decoding so compressed pixel bombs never hit createImageBitmap/Canvas.
+  // Inspect header dimensions before decoding so unknown formats and compressed pixel bombs
+  // NEVER hit createImageBitmap, Image, or Canvas.
   const headerDimensions = await readBlobHeaderDimensions(blob);
-  if (headerDimensions) {
-    const headerCheck = validateImageLimits({
-      byteLength: blob.size,
-      width: headerDimensions.width,
-      height: headerDimensions.height,
-    });
-    if (!headerCheck.ok) {
-      return oversizeReport(headerCheck.width, headerCheck.height, headerCheck.reason);
-    }
+  if (!headerDimensions) {
+    return unverifiedFormatReport();
+  }
+  const headerCheck = validateImageLimits({
+    byteLength: blob.size,
+    width: headerDimensions.width,
+    height: headerDimensions.height,
+  });
+  if (!headerCheck.ok) {
+    return oversizeReport(headerCheck.width, headerCheck.height, headerCheck.reason);
   }
 
   const { rgba, sampleWidth, sampleHeight, width, height } =

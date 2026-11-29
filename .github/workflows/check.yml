@@ -52,39 +52,269 @@ jobs:
             echo "ERROR: Protected Reonic challenge dataset content detected in git history!"
             exit 1
           fi
-          # Hash-based guard: catch renamed copies of ANY protected Reonic challenge file
-          # (including binary images) across tracked files, staged index blobs, and full git history.
-          hash_file=".github/reonic-dataset-sha256.txt"
-          if [ ! -s "$hash_file" ]; then
-            echo "ERROR: Missing or empty Reonic dataset SHA-256 manifest ($hash_file)!"
+          # Hash-, magic-byte-, and archive-content-based guard:
+          # Catch renamed copies of ANY protected Reonic challenge file AND any unlisted or
+          # extensionless archive (zip, gzip, bzip2, xz, 7z, rar, tar, zstd) across tracked files,
+          # staged index blobs, and the complete git history, inspecting archive contents against
+          # .github/reonic-dataset-sha256.txt.
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            PYTHON_BIN="python3"
+          elif command -v python >/dev/null 2>&1 && python -c "import sys" >/dev/null 2>&1; then
+            PYTHON_BIN="python"
+          else
+            echo "ERROR: Python 3 is required for the CI archive/hash data-publication guard!"
             exit 1
           fi
-          declare -A blocked_hashes=()
-          while IFS= read -r line; do
-            line="${line%$'\r'}"
-            [[ "$line" =~ ^[0-9a-f]{64}$ ]] && blocked_hashes["$line"]=1
-          done < "$hash_file"
-          if [ "${#blocked_hashes[@]}" -eq 0 ]; then
-            echo "ERROR: Reonic dataset SHA-256 manifest ($hash_file) contains no valid hashes!"
-            exit 1
-          fi
-          while IFS= read -r -d '' f; do
-            [ -f "$f" ] || continue
-            h="$(sha256sum -- "$f" | awk '{print $1}')"
-            h="${h#\\}"
-            if [ -n "${blocked_hashes[$h]+x}" ]; then
-              echo "ERROR: Protected Reonic challenge file (SHA-256 match) tracked in git: $f"
-              exit 1
-            fi
-          done < <(git ls-files -z)
-          while IFS= read -r oid; do
-            [ -n "$oid" ] || continue
-            h="$(git cat-file blob "$oid" | sha256sum | awk '{print $1}')"
-            if [ -n "${blocked_hashes[$h]+x}" ]; then
-              echo "ERROR: Protected Reonic challenge file (SHA-256 match) exists in git index or history (blob $oid)!"
-              exit 1
-            fi
-          done < <({ git ls-files -s | awk '{print $2}'; git rev-list --objects --all | awk '{print $1}'; } | sort -u | git cat-file --batch-check='%(objecttype) %(objectname)' | awk '$1=="blob"{print $2}')
+          "$PYTHON_BIN" - <<'PYEOF'
+          import bz2
+          import gzip
+          import hashlib
+          import io
+          import lzma
+          import os
+          import re
+          import subprocess
+          import sys
+          import tarfile
+          import threading
+          import zipfile
+
+          HASH_FILE = ".github/reonic-dataset-sha256.txt"
+          ALLOWLIST_FILE = ".github/archive-allowlist.txt"
+          MAX_ARCHIVE_DEPTH = 4
+          MAX_UNPACK_BYTES = 128 * 1024 * 1024  # 128 MiB cap against zip-bomb evasion
+
+          CONTENT_RE = re.compile(
+              rb'("type"\s*:\s*"h360Offer"|"data_reonic_big_hack"|7c0f1b90-8c34-4a7d-9b2a-9e08d6d9e8a1)',
+              re.IGNORECASE,
+          )
+          SECRET_RE = re.compile(
+              rb'(AIza[0-9A-Za-z_-]{35}|tvly-[0-9A-Za-z_-]{16,}|gh[pousr]_[0-9A-Za-z]{36}|sk-[0-9A-Za-z_-]{32,}|gsk_[0-9A-Za-z]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'
+          )
+
+          if not os.path.isfile(HASH_FILE) or os.path.getsize(HASH_FILE) == 0:
+              sys.exit(f"ERROR: Missing or empty Reonic dataset SHA-256 manifest ({HASH_FILE})!")
+
+          blocked_hashes = set()
+          with open(HASH_FILE, "r", encoding="utf-8") as fh:
+              for raw in fh:
+                  line = raw.strip()
+                  if re.fullmatch(r"[0-9a-f]{64}", line):
+                      blocked_hashes.add(line)
+
+          if not blocked_hashes:
+              sys.exit(f"ERROR: Reonic dataset SHA-256 manifest ({HASH_FILE}) contains no valid hashes!")
+
+          # Optional archive allowlist: "<64-hex-sha256>  <relative-path>"
+          allowlisted_pairs = set()
+          allowlisted_hashes = set()
+          if os.path.isfile(ALLOWLIST_FILE):
+              with open(ALLOWLIST_FILE, "r", encoding="utf-8") as fh:
+                  for raw in fh:
+                      line = raw.strip()
+                      if not line or line.startswith("#"):
+                          continue
+                      parts = line.split(None, 1)
+                      if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+                          digest = parts[0]
+                          rel_path = parts[1].strip().lstrip("./")
+                          allowlisted_pairs.add((rel_path, digest))
+                          allowlisted_hashes.add(digest)
+
+          def detect_archive_magic(data: bytes):
+              if len(data) >= 4 and data[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+                  return "zip"
+              if len(data) >= 2 and data[:2] == b"\x1f\x8b":
+                  return "gzip"
+              if len(data) >= 3 and data[:3] == b"BZh":
+                  return "bzip2"
+              if len(data) >= 6 and data[:6] == b"\xfd7zXZ\x00":
+                  return "xz"
+              if len(data) >= 6 and data[:6] == b"7z\xbc\xaf\x27\x1c":
+                  return "7z"
+              if len(data) >= 4 and data[:4] == b"Rar!":
+                  return "rar"
+              if len(data) >= 262 and data[257:262] == b"ustar":
+                  return "tar"
+              if len(data) >= 4 and data[:4] == b"\x28\xb5\x2f\xfd":
+                  return "zstd"
+              return None
+
+          def read_bounded(stream, budget: list, label: str) -> bytes:
+              chunks = []
+              while True:
+                  chunk = stream.read(65536)
+                  if not chunk:
+                      break
+                  budget[0] -= len(chunk)
+                  if budget[0] < 0:
+                      raise ValueError(f"decompression cap exceeded while inspecting {label}")
+                  chunks.append(chunk)
+              return b"".join(chunks)
+
+          def check_payload(data: bytes, label: str, errors: list, budget: list, depth: int):
+              digest = hashlib.sha256(data).hexdigest()
+              if digest in blocked_hashes:
+                  errors.append(f"Protected Reonic challenge file (SHA-256 match) inside {label} (sha256={digest})")
+              if CONTENT_RE.search(data):
+                  errors.append(f"Protected Reonic challenge content marker detected inside {label}")
+              if SECRET_RE.search(data):
+                  errors.append(f"Hardcoded API key or private key detected inside {label}")
+              nested_kind = detect_archive_magic(data)
+              if nested_kind:
+                  inspect_archive(data, nested_kind, label, errors, budget, depth + 1)
+
+          def inspect_archive(data: bytes, kind: str, label: str, errors: list, budget: list, depth: int = 0):
+              if depth > MAX_ARCHIVE_DEPTH:
+                  errors.append(f"Nested archive depth limit exceeded in {label}")
+                  return
+              try:
+                  if kind == "zip":
+                      with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                          for info in zf.infolist():
+                              if info.is_dir():
+                                  continue
+                              with zf.open(info, "r") as member:
+                                  payload = read_bounded(member, budget, f"{label}!{info.filename}")
+                              check_payload(payload, f"{label}!{info.filename}", errors, budget, depth)
+                  elif kind == "tar":
+                      with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tf:
+                          for member in tf.getmembers():
+                              if not member.isfile():
+                                  continue
+                              extracted = tf.extractfile(member)
+                              if extracted is None:
+                                  continue
+                              payload = read_bounded(extracted, budget, f"{label}!{member.name}")
+                              check_payload(payload, f"{label}!{member.name}", errors, budget, depth)
+                  elif kind == "gzip":
+                      with gzip.GzipFile(fileobj=io.BytesIO(data)) as gf:
+                          payload = read_bounded(gf, budget, f"{label}!gunzip")
+                      check_payload(payload, f"{label}!gunzip", errors, budget, depth)
+                  elif kind == "bzip2":
+                      with bz2.BZ2File(io.BytesIO(data)) as bf:
+                          payload = read_bounded(bf, budget, f"{label}!bunzip2")
+                      check_payload(payload, f"{label}!bunzip2", errors, budget, depth)
+                  elif kind == "xz":
+                      with lzma.LZMAFile(io.BytesIO(data)) as xf:
+                          payload = read_bounded(xf, budget, f"{label}!unxz")
+                      check_payload(payload, f"{label}!unxz", errors, budget, depth)
+                  else:
+                      errors.append(f"Uninspectable archive format ({kind}) detected in {label}")
+              except Exception as exc:
+                  errors.append(f"Failed to inspect {kind} archive {label}: {exc}")
+
+          errors = []
+
+          # 1. Inspect all tracked files in the working tree (git ls-files -z)
+          tracked_raw = subprocess.check_output(["git", "ls-files", "-z"])
+          for raw_path in tracked_raw.split(b"\x00"):
+              if not raw_path:
+                  continue
+              rel_path = raw_path.decode("utf-8", "surrogateescape").replace("\\", "/")
+              if not os.path.isfile(rel_path):
+                  continue
+              with open(rel_path, "rb") as fh:
+                  data = fh.read()
+              digest = hashlib.sha256(data).hexdigest()
+              if digest in blocked_hashes:
+                  errors.append(f"Protected Reonic challenge file (SHA-256 match) tracked in git: {rel_path}")
+              kind = detect_archive_magic(data)
+              if kind:
+                  inspect_archive(data, kind, rel_path, errors, [MAX_UNPACK_BYTES], 0)
+                  if (rel_path, digest) not in allowlisted_pairs:
+                      errors.append(
+                          f"Unlisted archive ({kind} magic bytes) tracked in git: {rel_path} (sha256={digest})"
+                      )
+
+          # 2. Inspect every staged index blob and every blob across full git history
+          # (git ls-files -s + git rev-list --objects --all + git cat-file --batch)
+          oid_paths = {}
+          staged_out = subprocess.check_output(["git", "ls-files", "-s"]).decode("utf-8", "replace")
+          for line in staged_out.splitlines():
+              parts = line.split(None, 3)
+              if len(parts) >= 4:
+                  oid_paths.setdefault(parts[1], set()).add(parts[3].replace("\\", "/"))
+
+          rev_out = subprocess.check_output(["git", "rev-list", "--objects", "--all"]).decode("utf-8", "replace")
+          for line in rev_out.splitlines():
+              parts = line.split(" ", 1)
+              oid = parts[0]
+              path = parts[1].replace("\\", "/") if len(parts) > 1 else ""
+              oid_paths.setdefault(oid, set())
+              if path:
+                  oid_paths[oid].add(path)
+
+          if oid_paths:
+              check_proc = subprocess.Popen(
+                  ["git", "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+                  stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE,
+              )
+              check_out, _ = check_proc.communicate(("\n".join(sorted(oid_paths)) + "\n").encode("ascii"))
+              if check_proc.returncode != 0:
+                  sys.exit("ERROR: git cat-file --batch-check failed!")
+              blob_oids = [
+                  line.split()[1]
+                  for line in check_out.decode("ascii").splitlines()
+                  if line.startswith("blob ")
+              ]
+
+              batch_proc = subprocess.Popen(
+                  ["git", "cat-file", "--batch"],
+                  stdin=subprocess.PIPE,
+                  stdout=subprocess.PIPE,
+              )
+
+              def feed_oids():
+                  assert batch_proc.stdin is not None
+                  batch_proc.stdin.write(("\n".join(blob_oids) + "\n").encode("ascii"))
+                  batch_proc.stdin.close()
+
+              feeder = threading.Thread(target=feed_oids, daemon=True)
+              feeder.start()
+
+              assert batch_proc.stdout is not None
+              while True:
+                  header = batch_proc.stdout.readline()
+                  if not header:
+                      break
+                  header_parts = header.decode("ascii").strip().split()
+                  if len(header_parts) < 3 or header_parts[1] != "blob":
+                      continue
+                  oid = header_parts[0]
+                  size = int(header_parts[2])
+                  data = batch_proc.stdout.read(size)
+                  batch_proc.stdout.read(1)  # trailing LF
+                  paths = sorted(oid_paths.get(oid, set()))
+                  path_hint = ", ".join(paths) if paths else "<unnamed>"
+                  digest = hashlib.sha256(data).hexdigest()
+                  if digest in blocked_hashes:
+                      errors.append(
+                          f"Protected Reonic challenge file (SHA-256 match) exists in git index or history (blob {oid}, path={path_hint})!"
+                      )
+                  kind = detect_archive_magic(data)
+                  if kind:
+                      inspect_archive(data, kind, f"blob:{oid}({path_hint})", errors, [MAX_UNPACK_BYTES], 0)
+                      is_allowlisted = (
+                          any((p, digest) in allowlisted_pairs for p in paths)
+                          if paths
+                          else digest in allowlisted_hashes
+                      )
+                      if not is_allowlisted:
+                          errors.append(
+                              f"Unlisted archive ({kind} magic bytes) exists in git index or history (blob {oid}, path={path_hint}, sha256={digest})!"
+                          )
+
+              feeder.join()
+              if batch_proc.wait() != 0:
+                  sys.exit("ERROR: git cat-file --batch failed!")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          PYEOF
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'

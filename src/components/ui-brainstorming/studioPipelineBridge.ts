@@ -1,5 +1,6 @@
 import tc03Snapshot from '../../../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
 import tc04Snapshot from '../../../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
+import { mergeProposals, type Answer } from '../../domain.ts';
 import {
   analyzeTestCaseViaServer,
   fetchTestCasesViaServer,
@@ -330,6 +331,11 @@ function buildExistingStudioItemsForBridge(
       evidenceIds: existing.evidenceIds,
       photoProposal: existing.photoProposal,
       transcriptProposal: existing.transcriptProposal,
+      ...(existing.conflictKind ? { conflictKind: existing.conflictKind } : {}),
+      ...(existing.conflictOptions ? { conflictOptions: existing.conflictOptions } : {}),
+      ...(existing.conflictingProposal
+        ? { conflictingProposal: existing.conflictingProposal }
+        : {}),
       note: existing.note,
       humanEdited: true,
       required: existing.required,
@@ -338,9 +344,105 @@ function buildExistingStudioItemsForBridge(
   return studioItems;
 }
 
+function mergeHumanEditedStudioItem(
+  live: BrainstormChecklistItem,
+  incoming: Pick<
+    BrainstormChecklistItem,
+    | 'id'
+    | 'label'
+    | 'value'
+    | 'status'
+    | 'evidenceIds'
+    | 'note'
+    | 'photoProposal'
+    | 'transcriptProposal'
+    | 'conflictKind'
+    | 'conflictOptions'
+    | 'conflictingProposal'
+  >,
+): BrainstormChecklistItem {
+  const proposalAnswer: Answer = incoming.conflictingProposal
+    ? {
+        id: live.id,
+        label: incoming.label,
+        value: incoming.conflictingProposal.value,
+        status: incoming.conflictingProposal.status,
+        evidenceIds: Array.from(
+          new Set([...incoming.evidenceIds, ...incoming.conflictingProposal.evidenceIds]),
+        ),
+        note: incoming.conflictingProposal.note,
+        humanEdited: false,
+      }
+    : {
+        id: live.id,
+        label: incoming.label,
+        value: incoming.value,
+        status: incoming.status,
+        evidenceIds: incoming.evidenceIds,
+        note: incoming.note,
+        humanEdited: false,
+      };
+
+  const [mergedAnswer] = mergeProposals(
+    [
+      {
+        id: live.id,
+        label: live.label,
+        value: live.value,
+        status: live.status,
+        evidenceIds: live.evidenceIds,
+        note: live.note,
+        humanEdited: true,
+      },
+    ],
+    [proposalAnswer],
+  );
+
+  if (mergedAnswer.status === 'conflict') {
+    const humanText = live.value.join(', ');
+    const proposalText =
+      mergedAnswer.conflictingProposal?.value.join(', ') ||
+      incoming.transcriptProposal ||
+      incoming.photoProposal ||
+      incoming.note.trim();
+    const fallbackOptions = [humanText, proposalText].filter(Boolean);
+    return {
+      ...live,
+      status: 'conflict',
+      shortValue: `Widerspruch (${humanText || 'prüfen'})`,
+      evidenceIds: mergedAnswer.evidenceIds,
+      note: mergedAnswer.note,
+      humanEdited: true,
+      photoProposal: incoming.photoProposal ?? live.photoProposal ?? (humanText || undefined),
+      transcriptProposal:
+        incoming.transcriptProposal ?? live.transcriptProposal ?? (proposalText || undefined),
+      ...((incoming.conflictKind ?? live.conflictKind)
+        ? { conflictKind: incoming.conflictKind ?? live.conflictKind }
+        : {}),
+      ...((incoming.conflictOptions ?? live.conflictOptions)
+        ? { conflictOptions: incoming.conflictOptions ?? live.conflictOptions }
+        : fallbackOptions.length >= 2
+          ? { conflictOptions: fallbackOptions }
+          : {}),
+      ...(mergedAnswer.conflictingProposal
+        ? { conflictingProposal: mergedAnswer.conflictingProposal }
+        : {}),
+    };
+  }
+
+  return {
+    ...live,
+    status: mergedAnswer.status,
+    evidenceIds: mergedAnswer.evidenceIds,
+    note: mergedAnswer.note,
+    humanEdited: true,
+  };
+}
+
 /**
  * Merges freshly adapted studio items with live client items so that every `humanEdited: true`
- * entry survives re-analysis — even when hiddenByCondition or edited while a request was in flight.
+ * value survives re-analysis — even when hiddenByCondition or edited while a request was in flight —
+ * while visibly surfacing any conflicting proposal from the new analysis.
  */
 export function mergeStudioItemsPreservingHumanEdits(
   currentItems: readonly BrainstormChecklistItem[],
@@ -351,12 +453,9 @@ export function mergeStudioItemsPreservingHumanEdits(
     if (item.humanEdited) liveEditedById.set(item.id, item);
   }
   const merged = nextItems.map((item) => {
-    const live = liveEditedById.get(item.id);
+    const live = liveEditedById.get(item.id) ?? findPreservedHumanEdit(item.id, currentItems);
     if (!live) return item;
-    return {
-      ...live,
-      evidenceIds: Array.from(new Set([...live.evidenceIds, ...item.evidenceIds])),
-    };
+    return mergeHumanEditedStudioItem(live, item);
   });
   const presentIds = new Set(merged.map((item) => item.id));
   for (const existing of currentItems) {
@@ -411,19 +510,19 @@ export function adaptPipelineResultForUi(
       emittedIds.add(preserved.id);
       emittedIds.add(it.id);
 
-      const conflictFromReanalysis = it.status === 'conflict' || rawItem?.status === 'conflict';
-      const noteAlreadyHasNotice = it.note.includes('Hinweis aus Neu-Analyse:');
-      const nextNote = noteAlreadyHasNotice
-        ? it.note
-        : conflictFromReanalysis && !preserved.note.includes('Hinweis aus Neu-Analyse:')
-          ? `${preserved.note} (Hinweis aus Neu-Analyse: ${rawItem?.note || it.note})`
-          : preserved.note;
+      if (rawItem?.hiddenByCondition) {
+        items.push({
+          ...preserved,
+          itemType: preserved.itemType ?? itemType,
+          evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
+        });
+        continue;
+      }
 
+      const mergedPreserved = mergeHumanEditedStudioItem(preserved, it);
       items.push({
-        ...preserved,
+        ...mergedPreserved,
         itemType: preserved.itemType ?? itemType,
-        evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
-        note: nextNote,
       });
       continue;
     }
@@ -448,6 +547,9 @@ export function adaptPipelineResultForUi(
       evidenceIds: it.evidenceIds,
       photoProposal: it.photoProposal,
       transcriptProposal: it.transcriptProposal,
+      ...(it.conflictKind ? { conflictKind: it.conflictKind } : {}),
+      ...(it.conflictOptions ? { conflictOptions: it.conflictOptions } : {}),
+      ...(it.conflictingProposal ? { conflictingProposal: it.conflictingProposal } : {}),
       note: it.note,
       humanEdited: it.humanEdited,
       required: it.required,

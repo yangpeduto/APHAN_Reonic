@@ -19,7 +19,7 @@ Invariante Regeln:
 - `filled` erfordert sachliche Belege oder eine nachvollziehbare menschliche Korrektur. Eine Konfidenzzahl ersetzt keinen Beleg.
 - `missing` enthält keinen geratenen Wert.
 - `conflict` bewahrt beide Quellen und erklärt, was zu klären ist.
-- Änderungen durch Menschen (`humanEdited: true`) werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt den menschlichen Wert dauerhaft. Bringt eine erneute Analyse jedoch neue, bisher unbekannte `evidenceIds` mit abweichendem Wert oder `status: 'conflict'`, werden die neuen Belege angehängt, `status` auf `'conflict'` gesetzt und ein Konflikt-Hinweis im `note` ergänzt, statt den Konflikt zu verbergen.
+- Änderungen durch Menschen (`humanEdited: true`) werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt den menschlichen Wert dauerhaft. Weicht ein Vorschlag bei erneuter Analyse inhaltlich vom menschlichen Wert ab (normalisierter Wertvergleich) oder liefert `status: 'conflict'`, wird der Konflikt **unabhängig davon, ob neue `evidenceIds` vorliegen**, sichtbar gemacht (`status: 'conflict'`, strukturiertes `conflictingProposal`, Konflikt-Hinweis im `note`, alle Belege erhalten), konsistent über `mergeProposals`, `mergePipelineAnswersPreservingEdits`, `mapPipelineResultToStudioView` sowie den Studio-Pfad (`adaptPipelineResultForUi` / `mergeStudioItemsPreservingHumanEdits`).
 - Originalfoto und Video-Zeitstempel erhalten. Klassifikation nicht aus sprechenden Dateinamen ableiten.
 - Echte Signaturen werden ausschließlich durch Menschen vorgenommen.
 - API-Keys serverseitig. Keine `VITE_GEMINI_API_KEY`-Variable; Frontend-Builds sind öffentlich lesbar.

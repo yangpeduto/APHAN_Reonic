@@ -1165,6 +1165,135 @@ test('Aikido retest2 #2: Reonic SHA-256 manifest and CI check.yml guard tracked 
   assert.ok(workflow.includes('git cat-file'));
 });
 
+test('Aikido retest3 #3: CI guard detects unlisted/extensionless archives by magic bytes and inspects archive contents against Reonic SHA-256 manifest', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const crypto = await import('node:crypto');
+  const cp = await import('node:child_process');
+  const zlib = await import('node:zlib');
+
+  const workflowPath = path.resolve(process.cwd(), '.github', 'workflows', 'check.yml');
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+
+  // Static assertions on workflow guard coverage
+  assert.ok(workflow.includes('git cat-file --batch'));
+  assert.ok(workflow.includes('PK\\x03\\x04'));
+  assert.ok(workflow.includes('\\x1f\\x8b'));
+  assert.ok(workflow.includes('BZh'));
+  assert.ok(workflow.includes('\\xfd7zXZ\\x00'));
+  assert.ok(workflow.includes('7z\\xbc\\xaf\\x27\\x1c'));
+  assert.ok(workflow.includes('Rar!'));
+  assert.ok(workflow.includes('ustar'));
+  assert.ok(workflow.includes('\\x28\\xb5\\x2f\\xfd'));
+  assert.ok(workflow.includes('zipfile.ZipFile'));
+  assert.ok(workflow.includes('.github/archive-allowlist.txt'));
+
+  // Extract the embedded Python guard verbatim from check.yml and run behavioral tests in an isolated temp git repo
+  const match = workflow.match(/<<'PYEOF'\r?\n([\s\S]*?)\r?\n\s*PYEOF/);
+  assert.ok(match, 'expected embedded PYEOF guard script in check.yml');
+  const rawLines = match[1].split(/\r?\n/);
+  const minIndent = Math.min(
+    ...rawLines.filter((l) => l.trim().length > 0).map((l) => l.match(/^\s*/)?.[0].length ?? 0),
+  );
+  const guardScript = rawLines.map((l) => l.slice(minIndent)).join('\n');
+
+  const pythonBin = (() => {
+    for (const candidate of ['python3', 'python']) {
+      const probe = cp.spawnSync(candidate, ['-c', 'import sys; print(sys.version_info[0])'], {
+        encoding: 'utf8',
+      });
+      if (probe.status === 0 && probe.stdout.trim() === '3') return candidate;
+    }
+    return null;
+  })();
+  assert.ok(pythonBin, 'Python 3 must be available to verify the CI guard');
+
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-ci-guard-'));
+  try {
+    const git = (...args: string[]) =>
+      cp.execFileSync('git', args, { cwd: tmpRepo, stdio: 'pipe' });
+    const runGuard = () =>
+      cp.spawnSync(pythonBin, ['-c', guardScript], { cwd: tmpRepo, encoding: 'utf8' });
+
+    git('init', '-q');
+    git('config', 'user.email', 'ci-test@example.local');
+    git('config', 'user.name', 'CI Test');
+
+    const secretPayload = Buffer.from('synthetic-protected-reonic-image-bytes-v1');
+    const secretHash = crypto.createHash('sha256').update(secretPayload).digest('hex');
+    fs.mkdirSync(path.join(tmpRepo, '.github'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, '.github', 'reonic-dataset-sha256.txt'), `${secretHash}\n`);
+    fs.writeFileSync(path.join(tmpRepo, 'README.md'), '# Clean repo\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+
+    // 1. Clean repo passes
+    const cleanRes = runGuard();
+    assert.equal(cleanRes.status, 0, `clean repo must pass: ${cleanRes.stderr}`);
+
+    // 2. Extensionless ZIP containing the blocked challenge payload MUST FAIL (both content match + unlisted archive)
+    const zipBytes = cp.execFileSync(
+      pythonBin,
+      [
+        '-c',
+        'import io, sys, zipfile; buf = io.BytesIO(); zf = zipfile.ZipFile(buf, "w"); zf.writestr("harmless.bin", sys.stdin.buffer.read()); zf.close(); sys.stdout.buffer.write(buf.getvalue())',
+      ],
+      { input: secretPayload },
+    );
+    const hiddenZipPath = path.join(tmpRepo, 'assets_blob_no_ext');
+    fs.writeFileSync(hiddenZipPath, zipBytes);
+    git('add', 'assets_blob_no_ext');
+    const zipRes = runGuard();
+    assert.notEqual(zipRes.status, 0, 'extensionless ZIP with challenge file must fail CI guard');
+    assert.match(zipRes.stderr, /SHA-256 match/);
+    assert.match(zipRes.stderr, /Unlisted archive \(zip magic bytes\)/);
+
+    // 3. Even if that ZIP were allowlisted by path+hash, its blocked inner content MUST STILL FAIL!
+    const zipHash = crypto.createHash('sha256').update(zipBytes).digest('hex');
+    fs.writeFileSync(
+      path.join(tmpRepo, '.github', 'archive-allowlist.txt'),
+      `${zipHash}  assets_blob_no_ext\n`,
+    );
+    git('add', '.github/archive-allowlist.txt');
+    const allowlistedBadZipRes = runGuard();
+    assert.notEqual(
+      allowlistedBadZipRes.status,
+      0,
+      'allowlisted archive containing blocked hash must still fail',
+    );
+    assert.match(allowlistedBadZipRes.stderr, /SHA-256 match/);
+
+    // Clean up bad zip and test allowlisted benign zip -> passes!
+    git('rm', '-q', '-f', 'assets_blob_no_ext', '.github/archive-allowlist.txt');
+    const benignZip = cp.execFileSync(pythonBin, [
+      '-c',
+      'import io, sys, zipfile; buf = io.BytesIO(); zf = zipfile.ZipFile(buf, "w"); zf.writestr("slide1.xml", b"<ok/>"); zf.close(); sys.stdout.buffer.write(buf.getvalue())',
+    ]);
+    const benignHash = crypto.createHash('sha256').update(benignZip).digest('hex');
+    fs.writeFileSync(path.join(tmpRepo, 'deck.pptx'), benignZip);
+    fs.writeFileSync(
+      path.join(tmpRepo, '.github', 'archive-allowlist.txt'),
+      `${benignHash}  deck.pptx\n`,
+    );
+    git('add', 'deck.pptx', '.github/archive-allowlist.txt');
+    const benignRes = runGuard();
+    assert.equal(benignRes.status, 0, `allowlisted benign zip must pass: ${benignRes.stderr}`);
+
+    // 4. Extensionless gzip wrapping the blocked payload MUST FAIL
+    git('rm', '-q', '-f', 'deck.pptx', '.github/archive-allowlist.txt');
+    const gzBytes = zlib.gzipSync(secretPayload);
+    fs.writeFileSync(path.join(tmpRepo, 'cache_blob'), gzBytes);
+    git('add', 'cache_blob');
+    const gzRes = runGuard();
+    assert.notEqual(gzRes.status, 0, 'extensionless gzip with challenge payload must fail');
+    assert.match(gzRes.stderr, /SHA-256 match/);
+    assert.match(gzRes.stderr, /Unlisted archive \(gzip magic bytes\)/);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});
+
 test('Aikido retest2 #3: test-case metadata loads via stat without reading photo bytes before /api/analyze budget checks', async () => {
   const {
     findGroundTruthTestCaseMetadata,
