@@ -3739,3 +3739,20 @@
   border: 1.5px solid #09090b;
   box-sizing: border-box;
 }
+
+/* Narrow phones: the simulator toggles (connection, theme) show only their icons so the
+   brand on the left is never covered. Labels stay for screen readers. */
+@media (max-width: 480px) {
+  .ap-toolbar-right .ap-segmented button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .ap-toolbar-right .ap-segmented button {
+    padding: 4px 10px;
+  }
+}
