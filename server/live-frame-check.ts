@@ -58,7 +58,12 @@ const LIVE_FRAME_SHOTS: readonly LiveFrameShot[] = [
 
 export type LiveFrameElementResult = { name: string; visible: boolean };
 
-export type LiveFrameMode = 'video-scan' | 'photo-verify';
+/**
+ * `walk-confirm`: the photo check of a step the live scan found during the video walk. Same
+ * strict prompt, answer and model as `photo-verify`, without the separate rotation question
+ * (a frame from a walking camera is upright), so a pass does not wait for it.
+ */
+export type LiveFrameMode = 'video-scan' | 'photo-verify' | 'walk-confirm';
 
 export type LiveFrameVerdict = 'check' | 'retry' | 'none';
 
@@ -89,6 +94,8 @@ export type LiveFrameResult = {
   rejectReasons: LiveFrameRejectReason[];
   /** The focus point's chips, in request order, when the request named them. */
   elements?: LiveFrameElementResult[];
+  /** video-scan, only with verdict "check": further points the same frame fulfils. */
+  alsoCheckedIds?: string[];
   modelUsed?: string;
   latencyMs: number;
 };
@@ -200,7 +207,8 @@ export function validateLiveFrameBody(body: Record<string, unknown>): {
     });
   }
 
-  const mode: LiveFrameMode = body.mode === 'photo-verify' ? 'photo-verify' : 'video-scan';
+  const mode: LiveFrameMode =
+    body.mode === 'photo-verify' || body.mode === 'walk-confirm' ? body.mode : 'video-scan';
   const rawFocus =
     typeof body.focusItemId === 'string' && body.focusItemId.trim().length <= 120
       ? body.focusItemId.trim()
@@ -340,6 +348,8 @@ export type RawLiveFrameAnswer = {
   hint?: unknown;
   /** photo-verify: each part of the requirement and whether it is clearly visible. */
   elements?: unknown;
+  /** video-scan: further points this frame fulfils too (heating room overview shows the tank). */
+  alsoCheckedIds?: unknown;
   /** Older answer shape: parts of the requirement that are not clearly visible. */
   missing?: unknown;
   /** photo-verify: false when the component is upside down, sideways or badly skewed. */
@@ -443,13 +453,16 @@ export function normalizeLiveFrameAnswer(
   | 'infoSufficient'
   | 'rejectReasons'
   | 'elements'
+  | 'alsoCheckedIds'
 > {
   const mode = options?.mode ?? 'video-scan';
   const focusTarget = options?.focusItemId
     ? targets.find((t) => t.id === options.focusItemId)
     : undefined;
   const elements = elementsForTarget(raw.elements, focusTarget);
-  const core = normalizeVerdict(raw, targets, mode, focusTarget, elements);
+  const verdict = normalizeVerdict(raw, targets, mode, focusTarget, elements);
+  const also = alsoCheckedFor(raw.alsoCheckedIds, targets, mode, verdict);
+  const core = also.length ? { ...verdict, alsoCheckedIds: also } : verdict;
   if (!elements) return core;
   // A chip only counts on the point it belongs to: another component or no component in the
   // frame sees none of them.
@@ -459,6 +472,21 @@ export function normalizeLiveFrameAnswer(
     ...core,
     elements: onFocus ? elements : elements.map((e) => ({ ...e, visible: false })),
   };
+}
+
+/** Further points of the same frame: only ids from the request, only on a passed live frame. */
+function alsoCheckedFor(
+  raw: unknown,
+  targets: LiveFrameTarget[],
+  mode: LiveFrameMode,
+  verdict: Pick<LiveFrameResult, 'verdict' | 'matchedItemId'>,
+): string[] {
+  if (mode !== 'video-scan' || verdict.verdict !== 'check' || !Array.isArray(raw)) return [];
+  const ids = raw.filter(
+    (id): id is string =>
+      typeof id === 'string' && id !== verdict.matchedItemId && targets.some((t) => t.id === id),
+  );
+  return [...new Set(ids)].slice(0, 3);
 }
 
 function normalizeVerdict(
@@ -643,7 +671,7 @@ Du bekommst EIN Standbild aus einer laufenden Handykamera und eine Liste offener
 
 Prüfe streng nach echtem Bildinhalt und AUSSCHLIESSLICH anhand der übergebenen Liste:
 1. component: Was ist das Hauptmotiv? Höchstens 6 deutsche Wörter.
-2. matchedItemId: die id des EINEN Punktes aus der Liste, den das Hauptmotiv tatsächlich zeigt. Zeigt das Bild KEINEN der Punkte aus der Liste (z. B. leere Wand, Boden, Person oder ein nicht gefordertes Objekt), dann exakt "none". Niemals raten.
+2. matchedItemId: die id des EINEN Punktes aus der GANZEN Liste, den das Hauptmotiv tatsächlich zeigt, auch wenn es nicht das [AKTUELLES ZIEL] ist. Das aktuelle Ziel ist nur ein Vorschlag der Reihenfolge: ein anderer Punkt der Liste im Bild ist ein Treffer mit dessen id, kein wrong_subject. Gibt es zu einem Bauteil mehrere Punkte (Übersicht, Nahaufnahme, Typenschild), nimm den Punkt, dessen Prüfmerkmale das Bild am besten erfüllt. Zeigt das Bild KEINEN der Punkte aus der Liste (z. B. leere Wand, Boden, Person oder ein nicht gefordertes Objekt), dann exakt "none". Niemals raten.
 3. sharpEnough: true nur, wenn das Bild scharf, ausreichend hell, ohne starke Spiegelung und nicht durch Finger/Objekte verdeckt ist.
 4. fullyVisible: true nur, wenn das gesuchte Objekt/Bauteil vollständig und groß genug im Bild ist (nichts Wichtiges abgeschnitten).
 5. legible: true nur, wenn alle geforderten Details klar erkennbar sind (z. B. Beschriftung/Etikett/Typenschild/Sicherungen je nach Anforderung des Punktes).
@@ -651,7 +679,8 @@ Prüfe streng nach echtem Bildinhalt und AUSSCHLIESSLICH anhand der übergebenen
 7. rejectReasons: leeres Array [] bei "check". Sonst die zutreffenden Gründe aus ["blurry","too_dark","glare","obstructed","cropped","wrong_subject","unreadable_details"].
 8. verdict: "check" nur wenn matchedItemId gesetzt ist UND sharpEnough UND fullyVisible UND legible UND infoSufficient UND rejectReasons leer. "retry" wenn der Punkt im Bild ist, aber Schärfe oder Infos noch nicht reichen. "none" wenn kein Punkt im Bild ist.
 9. hint: bei "retry" genau EINE kurze, klare deutsche Anweisung (max. 7 Wörter, Imperativ, z. B. "Näher ran, Sicherungen scharf zeigen" oder "Schritt zurück, ganzen Schrank zeigen"). Sonst "".
-10. elements: Nur wenn Elemente des AKTUELLEN ZIELS genannt sind: jedes genannte Element mit visible=true nur, wenn genau dieses Element im Standbild klar zu sehen ist. Sonst [].
+10. elements: Nur wenn Elemente des AKTUELLEN ZIELS genannt sind und das Bild dieses Ziel zeigt: jedes genannte Element mit visible=true nur, wenn genau dieses Element im Standbild klar zu sehen ist. Sonst [].
+11. alsoCheckedIds: nur bei "check": ids WEITERER Punkte der Liste, deren Anforderung und Prüfmerkmale dasselbe Bild ebenfalls vollständig erfüllen (z. B. die Heizraum-Übersicht zeigt auch den ganzen Warmwasserspeicher als großes Motiv). Nur sicher Erfülltes, sonst [].
 
 Regeln:
 - Ein Hausanschlusskasten (HAK) bleibt IMMER geschlossen und verplombt. Fordere niemals dazu auf, ihn zu öffnen. Ein scharfes Foto des geschlossenen Kastens genügt.
@@ -720,6 +749,7 @@ const RESPONSE_SCHEMA = {
     },
     verdict: { type: 'string', enum: ['check', 'retry', 'none'] },
     hint: { type: 'string' },
+    alsoCheckedIds: { type: 'array', items: { type: 'string' } },
     elements: {
       type: 'array',
       items: {
@@ -809,16 +839,44 @@ async function probePhotoRotation(imageBase64: string): Promise<string | null> {
   return turn === null ? null : turn === 0 ? '0' : turn === 180 ? '180' : '90';
 }
 
+/**
+ * How the live scan asks the model. Measured 29.11.2026 (see `LIVE_SCAN_TUNING` notes in the
+ * commit): the default flash model answered a frame in 3.3 to 7.9 s, so a walk got about one
+ * answer per part; a flash-lite model answers in about 1 s with the same strictness on the walk
+ * and fault videos. The configured default models stay behind it as fallback.
+ */
+export type LiveScanTuning = {
+  models?: string[];
+  thinkingLevel?: 'MINIMAL' | 'LOW';
+  mediaResolution?: 'MEDIA_RESOLUTION_LOW' | 'MEDIA_RESOLUTION_MEDIUM';
+  /** Per model attempt; a stuck fast model falls back to the next one instead of hanging. */
+  attemptTimeoutMs?: number;
+};
+
+export const LIVE_SCAN_TUNING: Required<Omit<LiveScanTuning, 'models'>> = {
+  thinkingLevel: 'MINIMAL',
+  mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
+  attemptTimeoutMs: 4_000,
+};
+
 export async function checkLiveFrame(input: {
   imageBase64: string;
   mimeType: string;
   targets: LiveFrameTarget[];
   mode?: LiveFrameMode;
   focusItemId?: string;
+  /** Only for measurements; the HTTP route never sets it. */
+  tuning?: LiveScanTuning;
 }): Promise<LiveFrameResult> {
   const started = Date.now();
   const cfg = getServerConfig();
   const mode: LiveFrameMode = input.mode ?? 'video-scan';
+  // The walk confirmation asks exactly what the photo check asks; only model and rotation differ.
+  const strict = mode !== 'video-scan';
+  // Measured 29.11.2026: the fast model is good at finding parts, but as the final judge it
+  // passed a garden view as "Aufstellort" and turned down real roof and tank frames. So only
+  // the scan runs on it; both photo checks stay on the default model.
+  const fast = mode === 'video-scan';
 
   // No key (or forced mock): say so. A camera check is never simulated.
   if (!cfg.geminiKey) {
@@ -839,27 +897,24 @@ export async function checkLiveFrame(input: {
     ? input.targets.find((t) => t.id === input.focusItemId)
     : undefined;
 
+  // Video: every point carries its own criteria, because the walk captures whatever part is in
+  // view, not only the one the camera suggests. The photo check keeps them for its one target.
   const targetLines = input.targets
-    .map(
-      (t) =>
-        `- id="${t.id}"${focusTarget?.id === t.id ? ' [AKTUELLES ZIEL]' : ''} | ${t.label}${t.requirement ? ` | Anforderung: ${t.requirement}` : ''}`,
-    )
+    .map((t) => {
+      const criteria = mode === 'video-scan' ? componentCriteria(t) : undefined;
+      return `- id="${t.id}"${focusTarget?.id === t.id ? ' [AKTUELLES ZIEL]' : ''} | ${t.label}${t.requirement ? ` | Anforderung: ${t.requirement}` : ''}${criteria ? ` | Prüfmerkmale: ${criteria}` : ''}`;
+    })
     .join('\n');
 
   const chips = focusTarget?.elements?.length
-    ? mode === 'photo-verify'
+    ? strict
       ? `\nElemente: Bewerte genau diese Elemente, in dieser Reihenfolge, name wörtlich übernehmen (statt selbst zu zerlegen):\n${elementLines(focusTarget)}`
       : `\n\nElemente des AKTUELLEN ZIELS (für das Feld elements, name wörtlich übernehmen):\n${elementLines(focusTarget)}`
     : '';
-  // Video: the point being aimed at is judged with the same tolerance as the photo check.
-  const focusCriteria =
-    focusTarget && componentCriteria(focusTarget)
-      ? `\n\nPrüfmerkmale des AKTUELLEN ZIELS: ${componentCriteria(focusTarget)}`
-      : '';
   const promptPrefix =
-    mode === 'photo-verify' && focusTarget
+    strict && focusTarget
       ? `Gefordertes Ziel-Feld (focusItemId="${focusTarget.id}"): ${focusTarget.label}${focusTarget.requirement ? `, Anforderung: ${focusTarget.requirement}` : ''}${componentCriteria(focusTarget) ? `\nPrüfmerkmale: ${componentCriteria(focusTarget)}` : ''}${chips}\n\nAlle Checklisten-Punkte:\n${targetLines}\n\nAufgenommenes Foto:`
-      : `Checklisten-Punkte:\n${targetLines}${focusCriteria}${chips}\n\nStandbild:`;
+      : `Checklisten-Punkte:\n${targetLines}${chips}\n\nStandbild:`;
 
   // photo-verify: a second, independent question only about the rotation runs alongside: the
   // photo in four quarter turns, which one is upright? Measured 29.11.2026 on 13 photos: all
@@ -870,19 +925,24 @@ export async function checkLiveFrame(input: {
       ? probePhotoRotation(input.imageBase64).catch(() => null)
       : Promise.resolve(null);
 
+  const scan = { ...LIVE_SCAN_TUNING, ...input.tuning };
   const { data, modelUsed } = await generateGeminiJson<RawLiveFrameAnswer>({
-    systemInstruction:
-      mode === 'photo-verify' ? PHOTO_VERIFY_SYSTEM_INSTRUCTION : VIDEO_SCAN_SYSTEM_INSTRUCTION,
+    systemInstruction: strict ? PHOTO_VERIFY_SYSTEM_INSTRUCTION : VIDEO_SCAN_SYSTEM_INSTRUCTION,
     parts: [
       { text: promptPrefix },
       { inlineData: { mimeType: input.mimeType, data: input.imageBase64 } },
     ],
-    // gemini-3.8-flash answers MINIMAL with HTTP 400 and the client retries with LOW
-    // (measured 29.11.2026): asking for LOW directly saves that round trip on every frame.
-    thinkingLevel: 'LOW',
-    mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
-    responseJsonSchema: mode === 'photo-verify' ? PHOTO_VERIFY_RESPONSE_SCHEMA : RESPONSE_SCHEMA,
-    timeoutMs: mode === 'photo-verify' ? 12_000 : 8_000,
+    // photo-verify keeps the default (stronger) model. gemini-3.8-flash answers MINIMAL with
+    // HTTP 400 and the client retries with LOW (measured 29.11.2026): LOW directly saves that.
+    ...(fast
+      ? {
+          models: scan.models ?? cfg.geminiLiveModels,
+          thinkingLevel: scan.thinkingLevel,
+          mediaResolution: scan.mediaResolution,
+        }
+      : { thinkingLevel: 'LOW' as const, mediaResolution: 'MEDIA_RESOLUTION_MEDIUM' as const }),
+    responseJsonSchema: strict ? PHOTO_VERIFY_RESPONSE_SCHEMA : RESPONSE_SCHEMA,
+    timeoutMs: fast ? scan.attemptTimeoutMs : 12_000,
     // Every live frame is unique; caching would only evict the eval cache entries.
     useCache: false,
   });
@@ -905,7 +965,7 @@ export async function checkLiveFrame(input: {
   return {
     mode: 'live-gemini',
     ...normalizeLiveFrameAnswer({ ...(data ?? {}), rotationProbe: rotation }, input.targets, {
-      mode,
+      mode: strict ? 'photo-verify' : 'video-scan',
       focusItemId: focusTarget?.id,
     }),
     modelUsed,

@@ -670,3 +670,48 @@ test('rotation question: the picked quarter turn maps back through the shuffled 
   assert.equal(turnFromChoice([...order], 'E'), null);
   assert.equal(turnFromChoice([...order], undefined), null);
 });
+
+test('video-scan: "also fulfilled" only lists requested points on a passed frame', () => {
+  const targets: LiveFrameTarget[] = [
+    { id: 'heating#0', label: 'Heizung · Heizraum', shot: 'heating_overview' },
+    { id: 'heating#2', label: 'Heizung · Speicher', shot: 'heating_storage' },
+    { id: 'roof#0', label: 'Dach · Dach Übersicht', shot: 'roof_overview' },
+  ];
+  const pass = {
+    component: 'Heizraum mit Speicher',
+    matchedItemId: 'heating#0',
+    fullyVisible: true,
+    legible: true,
+    sharpEnough: true,
+    infoSufficient: true,
+    rejectReasons: [],
+    verdict: 'check',
+    hint: '',
+  };
+  const out = normalizeLiveFrameAnswer(
+    { ...pass, alsoCheckedIds: ['heating#2', 'heating#0', 'invented#9', 'heating#2'] },
+    targets,
+    { mode: 'video-scan', focusItemId: 'roof#0' },
+  );
+  assert.equal(out.verdict, 'check');
+  assert.deepEqual(out.alsoCheckedIds, ['heating#2']);
+  const retry = normalizeLiveFrameAnswer(
+    { ...pass, verdict: 'retry', rejectReasons: ['blurry'], alsoCheckedIds: ['heating#2'] },
+    targets,
+    { mode: 'video-scan' },
+  );
+  assert.equal(retry.alsoCheckedIds, undefined, 'a frame that does not pass captures nothing');
+  const photo = normalizeLiveFrameAnswer({ ...pass, alsoCheckedIds: ['heating#2'] }, targets, {
+    mode: 'photo-verify',
+    focusItemId: 'heating#0',
+  });
+  assert.equal(photo.alsoCheckedIds, undefined, 'the photo check judges one point only');
+});
+
+test('live scan asks a fast model first, the default models stay behind it', async () => {
+  const { getServerConfig } = await import('../../server/env.ts');
+  const cfg = getServerConfig();
+  assert.match(cfg.geminiLiveModels[0], /flash-lite/);
+  for (const model of cfg.geminiModels) assert.ok(cfg.geminiLiveModels.includes(model));
+  assert.ok(!cfg.geminiLiveModels.some((m) => /2\.5/.test(m)));
+});
