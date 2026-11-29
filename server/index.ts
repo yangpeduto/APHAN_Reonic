@@ -27,6 +27,7 @@ import {
   verifyCustomerFollowUp2FA,
 } from './partners/vonage.ts';
 import {
+  estimateOfficialReonicPhotoSubsetBudget,
   hasOfficialReonicSchema,
   listOfficialReonicPhotos,
   loadAllServerSchemas,
@@ -61,7 +62,7 @@ import {
   validateVoiceWarningBody,
 } from './security.ts';
 import {
-  estimateJpegQualityFromBuffer,
+  inspectJpegBuffer,
   loadGroundTruthTestCases,
   resolveSafeTestCasePhotoPath,
 } from './test-case-loader.ts';
@@ -325,13 +326,30 @@ export function createApiServer(): http.Server {
           });
         }
 
+        // Enforce combined photo count and base64 byte budgets BEFORE reading/base64-encoding server files.
+        const clientPhotos = body.photos ?? [];
+        const testCasePhotos = matchedTestCase ? matchedTestCase.photos : [];
+        const reonicBudget = body.reonicPhotoFiles?.length
+          ? estimateOfficialReonicPhotoSubsetBudget(body.reonicPhotoFiles)
+          : { count: 0, estimatedBase64Chars: 0 };
+        const preLoadCount = testCasePhotos.length + reonicBudget.count + clientPhotos.length;
+        if (preLoadCount > LIMITS.maxPhotosPerVisit) {
+          throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
+        }
+        const existingBase64Chars =
+          testCasePhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0) +
+          clientPhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0);
+        if (existingBase64Chars + reonicBudget.estimatedBase64Chars > LIMITS.maxTotalPhotoBase64Chars) {
+          throw new InputError('Alle Fotos zusammen sind zu groß.');
+        }
+
         const loadedPhotos = body.reonicPhotoFiles?.length
           ? loadOfficialReonicPhotoSubset(body.reonicPhotoFiles)
           : [];
         const combinedPhotos: InputPhoto[] = [
-          ...(matchedTestCase ? matchedTestCase.photos : []),
+          ...testCasePhotos,
           ...loadedPhotos,
-          ...(body.photos ?? []),
+          ...clientPhotos,
         ];
         validateCombinedPhotos(combinedPhotos);
         const schema = resolveServerSchema(body.schemaId ?? matchedTestCase?.schemaId);
@@ -466,10 +484,13 @@ export function createApiServer(): http.Server {
         if (!sniffed || sniffed !== declared) {
           throw new InputError('Datei ist kein gültiges Bild des angegebenen Typs.');
         }
-        // Only JPEG sharpness can be measured server-side. Other formats are never auto-accepted:
-        // they land as needs_human instead of being marked as verified photo evidence.
+        // Only structurally decodable JPEGs (SOF dimensions + SOS + EOI) can be sharpness-measured
+        // server-side. Spoofed headers or other formats never auto-verify and land as needs_human.
         const isJpeg = sniffed === 'image/jpeg';
-        const quality = isJpeg ? estimateJpegQualityFromBuffer(buf) : undefined;
+        const jpegInfo = isJpeg ? inspectJpegBuffer(buf) : undefined;
+        const quality = jpegInfo?.decodable
+          ? { sharpness: jpegInfo.sharpness, brightness: jpegInfo.brightness }
+          : undefined;
         const qualityPassed = Boolean(quality && quality.sharpness >= 35);
         const completed = completeCustomerPhotoUpload(body.token);
         sendJson(res, 200, {

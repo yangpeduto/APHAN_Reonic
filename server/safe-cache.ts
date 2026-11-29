@@ -16,6 +16,8 @@ export type SafeCache = {
   write(fileName: string, data: string | Buffer): void;
 };
 
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+
 /** True only for a regular file (not a symlink) whose real path stays inside `baseDir`. */
 export function isContainedRegularFile(full: string, baseDir: string): boolean {
   try {
@@ -27,11 +29,51 @@ export function isContainedRegularFile(full: string, baseDir: string): boolean {
   }
 }
 
+/**
+ * TOCTOU-safe file reader: opens the file with O_NOFOLLOW, verifies `fstatSync(fd).isFile()`,
+ * optionally verifies realpath containment inside `baseDir`, and reads directly from `fd`.
+ */
+export function readRegularFileSafe(full: string, baseDir?: string): Buffer | null {
+  let fd: number | null = null;
+  try {
+    if (baseDir) {
+      const realBase = fs.realpathSync(baseDir);
+      const realFull = fs.realpathSync(full);
+      if (!realFull.startsWith(realBase + path.sep)) return null;
+    }
+    fd = fs.openSync(full, fs.constants.O_RDONLY | O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    // Double-check symlink on platforms where O_NOFOLLOW is 0 (Windows)
+    if (O_NOFOLLOW === 0 && !fs.lstatSync(full).isFile()) return null;
+    return fs.readFileSync(fd);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
 function isRealDirectory(p: string): boolean {
   try {
     return fs.lstatSync(p).isDirectory();
   } catch {
     return false;
+  }
+}
+
+function enforceOwnerOnlyDirMode(p: string): void {
+  if (process.platform === 'win32') return;
+  try {
+    fs.chmodSync(p, 0o700);
+  } catch {
+    // ignore on filesystems that don't support POSIX modes
   }
 }
 
@@ -47,11 +89,14 @@ export function openSafeCache(
   const parent = path.resolve(rootDir, '.cache');
   const dir = path.resolve(parent, name);
   try {
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     return null;
   }
   if (!isRealDirectory(parent) || !isRealDirectory(dir)) return null;
+  enforceOwnerOnlyDirMode(parent);
+  enforceOwnerOnlyDirMode(dir);
 
   const resolveEntry = (fileName: string): string | null => {
     if (!options.entryPattern.test(fileName)) return null;
@@ -61,14 +106,32 @@ export function openSafeCache(
 
   const prune = (): void => {
     try {
-      const entries = fs
+      const candidates = fs
         .readdirSync(dir, { withFileTypes: true })
-        .filter((d) => d.isFile() && options.entryPattern.test(d.name))
-        .map((d) => {
-          const full = path.resolve(dir, d.name);
-          return { full, mtimeMs: fs.lstatSync(full).mtimeMs };
-        })
-        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+        .filter((d) => d.isFile() && !d.isSymbolicLink() && options.entryPattern.test(d.name));
+      const entries: { full: string; mtimeMs: number }[] = [];
+      for (const d of candidates) {
+        const full = path.resolve(dir, d.name);
+        let fd: number | null = null;
+        try {
+          fd = fs.openSync(full, fs.constants.O_RDONLY | O_NOFOLLOW);
+          const st = fs.fstatSync(fd);
+          if (st.isFile()) {
+            entries.push({ full, mtimeMs: st.mtimeMs });
+          }
+        } catch {
+          // skip unreadable or symlinked entries
+        } finally {
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+      entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
       for (const e of entries.slice(0, Math.max(0, entries.length - options.maxEntries))) {
         fs.unlinkSync(e.full);
       }
@@ -82,22 +145,39 @@ export function openSafeCache(
     read(fileName) {
       const full = resolveEntry(fileName);
       if (!full) return null;
-      try {
-        if (!fs.lstatSync(full).isFile()) return null;
-        return fs.readFileSync(full);
-      } catch {
-        return null;
-      }
+      return readRegularFileSafe(full, dir);
     },
     write(fileName, data) {
       const full = resolveEntry(fileName);
       if (!full) return;
       const tmp = path.resolve(dir, `.tmp-${process.pid}-${Date.now()}-${fileName}`);
+      let fd: number | null = null;
       try {
         prune();
-        fs.writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 });
+        fd = fs.openSync(
+          tmp,
+          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW,
+          0o600,
+        );
+        if (process.platform !== 'win32') {
+          try {
+            fs.fchmodSync(fd, 0o600);
+          } catch {
+            // ignore on filesystems without POSIX modes
+          }
+        }
+        fs.writeFileSync(fd, data);
+        fs.closeSync(fd);
+        fd = null;
         fs.renameSync(tmp, full);
       } catch {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch {
+            // ignore
+          }
+        }
         try {
           fs.unlinkSync(tmp);
         } catch {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { OfficialChecklist } from '../src/pipeline/reonic-checklist.types.ts';
 import { getBuiltInSchemas, getSchemaById } from '../src/pipeline/schema.ts';
-import { isContainedRegularFile } from './safe-cache.ts';
+import { isContainedRegularFile, readRegularFileSafe } from './safe-cache.ts';
 import type {
   ChecklistBlockSchema,
   ChecklistItemSchema,
@@ -228,21 +228,20 @@ export function loadOfficialReonicTranscript(
 ): { meetingName: string; segments: InputTranscriptSegment[] } | null {
   const canonicalName = ALLOWED_TRANSCRIPTS.get(fileName);
   if (!canonicalName) return null;
-  let full: string | null = null;
+  let buf: Buffer | null = null;
   for (const segments of OFFICIAL_TRANSCRIPT_DIRS) {
     const baseDir = path.resolve(rootDir, ...segments);
     const candidate = path.resolve(baseDir, canonicalName);
-    if (
-      candidate.startsWith(baseDir + path.sep) &&
-      fs.existsSync(candidate) &&
-      fs.statSync(candidate).isFile()
-    ) {
-      full = candidate;
-      break;
+    if (candidate.startsWith(baseDir + path.sep)) {
+      const read = readRegularFileSafe(candidate, baseDir);
+      if (read) {
+        buf = read;
+        break;
+      }
     }
   }
-  if (!full) return null;
-  const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as {
+  if (!buf) return null;
+  const raw = JSON.parse(buf.toString('utf8')) as {
     meetingName?: string;
     segments?: { timeSeconds: number; speaker: string; text: string }[];
   };
@@ -282,6 +281,36 @@ export function resolveSafeOfficialReonicPhotoPath(
   return full;
 }
 
+/**
+ * Pre-load budget check using `lstatSync` only (zero file bytes read into RAM).
+ * Allows `/api/analyze` to enforce photo count and base64 byte caps BEFORE reading/encoding files.
+ */
+export function estimateOfficialReonicPhotoSubsetBudget(
+  fileNames: string[],
+  rootDir = process.cwd(),
+): { count: number; estimatedBase64Chars: number } {
+  const baseDir = resolveOfficialPhotoDir(rootDir);
+  if (!baseDir) return { count: 0, estimatedBase64Chars: 0 };
+  const requested = new Set(fileNames.map((n) => path.basename(n)));
+  const availableOnDisk = listOfficialReonicPhotos(rootDir);
+  let count = 0;
+  let estimatedBase64Chars = 0;
+  for (const diskName of availableOnDisk) {
+    if (!requested.has(diskName)) continue;
+    const full = path.resolve(baseDir, diskName);
+    if (!full.startsWith(baseDir + path.sep) || !isContainedRegularFile(full, baseDir)) continue;
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile()) continue;
+      count += 1;
+      estimatedBase64Chars += Math.ceil(st.size / 3) * 4;
+    } catch {
+      continue;
+    }
+  }
+  return { count, estimatedBase64Chars };
+}
+
 export function loadOfficialReonicPhotoSubset(
   fileNames: string[],
   rootDir = process.cwd(),
@@ -294,8 +323,9 @@ export function loadOfficialReonicPhotoSubset(
   for (const diskName of availableOnDisk) {
     if (!requested.has(diskName)) continue;
     const full = path.resolve(baseDir, diskName);
-    if (!full.startsWith(baseDir + path.sep) || !isContainedRegularFile(full, baseDir)) continue;
-    const buf = fs.readFileSync(full);
+    if (!full.startsWith(baseDir + path.sep)) continue;
+    const buf = readRegularFileSafe(full, baseDir);
+    if (!buf) continue;
     const ext = path.extname(diskName).toLowerCase();
     const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
     out.push({

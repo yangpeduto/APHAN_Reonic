@@ -1,4 +1,6 @@
+import { flattenChecklistItems } from './schema.ts';
 import type {
+  ChecklistSchema,
   InconsistencyFinding,
   InputTranscriptSegment,
   NormCitation,
@@ -180,6 +182,7 @@ function resolveWithCap(
  */
 export async function buildEuroRiskRadar(params: {
   items: PipelineItemResult[];
+  schema?: ChecklistSchema;
   photoFacts: PhotoFactObservation[];
   photoTriage?: PhotoTriageItem[];
   transcript?: InputTranscriptSegment[];
@@ -188,6 +191,7 @@ export async function buildEuroRiskRadar(params: {
 }): Promise<{ risks: RiskRadarItem[]; totalRiskMinEur: number; totalRiskMaxEur: number }> {
   const {
     items,
+    schema,
     photoFacts,
     photoTriage = [],
     transcript = [],
@@ -758,7 +762,8 @@ export async function buildEuroRiskRadar(params: {
     });
   }
 
-  // 17b. Incomplete required evidence (missing or needs_human) -> never treat as safe 0 EUR baseline
+  // 17b. Incomplete required evidence (missing, needs_human, or omitted from answers entirely)
+  // -> never treat as safe 0 EUR baseline
   const incompleteRequiredItems = items.filter(
     (i) =>
       !i.hiddenByCondition &&
@@ -767,10 +772,24 @@ export async function buildEuroRiskRadar(params: {
       Boolean(i.required) &&
       (i.status === 'missing' || i.status === 'needs_human'),
   );
+  const presentItemIds = new Set(items.map((i) => i.id));
+  const absentSchemaRequired = schema
+    ? flattenChecklistItems(schema).filter(
+        (si) =>
+          si.type !== 'Title' &&
+          si.type !== 'Signature' &&
+          Boolean(si.required) &&
+          !presentItemIds.has(si.id),
+      )
+    : [];
+  const allIncompleteRequired: { id: string; label: string }[] = [
+    ...incompleteRequiredItems.map((i) => ({ id: i.id, label: i.label })),
+    ...absentSchemaRequired.map((si) => ({ id: si.id, label: si.label })),
+  ];
   const coveredRiskItemIds = new Set(
     pending.map((p) => p.relatedItemId).filter((id): id is string => Boolean(id)),
   );
-  const uncoveredIncompleteRequired = incompleteRequiredItems.filter(
+  const uncoveredIncompleteRequired = allIncompleteRequired.filter(
     (i) => !coveredRiskItemIds.has(i.id),
   );
   if (uncoveredIncompleteRequired.length > 0) {
@@ -800,7 +819,7 @@ export async function buildEuroRiskRadar(params: {
   // 18. Clean baseline confirmation ONLY when zero high/medium risks AND all required evidence is verified
   if (
     pending.length === 0 &&
-    incompleteRequiredItems.length === 0 &&
+    allIncompleteRequired.length === 0 &&
     meterItem?.status === 'filled' &&
     isNo(meterItem.value) &&
     roofItem?.status === 'filled'

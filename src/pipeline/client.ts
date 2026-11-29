@@ -183,6 +183,7 @@ export function mapPipelineResultToStudioView(
     testCaseId?: string;
     localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
+    existingItems?: StudioChecklistItem[];
   },
 ): {
   items: StudioChecklistItem[];
@@ -300,6 +301,28 @@ export function mapPipelineResultToStudioView(
         required: i.required,
       };
     });
+
+  // Preserve protected human-edited studio items across conditional re-analysis even if hiddenByCondition.
+  if (options?.existingItems?.length) {
+    const mappedById = new Map(items.map((it, idx) => [it.id, idx]));
+    for (const prev of options.existingItems) {
+      if (!prev.humanEdited) continue;
+      const existingIdx = mappedById.get(prev.id);
+      if (existingIdx !== undefined) {
+        const next = items[existingIdx];
+        items[existingIdx] = {
+          ...prev,
+          evidenceIds: Array.from(new Set([...prev.evidenceIds, ...next.evidenceIds])),
+          note:
+            next.status === 'conflict'
+              ? `${prev.note} (Hinweis aus Neu-Analyse: ${next.note})`
+              : prev.note,
+        };
+      } else {
+        items.push({ ...prev });
+      }
+    }
+  }
 
   const risks: StudioRiskItem[] = result.risks.map((r) => ({
     id: r.id,

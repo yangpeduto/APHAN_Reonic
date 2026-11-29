@@ -4,7 +4,73 @@ import type { Status } from '../src/domain.ts';
 import type { SyntheticBenchmarkCase } from '../src/pipeline/fixtures.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { formatSeconds } from './reonic-loader.ts';
-import { isContainedRegularFile } from './safe-cache.ts';
+import { isContainedRegularFile, readRegularFileSafe } from './safe-cache.ts';
+
+/**
+ * Validates JPEG structure (SOI + valid SOF0..SOF3 dimensions + SOS + EOI) and computes
+ * physical bits-per-pixel sharpness. Rejects non-images that merely spoof the 3-byte FF D8 FF header.
+ */
+export function inspectJpegBuffer(buf: Buffer): {
+  decodable: boolean;
+  width: number;
+  height: number;
+  sharpness: number;
+  brightness: number;
+} {
+  let width = 0;
+  let height = 0;
+  let hasSos = false;
+  let hasEoi = false;
+
+  if (buf.length > 12 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 4 <= buf.length) {
+      if (buf[offset] !== 0xff) {
+        offset++;
+        continue;
+      }
+      const marker = buf[offset + 1];
+      if (marker === 0xff) {
+        offset++;
+        continue;
+      }
+      if (marker === 0xd9) {
+        hasEoi = true;
+        break;
+      }
+      if (marker === 0xda) {
+        hasSos = true;
+        // Scan remainder for EOI (FF D9)
+        for (let i = offset + 2; i + 1 < buf.length; i++) {
+          if (buf[i] === 0xff && buf[i + 1] === 0xd9) {
+            hasEoi = true;
+            break;
+          }
+        }
+        break;
+      }
+      if (offset + 4 > buf.length) break;
+      const segLen = buf.readUInt16BE(offset + 2);
+      if (segLen < 2 || offset + 2 + segLen > buf.length) break;
+
+      // SOF0 (baseline), SOF1 (extended), SOF2 (progressive), SOF3 (lossless)
+      if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) && segLen >= 7) {
+        height = buf.readUInt16BE(offset + 5);
+        width = buf.readUInt16BE(offset + 7);
+      }
+      offset += 2 + segLen;
+    }
+  }
+
+  const decodable = width > 0 && height > 0 && hasSos && hasEoi;
+  if (decodable) {
+    const bpp = (buf.length * 8) / (width * height);
+    const sharpness = Math.max(8, Math.min(98, Math.round(bpp * 68)));
+    return { decodable: true, width, height, sharpness, brightness: 115 };
+  }
+
+  return { decodable: false, width: 0, height: 0, sharpness: 0, brightness: 0 };
+}
 
 /**
  * Pure-JS JPEG SOF0/SOF2 parser: extracts image dimensions directly from JPEG header bytes
@@ -16,43 +82,11 @@ export function estimateJpegQualityFromBuffer(buf: Buffer): {
   sharpness: number;
   brightness: number;
 } {
-  let width = 0;
-  let height = 0;
-
-  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-    let offset = 2;
-    while (offset + 9 < buf.length) {
-      if (buf[offset] !== 0xff) {
-        offset++;
-        continue;
-      }
-      const marker = buf[offset + 1];
-      if (marker === 0xff) {
-        offset++;
-        continue;
-      }
-      if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
-      const segLen = buf.readUInt16BE(offset + 2);
-      if (segLen < 2 || offset + 2 + segLen > buf.length) break;
-
-      // SOF0 (baseline) or SOF2 (progressive)
-      if ((marker === 0xc0 || marker === 0xc2) && segLen >= 7) {
-        height = buf.readUInt16BE(offset + 5);
-        width = buf.readUInt16BE(offset + 7);
-        break;
-      }
-      offset += 2 + segLen;
-    }
+  const info = inspectJpegBuffer(buf);
+  if (info.decodable) {
+    return { sharpness: info.sharpness, brightness: info.brightness };
   }
-
-  if (width > 0 && height > 0) {
-    const bpp = (buf.length * 8) / (width * height);
-    // Sharp 1280px JPEGs at Q75-82 are 0.70..2.20 bpp; heavily blurred photos drop below 0.48 bpp
-    const sharpness = Math.max(8, Math.min(98, Math.round(bpp * 68)));
-    return { sharpness, brightness: 115 };
-  }
-
-  return { sharpness: 78, brightness: 115 };
+  return { sharpness: 0, brightness: 0 };
 }
 
 function isRealDirectory(p: string): boolean {
@@ -181,15 +215,14 @@ function readGroundTruthTestCases(
     const transcriptPath = path.resolve(caseDir, 'transcript.json');
     const photosDir = path.resolve(caseDir, 'photos');
 
-    if (
-      !isContainedRegularFile(expectedPath, baseDir) ||
-      !isContainedRegularFile(transcriptPath, baseDir)
-    ) {
+    const expectedBuf = readRegularFileSafe(expectedPath, baseDir);
+    const transcriptBuf = readRegularFileSafe(transcriptPath, baseDir);
+    if (!expectedBuf || !transcriptBuf) {
       continue;
     }
 
-    const rawExpected = JSON.parse(fs.readFileSync(expectedPath, 'utf8')) as RawExpectedFile;
-    const rawTranscript = JSON.parse(fs.readFileSync(transcriptPath, 'utf8')) as {
+    const rawExpected = JSON.parse(expectedBuf.toString('utf8')) as RawExpectedFile;
+    const rawTranscript = JSON.parse(transcriptBuf.toString('utf8')) as {
       meetingName?: string;
       segments?: { timeSeconds: number; speaker: string; text: string }[];
     };
@@ -210,10 +243,9 @@ function readGroundTruthTestCases(
         .sort();
       for (const f of photoFiles) {
         const full = path.resolve(photosDir, f);
-        if (!full.startsWith(photosDir + path.sep) || !isContainedRegularFile(full, baseDir)) {
-          continue;
-        }
-        const buf = fs.readFileSync(full);
+        if (!full.startsWith(photosDir + path.sep)) continue;
+        const buf = readRegularFileSafe(full, baseDir);
+        if (!buf) continue;
         const ext = path.extname(f).toLowerCase();
         const mimeType =
           ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';

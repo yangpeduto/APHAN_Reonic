@@ -67,6 +67,8 @@ export function verifyQuoteIsVerbatim(
   segment: InputTranscriptSegment | undefined,
 ): boolean {
   if (!segment || !quote.trim()) return false;
+  // Caller-supplied client transcripts are untrusted and can never be marked verbatimVerified.
+  if (segment.source === 'client') return false;
   const normQuote = normalizeForQuoteMatch(quote);
   if (normQuote.length < 4) return false;
   const normSeg = normalizeForQuoteMatch(segment.text);
@@ -128,7 +130,13 @@ function toInlineFieldEvidence(ev: GroundedEvidence): FieldEvidence | null {
       observation: ev.label,
     };
   }
-  if (ev.type === 'transcript' && ev.segmentId && ev.verbatimVerified && ev.excerpt) {
+  if (
+    ev.type === 'transcript' &&
+    ev.segmentId &&
+    ev.verbatimVerified &&
+    ev.source !== 'client' &&
+    ev.excerpt
+  ) {
     return {
       type: 'transcript',
       id: ev.id,

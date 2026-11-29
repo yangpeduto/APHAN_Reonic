@@ -41,6 +41,17 @@ jobs:
             echo "ERROR: An API key or private key exists in git history."
             exit 1
           fi
+          # Content-based guard: catch renamed copies of the protected Reonic challenge dataset
+          # (e.g. raw checklist.example.en.json or challenge transcripts) in tracked files and history.
+          reonic_content_pattern='("type"[[:space:]]*:[[:space:]]*"h360Offer"|"data_reonic_big_hack"|7c0f1b90-8c34-4a7d-9b2a-9e08d6d9e8a1)'
+          if git grep -nIE "$reonic_content_pattern" -- . ':!package-lock.json' ':!.github/workflows/check.yml' ':!server/reonic-loader.ts' ':!tests/'; then
+            echo "ERROR: Protected Reonic challenge dataset content detected in tracked files!"
+            exit 1
+          fi
+          if git log --all -p --no-color -- . ':!package-lock.json' ':!.github/workflows/check.yml' ':!server/reonic-loader.ts' ':!tests/' | grep -nE "^\+.*$reonic_content_pattern"; then
+            echo "ERROR: Protected Reonic challenge dataset content detected in git history!"
+            exit 1
+          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
