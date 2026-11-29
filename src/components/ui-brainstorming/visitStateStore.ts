@@ -82,6 +82,8 @@ export type StudioVisitSnapshot = {
   visitStates: Record<string, PerAppointmentVisitSnapshot>;
   /** How the consultant chose to record, per appointment id (stored as an extra plain field). */
   recordingConsents?: Record<string, { mode: 'conversation' | 'solo_notes'; decidedAt: string }>;
+  /** Test case loaded into an appointment from the demo tests, per appointment id. */
+  testCaseOverrides?: Record<string, string>;
 };
 
 export type StoredPhotoBlob = {

@@ -21,6 +21,7 @@ import type {
   VisitScopeTag,
   ZoneId,
 } from './brainstormingData.ts';
+import { UI_TO_SCHEMA_ID_ALIASES } from './checklistSyncMerge.ts';
 
 export type ConnectedCasePreset = {
   id: string;
@@ -276,17 +277,6 @@ export type MappedUiPipelineState = {
   sourceLabel: string;
   mode: string;
   isSnapshot: boolean;
-};
-
-const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
-  'hot-water': ['hot-water', 'hot_water_supply'],
-  'hak-photo': ['hak-photo', 'photo_house_connection_box'],
-  'meter-cabinet': ['meter-cabinet', 'meter_cabinet_replacement', 'photo_meter_cabinet'],
-  'outdoor-location': ['outdoor-location', 'photos_hp_location', 'hp_outdoor_location'],
-  'heat-distribution': ['heat-distribution', 'heating_distribution'],
-  nameplate: ['nameplate', 'photos_heating_system', 'current_heating_system'],
-  'roof-main': ['roof-main', 'roof_tile_type', 'photo_roof_overview'],
-  'roof-garage': ['roof-garage', 'roof_asbestos_check'],
 };
 
 function findPreservedHumanEdit(
