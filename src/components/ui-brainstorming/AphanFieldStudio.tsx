@@ -1705,7 +1705,7 @@ export function AphanFieldStudio({
                 status: 'needs_human',
                 shortValue: 'Demo: Kundenfoto simuliert',
                 value: [],
-                note: 'Demo-Simulation: Der Code wurde bestätigt, aber es wurde kein echtes Kundenfoto übertragen. Im echten Ablauf lädt der Hausbesitzer hier sein Foto hoch.',
+                note: 'Demo: Code bestätigt, kein echtes Kundenfoto.',
               }
             : x,
         ),
@@ -1744,15 +1744,12 @@ export function AphanFieldStudio({
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  // A missing photo shows its example in the top stage, in place of the empty camera placeholder.
+  // Any open point without a photo shows its example in the top stage, in place of the
+  // empty camera placeholder. The example never sits inside the card below.
   const selectedExamplePhotoKey =
-    selectedItem &&
-    selectedItem.status === 'missing' &&
-    !isSignatureItem(selectedItem) &&
-    isPhotoChecklistItem(selectedItem)
+    selectedItem && !isSignatureItem(selectedItem)
       ? shouldShowExamplePhoto(selectedItem, evidenceMap)
       : null;
-  const exampleShownInStage = selectedExamplePhotoKey !== null;
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -2720,56 +2717,60 @@ export function AphanFieldStudio({
                     ))}
 
                   {/* Missing Item Follow-Up: Photo slot -> Camera/SMS; Text/Radio slot -> Manual entry/SMS */}
-                  {selectedItem.status === 'missing' && !isSignatureItem(selectedItem) && (
-                    <div className="ap-action-stack">
-                      {/* Points without a photo slot are filled by hand further down
+                  {(selectedItem.status === 'missing' ||
+                    (selectedItem.status === 'needs_human' &&
+                      selectedExamplePhotoKey !== null &&
+                      isPhotoChecklistItem(selectedItem))) &&
+                    !isSignatureItem(selectedItem) && (
+                      <div className="ap-action-stack">
+                        {/* Points without a photo slot are filled by hand further down
                           (DetailItemManualAndExample). */}
-                      {isPhotoChecklistItem(selectedItem) && (
-                        <button
-                          type="button"
-                          className="ap-dark-action"
-                          onClick={() => openGuidedCamera(selectedItem.id)}
-                        >
-                          <Camera size={16} />
-                          <span>Foto aufnehmen</span>
-                        </button>
-                      )}
-                      {pendingSmsTicket?.itemId === selectedItem.id ? (
-                        <button
-                          type="button"
-                          className="ap-light-action"
-                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
-                        >
-                          <Check size={16} />
-                          <span>Code bestätigen & Foto übernehmen</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ap-text-btn ap-demo-link"
-                          onClick={() => void requestCustomerViaServer(selectedItem)}
-                        >
-                          Kunde per SMS fragen
-                        </button>
-                      )}
-                      {isPhotoChecklistItem(selectedItem) &&
-                        pendingSmsTicket?.itemId !== selectedItem.id && (
+                        {isPhotoChecklistItem(selectedItem) && (
+                          <button
+                            type="button"
+                            className="ap-dark-action"
+                            onClick={() => openGuidedCamera(selectedItem.id)}
+                          >
+                            <Camera size={16} />
+                            <span>Foto aufnehmen</span>
+                          </button>
+                        )}
+                        {pendingSmsTicket?.itemId === selectedItem.id ? (
+                          <button
+                            type="button"
+                            className="ap-light-action"
+                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                          >
+                            <Check size={16} />
+                            <span>Code bestätigen & Foto übernehmen</span>
+                          </button>
+                        ) : (
                           <button
                             type="button"
                             className="ap-text-btn ap-demo-link"
-                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                            onClick={() => void requestCustomerViaServer(selectedItem)}
                           >
-                            Demo: nachgereichtes Foto testen
+                            Kunde per SMS fragen
                           </button>
                         )}
-                    </div>
-                  )}
+                        {isPhotoChecklistItem(selectedItem) &&
+                          pendingSmsTicket?.itemId !== selectedItem.id && (
+                            <button
+                              type="button"
+                              className="ap-text-btn ap-demo-link"
+                              onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                            >
+                              Demo: nachgereichtes Foto testen
+                            </button>
+                          )}
+                      </div>
+                    )}
 
                   <DetailItemManualAndExample
                     item={selectedItem}
                     evidenceMap={evidenceMap}
                     strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
-                    hideExamplePhoto={exampleShownInStage}
+                    hideExamplePhoto
                     onSaveItem={applyManualItemUpdate}
                     onOpenCamera={openGuidedCamera}
                   />
