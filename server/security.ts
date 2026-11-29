@@ -170,6 +170,14 @@ function shortString(v: unknown, max: number, name: string): string | undefined 
   return v;
 }
 
+/** Shortens over-long context text at a word boundary instead of rejecting the request. */
+function clampText(v: string, max: number): string {
+  if (v.length <= max) return v;
+  const cut = v.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function requiredString(v: unknown, max: number, name: string): string {
   if (typeof v !== 'string' || !v.trim()) {
     throw new InputError(`${name} ist erforderlich.`);
@@ -347,8 +355,10 @@ function parseOptionalActiveQuestion(
   if (typeof raw !== 'object') throw new InputError('activeQuestion muss ein Objekt sein.');
   const q = raw as Record<string, unknown>;
   const itemId = shortString(q.itemId, LIMITS.maxIdChars, 'activeQuestion.itemId');
-  const label = shortString(q.label, LIMITS.maxLabelChars, 'activeQuestion.label');
-  const question = shortString(q.question, 240, 'activeQuestion.question');
+  const rawLabel = shortString(q.label, 2000, 'activeQuestion.label');
+  const label = rawLabel ? clampText(rawLabel, LIMITS.maxLabelChars) : undefined;
+  const rawQuestion = shortString(q.question, 2000, 'activeQuestion.question');
+  const question = rawQuestion ? clampText(rawQuestion, 240) : undefined;
   if (!itemId || !question) return undefined;
   return { itemId, label: label || question, question };
 }
@@ -409,7 +419,9 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     if (!raw || typeof raw !== 'object') throw new InputError('Ungültiges Checklisten-Item.');
     const r = raw as Record<string, unknown>;
     const id = requiredString(r.id, LIMITS.maxIdChars, 'item.id');
-    const label = requiredString(r.label, LIMITS.maxLabelChars, 'item.label');
+    // Labels are only context for the model: a long checklist label (Reonic texts can exceed the
+    // limit) is shortened instead of rejecting the whole spoken answer.
+    const label = clampText(requiredString(r.label, 2000, 'item.label'), LIMITS.maxLabelChars);
     const statusRaw = String(r.status ?? 'missing');
     const status = (validStatuses.has(statusRaw) ? statusRaw : 'missing') as
       'filled' | 'missing' | 'conflict' | 'needs_human';

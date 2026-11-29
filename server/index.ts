@@ -155,6 +155,14 @@ function sendImageFile(res: http.ServerResponse, fullPath: string): void {
 
 export function createApiServer(): http.Server {
   const server = http.createServer(async (req, res) => {
+    if (process.env.LOG_VOICE_TURNS === '1' && req.url?.startsWith('/api/') && !req.url.startsWith('/api/health')) {
+      const startedAt = Date.now();
+      res.on('finish', () =>
+        console.log(
+          `[api] ${new Date().toLocaleTimeString('de-DE')} ${req.method} ${req.url?.split('?')[0]} ${res.statusCode} ${Date.now() - startedAt}ms`,
+        ),
+      );
+    }
     try {
       const rawUrl = req.url || '/';
       if (!rawUrl.startsWith('/')) {
@@ -375,8 +383,31 @@ export function createApiServer(): http.Server {
       if (req.method === 'POST' && url.pathname === '/api/voice-live-turn') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
         const { stream, ...body } = validateVoiceLiveTurnBody(rawBody);
+        const turnStartedAt = Date.now();
+        // Local diagnosis of live answers (LOG_VOICE_TURNS=1): one line per phase in the server log.
+        const logTurn = (phase: string, turn: unknown) => {
+          if (process.env.LOG_VOICE_TURNS !== '1') return;
+          const t = turn as {
+            skipped?: boolean;
+            transcript?: string;
+            transcriptionMode?: string;
+            patches?: { itemId: string; nextStatus: string; proposedValue?: unknown }[];
+            segment?: { speakerLabel?: string };
+          };
+          const patches =
+            (t.patches ?? []).map((p) => `${p.itemId}=${p.nextStatus}:${String(p.proposedValue)}`).join(' | ') ||
+            'keine';
+          console.log(
+            `[voice] ${new Date().toLocaleTimeString('de-DE')} ${phase} ${Date.now() - turnStartedAt}ms ` +
+              `frage=${body.activeQuestion?.itemId ?? '-'} ${t.skipped ? 'SKIPPED ' : ''}` +
+              `${t.transcriptionMode ?? ''} sprecher=${t.segment?.speakerLabel ?? '-'} ` +
+              `text=${JSON.stringify(t.transcript ?? '')} -> ${patches}`,
+          );
+        };
         if (!stream) {
-          sendJson(res, 200, await processLiveVoiceTurn(body));
+          const out = await processLiveVoiceTurn(body);
+          logTurn('single', out);
+          sendJson(res, 200, out);
           return;
         }
         // Two-phase NDJSON: line 1 = deterministic result right after STT, line 2 = LLM-verified
@@ -394,7 +425,14 @@ export function createApiServer(): http.Server {
           res.write(`${JSON.stringify(turn)}\n`);
         };
         try {
-          const out = await processLiveVoiceTurn({ ...body, onEarlyResult: writeLine });
+          const out = await processLiveVoiceTurn({
+            ...body,
+            onEarlyResult: (early) => {
+              logTurn('early', early);
+              writeLine(early);
+            },
+          });
+          logTurn('final', out);
           writeLine(out);
           res.end();
         } catch (err) {
@@ -583,6 +621,7 @@ export function createApiServer(): http.Server {
       sendJson(res, 404, { error: 'Route nicht gefunden.' });
     } catch (e) {
       if (e instanceof InputError) {
+        if (process.env.LOG_VOICE_TURNS === '1') console.warn(`[api] 400 ${req.url?.split('?')[0]}: ${e.message}`);
         sendJson(res, 400, { error: e.message });
         return;
       }

@@ -433,3 +433,17 @@ test('caller-controlled transcript segments are tagged source="client" and never
     server.close();
   }
 });
+
+test('a spoken answer is not rejected because a checklist label is long', async () => {
+  const { validateVoiceLiveTurnBody } = await import('../../server/security.ts');
+  const longLabel = `Bitte erfassen Sie ${'sehr ausführlich '.repeat(12)}den Stromverbrauch in kWh`;
+  const out = validateVoiceLiveTurnBody({
+    visitId: 'v1',
+    segmentText: '4500 Kilowattstunden',
+    checklistItems: [{ id: 'conv_annual_consumption', label: longLabel, status: 'missing', value: [] }],
+    activeQuestion: { itemId: 'conv_annual_consumption', label: longLabel, question: longLabel },
+  });
+  assert.ok(out.checklistItems[0].label.length <= 120);
+  assert.ok(out.checklistItems[0].label.endsWith('…'));
+  assert.equal(out.activeQuestion?.itemId, 'conv_annual_consumption');
+});
