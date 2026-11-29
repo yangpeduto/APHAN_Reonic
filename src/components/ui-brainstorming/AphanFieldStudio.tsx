@@ -38,6 +38,7 @@ import {
   type ZoneId,
 } from './brainstormingData';
 import { SceneThumbnail, ZoomablePhotoStage } from './PhotoSceneSvg';
+import { addCenterSharpnessCheck } from './centerSharpness';
 import {
   CameraViewfinderModal,
   inferCameraGuideForItem,
@@ -2469,7 +2470,9 @@ export function AphanFieldStudio({
     for (const rawFile of images) {
       const keptAnyway = isKeptAnywayCapture(rawFile, options);
       const f = keptAnyway ? markFileAsKeptAnyway(rawFile) : rawFile;
-      const report = await analyzeImageBlob(f);
+      // The general check measures the whole picture; the second one catches a smeared middle
+      // in front of a sharp background (photo taken while moving).
+      const report = await addCenterSharpnessCheck(f, await analyzeImageBlob(f));
       next.push({
         id: crypto.randomUUID(),
         name: f.name,
