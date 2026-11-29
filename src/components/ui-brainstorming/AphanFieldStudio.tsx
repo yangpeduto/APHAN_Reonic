@@ -10,6 +10,8 @@ import {
   Monitor,
   Moon,
   PenLine,
+  RectangleHorizontal,
+  RectangleVertical,
   Send,
   Smartphone,
   Sun,
@@ -111,10 +113,16 @@ import { QuoteAudioControl, useVisitRecordingPlayer } from './RecordingPlayback'
 import { VisitSummarySheet } from './VisitSummarySheet';
 import { TranscriptHistory } from './TranscriptHistory';
 import { PendingAnswerNotice } from './PendingAnswerNotice';
+import {
+  detectDeviceView,
+  useActiveRowInView,
+  useDeviceLayout,
+  type DeviceView,
+} from './useDeviceLayout';
 import './aphanFieldStudio.css';
+import './tabletLayout.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
-type DeviceView = 'handy' | 'tablet' | 'pc';
 
 type LocalCaptureItem = {
   id: string;
@@ -181,9 +189,8 @@ export function AphanFieldStudio({
   variant: StudioThemeVariant;
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
-  const [deviceView, setDeviceView] = useState<DeviceView>(() =>
-    window.innerWidth < 768 ? 'handy' : 'pc',
-  );
+  const [deviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
+  const deviceLayout = useDeviceLayout(deviceView);
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
   const [activeAppointment, setActiveAppointment] = useState<FieldAppointment>(DEFAULT_APPOINTMENT);
@@ -266,7 +273,7 @@ export function AphanFieldStudio({
       const nowMobile = window.innerWidth < 768;
       if (nowMobile !== wasMobile) {
         wasMobile = nowMobile;
-        setDeviceView(nowMobile ? 'handy' : 'pc');
+        setDeviceView(detectDeviceView());
         setMobileDrawerOpen(false);
       }
     };
@@ -1578,6 +1585,11 @@ export function AphanFieldStudio({
     [localCaptures],
   );
 
+  useActiveRowInView(
+    deviceLayout.layout !== null && screenView === 'visit',
+    `${selectedItem?.id}:${mobileDrawerOpen}:${deviceLayout.layout}`,
+  );
+
   function completeCurrentVisit() {
     voiceCopilot.stopListening();
     saveCurrentAppointmentSnapshot();
@@ -1598,7 +1610,13 @@ export function AphanFieldStudio({
   }
 
   return (
-    <div className={`ap-app ap-${variant}`} data-device={deviceView}>
+    <div
+      className={`ap-app ap-${variant}`}
+      data-device={deviceView}
+      data-layout={deviceLayout.layout ?? undefined}
+      data-framed={deviceLayout.framed ? '' : undefined}
+      data-screen={screenView}
+    >
       {/* Top Monochrome Design & Device Switcher */}
       <div className="ap-design-toolbar" role="region" aria-label="Ansicht und Farbmodus">
         <div className="ap-toolbar-brand">
@@ -1644,6 +1662,28 @@ export function AphanFieldStudio({
               <span>PC</span>
             </button>
           </div>
+          {deviceLayout.canSwitchOrientation && (
+            <div className="ap-segmented ap-orient-switch" role="group" aria-label="Ausrichtung">
+              <button
+                type="button"
+                data-orient-btn="landscape"
+                aria-pressed={deviceLayout.layout === 'landscape'}
+                onClick={() => deviceLayout.setOrientation('landscape')}
+              >
+                <RectangleHorizontal size={14} />
+                <span>Quer</span>
+              </button>
+              <button
+                type="button"
+                data-orient-btn="portrait"
+                aria-pressed={deviceLayout.layout === 'portrait'}
+                onClick={() => deviceLayout.setOrientation('portrait')}
+              >
+                <RectangleVertical size={14} />
+                <span>Hoch</span>
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
