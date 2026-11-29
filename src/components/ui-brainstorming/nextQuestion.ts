@@ -278,6 +278,28 @@ function buildGenericGermanQuestion(rawLabel: string): string {
  * - Labels that are already German questions stay untouched.
  * - Known Reonic labels/IDs map to concise German questions; generic fallback never produces "... prüfen".
  */
+const ENGLISH_LABEL_WORDS =
+  /\b(the|is|are|can|be|of|about|for|with|information|ownership|customer|desired|system|size|roof|pitch|tile|type|meter|cabinet|number|replacement|hot|water|offer|received|wishes|building|anything|else|noticeable|option|connection|date|birth|scaffolding|listed|heritage|management|thermal|dimensions|passage|neighbouring|outdoor|area)\b/i;
+
+/**
+ * Reonic's own checklists come in English ("Ownership", "Can scaffolding be put up?").
+ * In lists and cards those show as the German question; German labels stay as they are.
+ */
+export function getGermanDisplayLabel(item: Pick<BrainstormChecklistItem, 'id' | 'label'>): string {
+  const raw = item.label.replace(/\s+/g, ' ').trim();
+  if (!/^[\x00-\x7F]*$/.test(raw) || !ENGLISH_LABEL_WORDS.test(raw)) return item.label;
+  return (
+    KNOWN_QUESTION_BY_NORMALIZED_LABEL[raw.toLowerCase()] ??
+    KNOWN_QUESTION_BY_ID[item.id] ??
+    item.label
+  );
+}
+
+/** Plain yes/no values from English checklists read as Ja/Nein; anything else stays verbatim. */
+export function getGermanDisplayValue(value: string): string {
+  return ENGLISH_PROPOSAL_TRANSLATIONS[value.trim().toLowerCase()] ?? value;
+}
+
 export function formatConciseQuestion(item: BrainstormChecklistItem): string {
   if (item.status === 'conflict') {
     const sideA = cleanConflictValue(item.photoProposal);
