@@ -6,6 +6,7 @@ import {
   componentNameFromLabel,
   normalizeLiveFrameAnswer,
   tidyHint,
+  rotationFromUprightChoice,
   turnFromChoice,
   validateLiveFrameBody,
   type LiveFrameTarget,
@@ -669,4 +670,38 @@ test('rotation question: the picked quarter turn maps back through the shuffled 
   assert.equal(turnFromChoice([...order], 'D'), 90);
   assert.equal(turnFromChoice([...order], 'E'), null);
   assert.equal(turnFromChoice([...order], undefined), null);
+});
+
+test('photo decision does not repeat the reason of the title in the hint (F-99 runde 5)', () => {
+  const decision = evaluateCapturedPhotoDecision({
+    slotLabel: 'Typenschild',
+    localReport: {
+      status: 'good',
+      issues: [],
+      summary: '',
+      guidance: '',
+      metrics: { width: 1280, height: 960, brightness: 130, sharpness: 240, glareRatio: 0 },
+    },
+    liveResult: {
+      mode: 'live-gemini',
+      verdict: 'retry',
+      matchedItemId: 'nameplate',
+      component: 'Typenschild',
+      hint: 'Schief: Handy gerade halten, Bauteil aufrecht',
+      rejectReasons: ['tilted'],
+      latencyMs: 900,
+    },
+    isOffline: false,
+  });
+  assert.equal(decision.headline, 'Passt nicht · Schief');
+  assert.equal(decision.detail, 'Handy gerade halten, Bauteil aufrecht');
+});
+
+test('rotation from the upright choice: original upright only when its own turn is picked', () => {
+  const order = [90, 270, 0, 180] as const;
+  assert.equal(rotationFromUprightChoice([...order], 'C'), '0');
+  assert.equal(rotationFromUprightChoice([...order], 'A'), '90');
+  assert.equal(rotationFromUprightChoice([...order], 'B'), '90');
+  assert.equal(rotationFromUprightChoice([...order], 'D'), '180');
+  assert.equal(rotationFromUprightChoice([...order], 'X'), null);
 });
