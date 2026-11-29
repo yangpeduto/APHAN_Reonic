@@ -631,3 +631,184 @@ export function allChipsSeen(guide: Pick<CameraGuide, 'chips'>, seen: Iterable<s
   const set = new Set(seen);
   return guide.chips.length > 0 && guide.chips.every((c) => set.has(c.name));
 }
+
+/* ---------------------------------------------------------------------------------------
+   Assisted walk: every step of every point is its own live check target, so the camera
+   captures whatever part is in view, in any order. The pill only suggests the next step.
+   ------------------------------------------------------------------------------------- */
+
+/** One photo of the walk: a step of a checklist point. */
+export type WalkStep = {
+  /** `slotId#index`, also the live check target id. */
+  key: string;
+  slotId: string;
+  slotLabel: string;
+  index: number;
+  guide: CameraGuide;
+  /** The point asks for more than one photo. */
+  multi: boolean;
+};
+
+export function walkStepKey(slotId: string, index: number): string {
+  return `${slotId}#${index}`;
+}
+
+/** The hot-water tank step: only asked when the house has a tank. */
+export function isTankStep(guide: Pick<CameraGuide, 'shot'>): boolean {
+  return guide.shot === 'heating_storage';
+}
+
+/** Every step of the points, in the order given (the camera sorts points by walking order). */
+export function walkSteps(
+  points: { id: string; label: string }[],
+  context: CameraGuideContext = cameraGuideContext(points),
+): WalkStep[] {
+  return points.flatMap((point) => {
+    const guide = inferCameraGuideForItem(point, context);
+    const steps = guide.shots ?? [guide];
+    return steps.map((step, index) => ({
+      key: walkStepKey(point.id, index),
+      slotId: point.id,
+      slotLabel: point.label,
+      index,
+      guide: step,
+      multi: steps.length > 1,
+    }));
+  });
+}
+
+/** The live check target of one step. Chips only for the step the camera suggests. */
+export function walkTarget(step: WalkStep, focus: boolean) {
+  return {
+    id: step.key,
+    label: step.multi ? `${step.slotLabel} · ${step.guide.short}` : step.slotLabel,
+    requirement: step.guide.requirement,
+    ...(step.guide.shot ? { shot: step.guide.shot } : {}),
+    ...(focus ? { elements: liveFrameElements(step.guide) } : {}),
+  };
+}
+
+/**
+ * Whether the hot-water tank step belongs to the walk: the checklist answer decides when there
+ * is one ("Wie wird Warmwasser erzeugt?"), otherwise the camera must have seen the tank.
+ */
+export function tankStepWanted(hotWaterTank: boolean | null | undefined, seen: boolean): boolean {
+  if (hotWaterTank === true) return true;
+  if (hotWaterTank === false) return false;
+  return seen;
+}
+
+/** From the checklist answer on hot water: true (tank), false (no tank) or null (not answered). */
+export function hotWaterTankFromAnswer(value: string[] | undefined): boolean | null {
+  if (!value?.length) return null;
+  const text = value.join(' ').toLowerCase();
+  if (/speicher|boiler|tank|puffer/.test(text)) return true;
+  if (/durchlauf|kombitherme|kombi|elektrisch|wärmepumpe/.test(text)) return false;
+  return null;
+}
+
+type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
+
+function walkStore(): KeyValueStore | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+const WALK_DONE_PREFIX = 'aphan-camera-walk-done:';
+
+/** Steps captured in earlier camera sessions of a visit (`slotId#index`). */
+export function loadWalkDone(visitId: string | undefined, store = walkStore()): string[] {
+  if (!visitId || !store) return [];
+  try {
+    const parsed: unknown = JSON.parse(store.getItem(WALK_DONE_PREFIX + visitId) ?? '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((k): k is string => typeof k === 'string' && k.length <= 200).slice(0, 100)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWalkDone(visitId: string | undefined, keys: string[], store = walkStore()) {
+  if (!visitId || !store) return;
+  try {
+    store.setItem(WALK_DONE_PREFIX + visitId, JSON.stringify([...new Set(keys)].slice(0, 100)));
+  } catch {
+    // Storage full or blocked: the steps are still done for this session.
+  }
+}
+
+/**
+ * The step the camera suggests next: the first open step after `afterKey` in walking order
+ * (wrapping around), a required one before an optional one. Undefined when all are done.
+ */
+export function suggestWalkStep(
+  steps: WalkStep[],
+  isDone: (key: string) => boolean,
+  afterKey?: string,
+): WalkStep | undefined {
+  const start = afterKey ? steps.findIndex((s) => s.key === afterKey) + 1 : 0;
+  const ordered = [...steps.slice(start), ...steps.slice(0, start)];
+  const open = ordered.filter((s) => !isDone(s.key));
+  return open.find((s) => !s.guide.optional) ?? open[0];
+}
+
+/**
+ * A live answer only captures a step once two answers in a row saw it pass (or list it as also
+ * fulfilled): one stray frame never captures.
+ */
+export function confirmedWalkChecks(previous: string[], current: string[]): string[] {
+  return current.filter((key) => previous.includes(key));
+}
+
+const POINT_NAMES: Partial<Record<CameraPartKind, string>> = {
+  hak: 'Hausanschluss',
+  meter: 'Zählerschrank',
+  meter_reading: 'Zähler',
+  heating: 'Heizung',
+  nameplate: 'Typenschild',
+  roof: 'Dach',
+  roof_tile: 'Ziegel',
+  outdoor: 'Aufstellort',
+  indoor: 'Innengerät',
+  wall: 'Durchführung',
+};
+
+/** Part name for the pill and the step list ("Heizung"), one word where possible. */
+export function cameraPointName(item: { id: string; label: string }): string {
+  return POINT_NAMES[inferCameraPartKind(item)] ?? shortFromLabel(item.label);
+}
+
+/** One part of the walk with its steps, for the grouped step list. */
+export type WalkGroup = {
+  slotId: string;
+  name: string;
+  steps: WalkStep[];
+  done: number;
+  /** Every required step is done (optional ones never block). */
+  complete: boolean;
+};
+
+export function walkGroups(steps: WalkStep[], isDone: (key: string) => boolean): WalkGroup[] {
+  const groups: WalkGroup[] = [];
+  for (const step of steps) {
+    let group = groups.find((g) => g.slotId === step.slotId);
+    if (!group) {
+      group = {
+        slotId: step.slotId,
+        name: cameraPointName({ id: step.slotId, label: step.slotLabel }),
+        steps: [],
+        done: 0,
+        complete: true,
+      };
+      groups.push(group);
+    }
+    group.steps.push(step);
+    if (isDone(step.key)) group.done += 1;
+    else if (!step.guide.optional) group.complete = false;
+  }
+  return groups;
+}

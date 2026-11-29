@@ -16,7 +16,7 @@ export type LiveFrameTarget = {
   shot?: string;
 };
 
-export type LiveFrameMode = 'video-scan' | 'photo-verify';
+export type LiveFrameMode = 'video-scan' | 'photo-verify' | 'walk-confirm';
 
 export type LiveFrameRejectReason =
   | 'blurry'
@@ -40,6 +40,8 @@ export type LiveFrameResponse = {
   rejectReasons?: LiveFrameRejectReason[];
   /** The focus point's chips in request order, when the request named them. */
   elements?: { name: string; visible: boolean }[];
+  /** video-scan with "check": further targets the same frame fulfils (overview shows the tank). */
+  alsoCheckedIds?: string[];
   modelUsed?: string;
   latencyMs: number;
 };

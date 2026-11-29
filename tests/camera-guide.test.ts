@@ -10,6 +10,17 @@ import {
   allChipsSeen,
   cameraFailLine,
   cameraPassLine,
+  cameraPointName,
+  confirmedWalkChecks,
+  hotWaterTankFromAnswer,
+  isTankStep,
+  loadWalkDone,
+  saveWalkDone,
+  suggestWalkStep,
+  tankStepWanted,
+  walkGroups,
+  walkSteps,
+  walkTarget,
   cameraGuideContext,
   cameraRouteRank,
   cameraShotCount,
@@ -434,4 +445,120 @@ test('heating and meter shots: the AI check gets the same tolerance per step', (
     componentCriteria({ id: 'photos_heating_system', label: 'Heizung' }) ?? '',
     /Heizkessel oder Therme/,
   );
+});
+
+/* ---------------- Assisted walk (capture by what is seen, grouped steps) ---------------- */
+
+const WALK_POINTS = [
+  { id: 'photo_house_connection_box', label: 'Foto vom Hausanschlusskasten (HAK)' },
+  { id: 'photos_meter_cabinet', label: 'Fotos vom Zählerschrank' },
+  { id: 'photos_heating_system', label: 'Fotos der bestehenden Heizungsanlage' },
+  { id: 'photos_roof_surfaces', label: 'Fotos der Dachflächen' },
+];
+
+test('walk: every step is its own live target, chips only on the suggested one', () => {
+  const steps = walkSteps(WALK_POINTS);
+  assert.deepEqual(
+    steps.map((s) => s.key),
+    [
+      'photo_house_connection_box#0',
+      'photos_meter_cabinet#0',
+      'photos_meter_cabinet#1',
+      'photos_heating_system#0',
+      'photos_heating_system#1',
+      'photos_heating_system#2',
+      'photos_heating_system#3',
+      'photos_roof_surfaces#0',
+      'photos_roof_surfaces#1',
+    ],
+  );
+  const nameplate = steps.find((s) => s.key === 'photos_heating_system#1')!;
+  const target = walkTarget(nameplate, true);
+  assert.equal(target.shot, 'heating_nameplate');
+  assert.match(target.label, /Typenschild nah/);
+  assert.ok(target.elements?.length);
+  assert.equal(walkTarget(nameplate, false).elements, undefined);
+  // The server accepts the step ids and keeps the shot, so each step gets its own criteria.
+  const body = validateLiveFrameBody({
+    imageBase64: Buffer.alloc(96, 7).toString('base64'),
+    targets: steps.map((s) => walkTarget(s, false)),
+  });
+  assert.equal(body.targets.length, steps.length);
+  assert.match(componentCriteria(body.targets[4]) ?? '', /Typenschild/);
+});
+
+test('walk: the pill suggests the next open step, required before optional, steps that never show do not block', () => {
+  const steps = walkSteps(WALK_POINTS);
+  const done = new Set(['photo_house_connection_box#0', 'photos_meter_cabinet#0']);
+  const isDone = (k: string) => done.has(k);
+  assert.equal(suggestWalkStep(steps, isDone)?.key, 'photos_meter_cabinet#1');
+  // After the nameplate: storage and distribution are optional, the roof comes first.
+  assert.equal(
+    suggestWalkStep(steps, isDone, 'photos_heating_system#1')?.key,
+    'photos_roof_surfaces#0',
+  );
+  // Wraps around to an open step before the current one.
+  assert.equal(
+    suggestWalkStep(steps, isDone, 'photos_roof_surfaces#1')?.key,
+    'photos_meter_cabinet#1',
+  );
+  const allRequired = new Set(steps.filter((s) => !s.guide.optional).map((s) => s.key));
+  assert.equal(
+    suggestWalkStep(steps, (k) => allRequired.has(k))?.guide.short,
+    'Speicher',
+    'only optional steps left: they are suggested last',
+  );
+  assert.equal(
+    suggestWalkStep(steps, () => true),
+    undefined,
+  );
+});
+
+test('walk: one stray frame never captures, two answers in a row do', () => {
+  assert.deepEqual(confirmedWalkChecks([], ['a#0']), []);
+  assert.deepEqual(confirmedWalkChecks(['a#0'], ['a#0', 'b#2']), ['a#0']);
+  assert.deepEqual(confirmedWalkChecks(['b#2'], ['a#0']), []);
+});
+
+test('walk: the tank step only with a tank (checklist answer first, else seen by the camera)', () => {
+  const tank = walkSteps(WALK_POINTS).find((s) => isTankStep(s.guide));
+  assert.equal(tank?.guide.short, 'Speicher');
+  assert.equal(tankStepWanted(true, false), true);
+  assert.equal(tankStepWanted(false, true), false, 'the answer "no tank" wins over the image');
+  assert.equal(tankStepWanted(null, false), false);
+  assert.equal(tankStepWanted(null, true), true);
+  assert.equal(hotWaterTankFromAnswer(['Warmwasserspeicher']), true);
+  assert.equal(hotWaterTankFromAnswer(['Durchlauferhitzer']), false);
+  assert.equal(hotWaterTankFromAnswer(['Kombitherme']), false);
+  assert.equal(hotWaterTankFromAnswer([]), null);
+});
+
+test('walk: steps captured in an earlier camera session of the visit stay done, per visit', () => {
+  const data = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+  };
+  saveWalkDone('appt-weber', ['photos_heating_system#1', 'photos_heating_system#1'], store);
+  assert.deepEqual(loadWalkDone('appt-weber', store), ['photos_heating_system#1']);
+  assert.deepEqual(loadWalkDone('appt-berger', store), []);
+  assert.deepEqual(loadWalkDone(undefined, store), []);
+  data.set('aphan-camera-walk-done:broken', '{not json');
+  assert.deepEqual(loadWalkDone('broken', store), []);
+});
+
+test('walk: grouped by part, optional steps never block "part complete"', () => {
+  const steps = walkSteps(WALK_POINTS);
+  const done = new Set(['photos_heating_system#0', 'photos_heating_system#1']);
+  const groups = walkGroups(steps, (k) => done.has(k));
+  assert.deepEqual(
+    groups.map((g) => g.name),
+    ['Hausanschluss', 'Zählerschrank', 'Heizung', 'Dach'],
+  );
+  const heating = groups.find((g) => g.name === 'Heizung')!;
+  assert.equal(heating.steps.length, 4);
+  assert.equal(heating.done, 2);
+  assert.equal(heating.complete, true, 'Speicher and Verteiler are optional');
+  assert.equal(groups.find((g) => g.name === 'Dach')!.complete, false);
+  assert.equal(cameraPointName({ id: 'x', label: 'Fotos vom Zählerschrank' }), 'Zählerschrank');
 });
