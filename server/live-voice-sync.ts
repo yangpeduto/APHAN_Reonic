@@ -3,7 +3,8 @@ import type { InputTranscriptSegment, VoiceTranscriptionMode } from '../src/pipe
 import { verifyQuoteIsVerbatim } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
 import { generateGeminiJson } from './partners/gemini.ts';
-import { transcribeAudioBuffer } from './partners/gradium.ts';
+import { discardLiveSttStream, takeLiveSttStream } from './live-stt-stream.ts';
+import { transcribeAudioBuffer, transcribeWavViaGradiumStt } from './partners/gradium.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
 import { formatSeconds } from './reonic-loader.ts';
 import {
@@ -1590,6 +1591,8 @@ export async function processLiveVoiceTurn(params: {
   activeQuestion?: ActiveQuestionContext | null;
   /** Precomputed by the batch path, which already decoded the chunk audio. */
   acousticProfile?: AcousticVoiceProfile | null;
+  /** Audio of this turn already streamed during speech (`live-stt-stream.ts`); optional. */
+  sttStreamId?: string;
   /**
    * Two-phase mode: receives the deterministic result (`phase: 'early'`) right after speech-to-text,
    * BEFORE the LLM roundtrip, so clear answers tick off without waiting for Gemini. The returned
@@ -1611,11 +1614,19 @@ export async function processLiveVoiceTurn(params: {
     const audioBuffer = Buffer.from(params.audioBase64, 'base64');
     acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
     if (!transcript) {
-      const stt = await transcribeAudioBuffer({
-        audio: audioBuffer,
-        mimeType: params.mimeType,
-        language: 'de',
-      });
+      const streamId = params.sttStreamId;
+      const stt = await transcribeAudioBuffer(
+        { audio: audioBuffer, mimeType: params.mimeType, language: 'de' },
+        streamId && cfg.gradiumKey
+          ? {
+              // Words of the stream opened during speech; any mismatch falls back to one request.
+              gradiumStt: async (wav, opts) =>
+                (await takeLiveSttStream(streamId, params.visitId, wav)) ??
+                transcribeWavViaGradiumStt(wav, opts),
+            }
+          : undefined,
+      );
+      if (streamId) discardLiveSttStream(streamId);
       transcript = stt.text.trim();
       transcriptionMode = stt.mode;
     }

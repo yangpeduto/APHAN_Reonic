@@ -40,6 +40,11 @@ import {
   type InstantQuestionMatchResult,
   type RollingTranscriptEntry,
 } from './liveRollingTranscript.ts';
+import {
+  createLiveSttStreamer,
+  isLiveSttStreamingSwitchedOff,
+  type LiveSttStreamPost,
+} from './liveSttStreamer.ts';
 import { isSpokenRetractionOnly } from './spokenCorrection.ts';
 import { markVoiceTiming } from './voiceTiming.ts';
 
@@ -411,6 +416,22 @@ async function stitchPartsToWavBlob(blobs: Blob[]): Promise<Blob | null> {
   }
 }
 
+/** One piece of the speech-to-text stream; `false` = stream not usable (old server, busy, offline). */
+const postLiveSttPiece: LiveSttStreamPost = async (body) => {
+  try {
+    const res = await fetch('/api/voice-stt-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return false;
+    const out = (await res.json()) as { accepted?: boolean };
+    return out.accepted === true;
+  } catch {
+    return false;
+  }
+};
+
 function appendTrailingSilence(samples: Int16Array, padSamples = TAIL_PAD_SAMPLES): Int16Array {
   const padded = new Int16Array(samples.length + padSamples);
   padded.set(samples, 0);
@@ -556,6 +577,7 @@ export function useContinuousVoiceCopilot(params: {
     flushReadyPauseUtterance: (() => void) | null;
     speechRecognition: BrowserSpeechRecognitionInstance | null;
     speechRestartTimer: number;
+    cancelSttStream: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
@@ -572,6 +594,7 @@ export function useContinuousVoiceCopilot(params: {
     flushReadyPauseUtterance: null,
     speechRecognition: null,
     speechRestartTimer: 0,
+    cancelSttStream: null,
   });
 
   const getCurrentTimelineSec = useCallback((): number => {
@@ -919,6 +942,7 @@ export function useContinuousVoiceCopilot(params: {
       signal?: AbortSignal;
       /** Chunk id for the opt-in latency marks (`voiceTiming.ts`). */
       timingKey?: string;
+      sttStreamId?: string;
     }): Promise<LiveTurnServerResponse | null> => {
       const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
       const recentSegments =
@@ -953,6 +977,8 @@ export function useContinuousVoiceCopilot(params: {
           activeQuestion: activeQuestion ?? undefined,
           // Two-phase answer: deterministic ticks right after STT, LLM verification afterwards.
           stream: true,
+          // Speech-to-text already started during speech (server checks it is this exact audio).
+          ...(payload.sttStreamId ? { sttStreamId: payload.sttStreamId } : {}),
         }),
       });
 
@@ -1228,6 +1254,7 @@ export function useContinuousVoiceCopilot(params: {
               overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
               signal: abortCtrl.signal,
               timingKey: nextChunk.id,
+              sttStreamId: nextChunk.sttStreamId,
             });
             if (turnOut && !turnOut.skipped && turnOut.segment) {
               workingChecklist = paramsRef.current.getChecklistSnapshot();
@@ -1368,6 +1395,7 @@ export function useContinuousVoiceCopilot(params: {
       capturedVisitId: string,
       recordingMeta?: { partId: string | null; offsetInPartSec: number },
       timing?: { lastVoiceAtMs: number; sealedAtMs: number },
+      sttStreamId?: string,
     ) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
       const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
@@ -1387,6 +1415,7 @@ export function useContinuousVoiceCopilot(params: {
         recordingPartId: recordingMeta?.partId ?? undefined,
         offsetInPartSec: recordingMeta?.offsetInPartSec,
         recordingMode: paramsRef.current.getRecordingMode?.(capturedVisitId),
+        ...(sttStreamId ? { sttStreamId } : {}),
       };
 
       markVoiceTiming('seal', {
@@ -1394,6 +1423,7 @@ export function useContinuousVoiceCopilot(params: {
         lastVoiceAt: timing?.lastVoiceAtMs,
         sealedAt: timing?.sealedAtMs,
         audioMs: durationMs,
+        streamed: Boolean(sttStreamId),
       });
       await enqueueVoiceChunk(chunk);
       markVoiceTiming('enqueued', { chunkId: chunk.id });
@@ -1447,6 +1477,8 @@ export function useContinuousVoiceCopilot(params: {
       }
       res.flushCurrentUtterance = null;
       res.flushReadyPauseUtterance = null;
+      res.cancelSttStream?.();
+      res.cancelSttStream = null;
 
       if (res.rafId) {
         window.cancelAnimationFrame(res.rafId);
@@ -1804,6 +1836,16 @@ export function useContinuousVoiceCopilot(params: {
       let utterancePeakRms = 0;
       let utteranceMinRms = 1;
       let lastVoiceFrameAt = 0;
+      // Speech-to-text during speech: the same frames that go into the sealed WAV, in order.
+      const sttStreamer = createLiveSttStreamer({
+        visitId: sessionVisitId,
+        isEnabled: () =>
+          !paramsRef.current.isOffline &&
+          paramsRef.current.visitId === sessionVisitId &&
+          !isLiveSttStreamingSwitchedOff(),
+        post: postLiveSttPiece,
+      });
+      audioResourcesRef.current.cancelSttStream = () => sttStreamer.cancel();
 
       const pushToPreRoll = (pcm: Int16Array) => {
         for (let i = 0; i < pcm.length; i++) {
@@ -1824,6 +1866,7 @@ export function useContinuousVoiceCopilot(params: {
       };
 
       const resetUtteranceTracking = () => {
+        sttStreamer.cancel();
         activeChunks = [];
         activeSampleCount = 0;
         inSpeech = false;
@@ -1859,10 +1902,12 @@ export function useContinuousVoiceCopilot(params: {
         const capturedStart = speechStartSec;
         const capturedPartId = audioResourcesRef.current.activeRecordingPartId;
         const capturedOffsetInPart = Math.max(0, capturedStart - sessionStartOffsetSec);
+        const sttStreamId = sttStreamer.end();
 
         if (keepOverlapTail) {
           const tailLen = Math.min(merged.length, Math.round(TARGET_SAMPLE_RATE * 0.2));
           const tail = merged.slice(merged.length - tailLen);
+          sttStreamer.begin([tail]);
           activeChunks = [tail];
           activeSampleCount = tail.length;
           speechStartSec = getCurrentTimelineSec();
@@ -1879,6 +1924,7 @@ export function useContinuousVoiceCopilot(params: {
           sessionVisitId,
           { partId: capturedPartId, offsetInPartSec: capturedOffsetInPart },
           { lastVoiceAtMs: lastVoiceFrameAt, sealedAtMs: performance.now() },
+          sttStreamId,
         );
       };
 
@@ -1941,6 +1987,7 @@ export function useContinuousVoiceCopilot(params: {
               const preRoll = readOrderedPreRoll();
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
               activeSampleCount = preRoll.length + pcm16.length;
+              sttStreamer.begin(activeChunks);
               return;
             }
           } else {
@@ -1952,6 +1999,7 @@ export function useContinuousVoiceCopilot(params: {
 
         activeChunks.push(pcm16);
         activeSampleCount += pcm16.length;
+        sttStreamer.push(pcm16);
         utterancePeakRms = Math.max(utterancePeakRms, rms);
         utteranceMinRms = Math.min(utteranceMinRms, rms);
         const utteranceSec = activeSampleCount / TARGET_SAMPLE_RATE;

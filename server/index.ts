@@ -12,6 +12,7 @@ import {
   checkLiveFrame,
   validateLiveFrameBody,
 } from './live-frame-check.ts';
+import { appendLiveSttChunk } from './live-stt-stream.ts';
 import { processLiveVoiceTurn, processLiveVoiceTurnBatch } from './live-voice-sync.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
@@ -59,6 +60,7 @@ import {
   validateVoiceLiveBatchBody,
   validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
+  validateVoiceSttStreamBody,
   validateVoiceWarningBody,
 } from './security.ts';
 import {
@@ -401,6 +403,12 @@ export function createApiServer(): http.Server {
           console.warn(`[voice-live-turn] verification failed after early result: ${String(err)}`);
           res.end();
         }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/voice-stt-stream') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 128 * 1024);
+        sendJson(res, 200, appendLiveSttChunk(validateVoiceSttStreamBody(rawBody)));
         return;
       }
 

@@ -74,6 +74,8 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
   '/api/customer-request/upload': [20, 10 * 60_000],
   '/api/voice-note': [30, 10 * 60_000],
   '/api/voice-live-turn': [120, 10 * 60_000],
+  // ~3 pieces per second while someone speaks (live speech-to-text during speech)
+  '/api/voice-stt-stream': [4000, 10 * 60_000],
   '/api/voice-live-turn-batch': [60, 10 * 60_000],
   '/api/live-frame': [300, 10 * 60_000], // one still every ~2.5 s while the live check runs
   '/api/video-ingest': [10, 10 * 60_000],
@@ -383,6 +385,8 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   activeQuestion?: { itemId: string; label: string; question: string };
   /** Two-phase NDJSON answer (deterministic early line, then the LLM-verified line). */
   stream: boolean;
+  /** Optional: id of the speech-to-text stream opened during speech (`/api/voice-stt-stream`). */
+  sttStreamId?: string;
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
@@ -460,6 +464,42 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     recentSegments,
     activeQuestion,
     stream: body.stream === true,
+    sttStreamId: parseOptionalStreamId(body.sttStreamId),
+  };
+}
+
+const STREAM_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+function parseOptionalStreamId(raw: unknown): string | undefined {
+  return typeof raw === 'string' && STREAM_ID_RE.test(raw) ? raw : undefined;
+}
+
+/** `POST /api/voice-stt-stream`: one PCM piece (16 kHz mono 16 bit) of an utterance, or a cancel. */
+export function validateVoiceSttStreamBody(body: Record<string, unknown>): {
+  streamId: string;
+  visitId: string;
+  seq: number;
+  pcm?: Buffer;
+  cancel: boolean;
+} {
+  const streamId = parseOptionalStreamId(body.streamId);
+  if (!streamId) throw new InputError('streamId fehlt oder ist ungültig.');
+  const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
+  const seq = Number(body.seq ?? 0);
+  if (!Number.isInteger(seq) || seq < 0 || seq > 200) throw new InputError('seq ungültig.');
+  const cancel = body.cancel === true;
+  // 2 s of 16 kHz PCM at most per piece.
+  const pcmBase64 = shortString(body.pcmBase64, 90_000, 'pcmBase64');
+  if (!cancel && !pcmBase64) throw new InputError('pcmBase64 fehlt.');
+  if (pcmBase64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(pcmBase64)) {
+    throw new InputError('pcmBase64 ist kein Base64.');
+  }
+  return {
+    streamId,
+    visitId,
+    seq,
+    pcm: pcmBase64 ? Buffer.from(pcmBase64, 'base64') : undefined,
+    cancel,
   };
 }
 

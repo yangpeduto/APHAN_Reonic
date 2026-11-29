@@ -51,7 +51,11 @@ import {
   type LiveTurnServerResponse,
   type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
-import type { ActiveQuestionTarget, InstantQuestionMatchResult } from './liveRollingTranscript';
+import {
+  tryInstantMatchActiveQuestion,
+  type ActiveQuestionTarget,
+  type InstantQuestionMatchResult,
+} from './liveRollingTranscript';
 import {
   AppointmentsHome,
   DEFAULT_APPOINTMENT,
@@ -93,6 +97,7 @@ import {
   type SpokenTickUndoEntry,
 } from './spokenAnswerHold';
 import { shapeSpokenAnswerPatch } from './spokenAnswerShape.ts';
+import { isDateQuestionItem } from './spokenDate.ts';
 import { isSpokenRetractionOnly } from './spokenCorrection.ts';
 import { markVoiceTiming } from './voiceTiming.ts';
 import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
@@ -504,7 +509,8 @@ export function AphanFieldStudio({
     if (!target || target.humanEdited) return false;
     if (isSignatureItem(target) || isStrictPhotoOnlySlot(target)) return false;
     const isReAsked = askAgainItemIdRef.current === target.id;
-    if (target.status !== 'missing' && !isReAsked) return false;
+    // Open points only: an existing answer is replaced through the confirmation proposal.
+    if (target.status !== 'missing' && !isReAsked && target.value.length > 0) return false;
     const recentlyUndone = undoneVoiceTicksRef.current.get(target.id);
     if (recentlyUndone && Date.now() - recentlyUndone.atMs < 20_000) return false;
     const holdReason = decideSpokenAnswerHold(target, match, {
@@ -1172,6 +1178,41 @@ export function AphanFieldStudio({
     return appliedBadges;
   }
 
+  /**
+   * The displayed question asks for a date and the transcript names a complete one, but the
+   * server's early phase found no answer (e.g. the question was not heard as asked, or the
+   * card's question was only read, not spoken): tick it right away from the verbatim transcript,
+   * the same way the in-speech matcher does in Chrome. The LLM verification may still correct it.
+   */
+  function tickDisplayedDateFromTranscript(
+    targetVisitId: string,
+    turn: LiveTurnServerResponse,
+    phase: LiveTurnServerResponse['phase'],
+  ) {
+    if (phase === 'final' || !turn.segment || turn.skipped) return;
+    if (targetVisitId !== activeAppointmentIdRef.current) return;
+    const seg = turn.segment;
+    if (isSpokenRetractionOnly(seg.text)) return;
+    const target = computeInstantQuestionTarget();
+    if (
+      !target ||
+      !isDateQuestionItem({ id: target.id, label: `${target.label} ${target.questionText ?? ''}` })
+    )
+      return;
+    if (turn.patches.some((p) => p.itemId === target.id)) return;
+    const match = tryInstantMatchActiveQuestion({
+      rollingWindowText: seg.text,
+      latestSliceText: seg.text,
+      questionScopedText: seg.text,
+      startSeconds: seg.startSeconds,
+      activeQuestion: target,
+      speakerHint: seg.speakerLabel === 'Kunde' ? 'Kunde' : undefined,
+    });
+    if (!match || match.itemId !== target.id) return;
+    markVoiceTiming('transcript_date_match', { itemId: target.id, value: match.proposedValue });
+    applyInstantQuestionMatch(targetVisitId, match, seg.id);
+  }
+
   function buildVoiceChecklistSnapshot(): LiveVoiceChecklistSnapshot[] {
     return itemsRef.current.map((it) => {
       const photoEv = it.evidenceIds
@@ -1203,7 +1244,11 @@ export function AphanFieldStudio({
     getInstantQuestionTarget: computeInstantQuestionTarget,
     onInstantQuestionMatched: applyInstantQuestionMatch,
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
-    onTurnEvaluated: applyEvaluatedVoiceTurn,
+    onTurnEvaluated: (targetVisitId, turn, meta) => {
+      const labels = applyEvaluatedVoiceTurn(targetVisitId, turn, meta);
+      tickDisplayedDateFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
+      return labels;
+    },
     onSpokenRetraction: (targetVisitId) => {
       retractRecentSpokenTick(targetVisitId);
     },
@@ -1217,7 +1262,11 @@ export function AphanFieldStudio({
     if (!import.meta.env.DEV) return;
     const w = window as unknown as Record<string, unknown>;
     w.__aphanDev = {
-      askQuestion: (label: string): string | null => {
+      askQuestion: (
+        label: string,
+        status: 'missing' | 'needs_human' = 'missing',
+        natural = false,
+      ): string | null => {
         const needle = label.toLowerCase();
         const existing = itemsRef.current.find((i) => i.label.toLowerCase().includes(needle));
         const template = existing ?? itemsRef.current.find((i) => i.itemType === 'Freetext');
@@ -1227,7 +1276,7 @@ export function AphanFieldStudio({
           id: existing?.id ?? `dev-${Date.now()}`,
           label: existing?.label ?? label,
           itemType: 'Freetext',
-          status: 'missing',
+          status,
           value: [],
           shortValue: '',
           evidenceIds: [],
@@ -1241,10 +1290,29 @@ export function AphanFieldStudio({
         const next = existing
           ? itemsRef.current.map((i) => (i.id === existing.id ? fresh : i))
           : [fresh, ...itemsRef.current];
+        if (natural) {
+          for (let k = 0; k < next.length; k++) {
+            const o = next[k]!;
+            if (
+              o.id !== fresh.id &&
+              o.status !== 'filled' &&
+              o.itemType !== 'Image' &&
+              o.itemType !== 'Signature'
+            )
+              next[k] = {
+                ...o,
+                status: 'filled',
+                value: o.value.length ? o.value : ['Test'],
+                shortValue: o.shortValue || 'Test',
+              };
+          }
+        }
         itemsRef.current = next;
         setItems(next);
-        askAgainItemIdRef.current = fresh.id;
-        setAskAgainItemId(fresh.id);
+        if (!natural) {
+          askAgainItemIdRef.current = fresh.id;
+          setAskAgainItemId(fresh.id);
+        }
         return fresh.id;
       },
       items: () =>
