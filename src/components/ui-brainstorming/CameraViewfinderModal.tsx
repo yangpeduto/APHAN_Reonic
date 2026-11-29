@@ -542,7 +542,6 @@ export function CameraViewfinderModal({
 
   function goToShot(slotId: string, index: number) {
     bestFrameRef.current = null;
-    lastChecksRef.current = [];
     progressAtRef.current = performance.now();
     setShotBySlot((prev) => ({ ...prev, [slotId]: index }));
     selectSlot(slotId);
@@ -1094,7 +1093,7 @@ export function CameraViewfinderModal({
         }
         verifyCooldownRef.current.set(judge.key, performance.now() + VERIFY_COOLDOWN_MS);
         verifyCooldownRef.current.set(main.key, performance.now() + VERIFY_COOLDOWN_MS);
-        lastChecksRef.current = [];
+        lastChecksRef.current = lastChecksRef.current.filter((k) => !keys.includes(k));
         reasonAtRef.current = performance.now();
         setLive((s) =>
           s.kind === 'confirming'
@@ -1197,7 +1196,8 @@ export function CameraViewfinderModal({
     }
     const keys = steps.map((s) => s.key);
     rememberCapture(keys, blob);
-    lastChecksRef.current = [];
+    // Sightings of other steps stay: a part right after this one still needs only one more.
+    lastChecksRef.current = lastChecksRef.current.filter((k) => !keys.includes(k));
     lastMatchRef.current = null;
     const captured = steps[0];
     const focusDone = !focus || keys.includes(focus) || isStepKeyDone(focus);
@@ -1210,7 +1210,7 @@ export function CameraViewfinderModal({
     setConfirmKey((k) => k + 1);
     setGreenFlashKey((k) => k + 1);
     navigator.vibrate?.([30, 40, 30]);
-    holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
+    // The scan keeps going while the green check shows: the next part may already be in view.
     if (tourScene()) {
       tourCheckedRef.current += 1;
       tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
