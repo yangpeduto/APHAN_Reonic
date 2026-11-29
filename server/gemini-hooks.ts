@@ -222,7 +222,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
       }>({
         systemInstruction: [
           'Multimodal Site-Visit Vision Analyzer (PV, Heat Pump & Electrical). Return BOTH `triage` and `facts` in one compact JSON object.',
-          '1) `triage`: For EVERY photo P1..Pn, assign its best-matching primary SLOT code in `s` (normally 1 photo -> 1 primary slot; ONLY when one photo shows two different required components each completely and clearly, e.g. an open meter cabinet AND a closed HAK side by side, list both slot codes: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors", roof with visible solar thermal collectors -> "Photos of the roof surfaces" OR "Photos of the solar thermal system").',
+          '1) `triage`: For EVERY photo P1..Pn, assign its best-matching primary SLOT code in `s` (normally 1 photo -> 1 primary slot; ONLY when one photo shows two different required components each completely and clearly, e.g. an open meter cabinet AND a closed HAK side by side, list both slot codes and add `per`, one entry per slot with its own tight `box` around THAT component and its own `sum`, e.g. "per":[{"s":"SLOT3","box":[...],"sum":"Zählerschrank modern, ..."},{"s":"SLOT4","box":[...],"sum":"Hausanschlusskasten 63 A, ..."}]: south facade/lawn/conservatory -> "Scaffolding area", full roof overview -> "Photos of the roof surfaces", close-up of roof tiles -> "Photo of a roof tile", open meter cabinet -> "Photos of the meter cabinet", closed grey/black house service connection box / HAK -> "Photo of the service connection box", boiler/storage tank OR boiler nameplate -> "Photos of the current heating system", outdoor yard/driveway spot -> "Heat pump location outdoors", roof with visible solar thermal collectors -> "Photos of the roof surfaces" OR "Photos of the solar thermal system").',
           '   Set `ok=false` and add `"blurry"` or `"too_dark"` to `iss` ONLY when the photo is severely motion-blurred/defocused or pitch-dark/underexposed so details cannot be read! NOTE: a closed/sealed HAK (`closed_cover`) or a conservatory blocking scaffolding (`obstructed`) is STILL a sharp valid photo (`ok=true`!). Keep `s` populated even if `ok=false`. Optionally include a tight `box` `[ymin,xmin,ymax,xmax]` (0..1000) around the main technical component in that photo (for a heating photo: boiler and storage tank together) (omit `box` if the whole scene is a wide overview).',
           '2) `facts`: Extract ONLY visual facts proven in SHARP (`ok=true`) photos.',
           '   - MULTI-PHOTO CONTRADICTIONS: If two DIFFERENT sharp photos show CONFLICTING facts for the same question (e.g. main house roof has Frankfurt pan tiles in P1 while garage/annex roof has corrugated fibre-cement/asbestos sheets in P2; OR east facade is clear for scaffolding in P3 while south facade has a glass conservatory blocking scaffolding in P4; OR upstairs modern sub-panel in P5 vs. basement old Diazed wooden panel in P6), emit SEPARATE fact entries for EACH photo with its own `p` and `v` so Step 4 detects the Photo-vs-Photo conflict!',
@@ -257,6 +257,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         summary?: string;
         box?: unknown;
         box_2d?: unknown;
+        per?: unknown;
       }>(data, 'triage');
 
       const triage: PhotoTriageItem[] = photos.map((p, idx) => {
@@ -294,6 +295,19 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           modelOk && !localBlur && !localDark && !issues.has('blurry') && !issues.has('too_dark');
 
         const focusBox2d = qualityPassed ? sanitizeBox2d(found?.box ?? found?.box_2d) : undefined;
+        const slotBoxes: Record<string, BoundingBox2D> = {};
+        const slotSummaries: Record<string, string> = {};
+        if (qualityPassed && mappedSlots.length > 1 && Array.isArray(found?.per)) {
+          for (const entry of found.per as { s?: unknown; box?: unknown; sum?: unknown }[]) {
+            const slotId = slotAliasToReal.get(String(entry?.s ?? ''));
+            if (!slotId || !mappedSlots.includes(slotId)) continue;
+            const box = sanitizeBox2d(entry.box);
+            if (box) slotBoxes[slotId] = box;
+            if (typeof entry.sum === 'string' && entry.sum.trim()) {
+              slotSummaries[slotId] = cleanGermanModelText(entry.sum.trim());
+            }
+          }
+        }
 
         return {
           photoId: p.id,
@@ -305,6 +319,8 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
             String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
           ),
           ...(focusBox2d ? { focusBox2d } : {}),
+          ...(Object.keys(slotBoxes).length > 0 ? { slotBoxes } : {}),
+          ...(Object.keys(slotSummaries).length > 0 ? { slotSummaries } : {}),
         };
       });
 

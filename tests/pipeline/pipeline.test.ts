@@ -1228,3 +1228,52 @@ test('duplicate upload filenames map evidence by unique photoId and never displa
   assert.equal(mappedNoId.evidenceMap['ev-roof'].customImageUrl, undefined);
   assert.equal(mappedNoId.evidenceMap['ev-meter'].customImageUrl, undefined);
 });
+
+test('a combo photo of meter cabinet and HAK marks each component on its own point', async () => {
+  // Media lab F-80 (29.11.2026): the HAK point showed the box around the meter cabinet.
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-combo',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-combo',
+        fileName: 'kombi.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'),
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-combo',
+            fileName: 'kombi.jpg',
+            assignedSlotItemIds: ['photos_meter_cabinet', 'photo_house_connection_box'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Zählerschrank und Hausanschlusskasten',
+            focusBox2d: [100, 100, 900, 500],
+            slotBoxes: { photo_house_connection_box: [300, 600, 700, 900] },
+            slotSummaries: {
+              photo_house_connection_box: 'Hausanschlusskasten 63 A, Plombe intakt',
+            },
+          },
+        ],
+        facts: [],
+      }),
+    },
+  });
+
+  const boxOf = (itemId: string) => {
+    const item = res.items.find((i) => i.id === itemId);
+    const ev = res.evidence.find((e) => item?.evidenceIds.includes(e.id));
+    return { box: ev?.box_2d, label: ev?.label };
+  };
+  const hak = boxOf('photo_house_connection_box');
+  assert.deepEqual(hak.box, [300, 600, 700, 900]);
+  assert.match(hak.label ?? '', /Hausanschlusskasten 63 A/);
+  // The meter cabinet keeps the shared box.
+  assert.deepEqual(boxOf('photos_meter_cabinet').box, [100, 100, 900, 500]);
+});
