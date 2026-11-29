@@ -97,10 +97,9 @@
 
 /* A · Reonic-nah: warm paper, deep blue night, one confident blue, a little sun. */
 .ap-app[data-design='a'] {
-  --dd-font-display: ui-serif, 'New York', 'Iowan Old Style', 'Source Serif 4', Georgia, serif;
-  --dd-font-question: var(--dd-font-display);
+  /* Sascha 29.11.: no serif anywhere, one clean sans for titles and questions. */
   --dd-title-size: 34px;
-  --dd-title-weight: 600;
+  --dd-title-weight: 700;
   --dd-title-track: -0.018em;
   --dd-question-weight: 600;
   --dd-question-track: -0.012em;
@@ -114,7 +113,8 @@
   --dd-r-thumb: 12px;
 
   --dd-blue: #1f6beb;
-  --dd-sun: linear-gradient(90deg, #ffc94d, #ff9a1f);
+  /* Progress (zone bars, visit ring) in the brand blue family instead of yellow. */
+  --dd-sun: linear-gradient(90deg, #8fbaff, #3f86f6);
   --dd-accent: var(--dd-blue);
   --dd-accent-fg: #ffffff;
   --dd-ok: var(--dd-blue);
@@ -725,8 +725,8 @@
   inset: 0;
   border-radius: 50%;
   background: conic-gradient(
-    #ffc94d 0deg,
-    #ff8a1f calc(var(--dd-progress) * 360deg),
+    #8fbaff 0deg,
+    #3f86f6 calc(var(--dd-progress) * 360deg),
     var(--dd-ring-track) calc(var(--dd-progress) * 360deg)
   );
   -webkit-mask: radial-gradient(
