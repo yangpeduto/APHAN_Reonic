@@ -29,14 +29,14 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
 
 - [x] **UI-, Kamera-, Inkonsistenz- & Audit-Integration auf `team` gemergt (PR #16–#25, Stand `417a8f6`):** Studio-UI, Live-Pipeline, geführte Kamera, 4-Klassen-Inkonsistenz-Engine, Fresh-Clone-Eval, ClickHouse-Analytics & Transkript-Verlauf live integriert.
 - [ ] **UI- & Repo-Cleanup durch Sascha (UI-Zone):** 4 Mobile-Design-Fixes (Farbfotos ohne `grayscale`, kompakte Zonen-Checkliste nach `/api/analyze`, „Demo-Tests“-Dropdown auf 390 px, Simulations-Topbar auf echtem Mobile), `src/components/ui-brainstorming/` aufräumen, `docs/DEMO.md` auf Studio-UI aktualisieren.
-- [ ] **Alte gemergte Feature-Branches aufräumen** (auf GitHub löschen, sodass nur `team` bleibt).
+- [x] **Alte gemergte Feature-Branches aufgeräumt** (38 gemergte Remote-Branches am 29.11. gelöscht; verbleibend: `team`, offener PR #26 `ui/hide-consent-line-when-agreed`, `orga/auto-merge-30min`).
 - [x] **Secrets-Prüfung über die gesamte Git-Historie (`417a8f6`, 28.11.2026):** 0 `.env`/`reonic-challenge`/`.zip`/`.pem`/`.key`-Dateien in der Historie, 0 API-Key-Treffer, 0 `VITE_*_KEY`-Secrets im Code, `npm audit --omit=dev` = 0 Vulnerabilities. _(Vor Public-Switch am So kurz wiederholen.)_
 - [ ] **Repo auf öffentlich stellen:**
   ```sh
   gh repo edit yangpeduto/APHAN_Reonic --visibility public --accept-visibility-change-consequences
   ```
 - [ ] **Aikido-Scan (`https://app.aikido.dev`):** Vor dem Public-Switch erledigt (Repo `0/0/0/0` auf `a875862`). Nach dem Public-Switch erneut „Start Scan“, `0/0/0/0` bestätigen, Screenshot der Repo-Ansicht speichern und im `README.md` einbinden.
-- [ ] **Finales `README.md`:** Demo-Video-Link, finale UI-Screenshots/GIF und Aikido-Report-Screenshot einsetzen.
+- [ ] **Finales `README.md`:** Live-Studio-Screenshots (`docs/screenshots/tc04-conflict-side-by-side.png`, `tc03-evidence-and-risk-radar.png`) eingebunden; offen: finaler Demo-Video-Link & Aikido-Report-Screenshot nach Public-Switch.
 - [ ] **2-Minuten-Abgabevideo (≤ 2:00 Min.):** Gemeinsame Endfassung aus Yangs + Saschas Demo-Entwürfen schneiden, Link ohne Anmeldung im Inkognito-Fenster abspielbar.
 - [x] **Kurzes Pitch-Deck (`CONTEXT.md` §11):** Entwurf [`docs/pitch/PITCH-DECK.md`](pitch/PITCH-DECK.md) erstellt (8 Folien, Englisch, nur primärquellen-geprüfte Zahlen) — vor Bühne finale Screenshots & Video-Link einsetzen.
 - [ ] **Einreichung auf `hackathons.techeurope.io` (nur Team-Captain reicht 1 Formular ein):**

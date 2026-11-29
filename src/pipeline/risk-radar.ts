@@ -250,7 +250,7 @@ export async function buildEuroRiskRadar(params: {
       category: 'meter_cabinet',
       title: 'Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Holztafel)',
       explanation:
-        'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen (Orientierungsspanne auf Basis VZ RLP 2026: Median 2.966 € aus 160 WP-Angeboten; pro Betrieb konfigurierbar).',
+        'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen (Orientierungsspanne auf Basis VZ RLP 2026: Median 2.966 € aus 34 ausgewiesenen von 160 WP-Angeboten; pro Betrieb konfigurierbar).',
       costMinEur: 2500,
       costMaxEur: 4500,
       costBasis: 'vz-rlp-2026-median',
