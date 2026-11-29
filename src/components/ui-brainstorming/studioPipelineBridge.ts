@@ -609,7 +609,7 @@ export function adaptPipelineResultForUi(
     risks,
     sourceLabel:
       options?.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Live · Deterministisch'),
+      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Demo · Regel-Fallback'),
     mode: result.mode,
     isSnapshot: Boolean(options?.isSnapshot),
   };
@@ -617,6 +617,10 @@ export function adaptPipelineResultForUi(
 
 export async function checkBackendHealth(): Promise<{
   connected: boolean;
+  /** Gemini key configured on the server (otherwise analyses use the rule-based fallback). */
+  aiConfigured?: boolean;
+  /** An authenticated API session exists (public demo: false without the access code). */
+  sessionOk?: boolean;
   partners?: Record<string, boolean>;
   cases?: ServerTestCaseSummary[];
 }> {
@@ -624,8 +628,18 @@ export async function checkBackendHealth(): Promise<{
     const res = await fetch('/api/health');
     if (!res.ok) return { connected: false };
     const health = (await res.json()) as { ok?: boolean; partners?: Record<string, boolean> };
-    const cases = await fetchTestCasesViaServer().catch(() => []);
-    return { connected: Boolean(health.ok), partners: health.partners, cases };
+    let sessionOk = true;
+    const cases = await fetchTestCasesViaServer().catch(() => {
+      sessionOk = false;
+      return [];
+    });
+    return {
+      connected: Boolean(health.ok),
+      aiConfigured: health.partners?.gemini === true,
+      sessionOk,
+      partners: health.partners,
+      cases,
+    };
   } catch {
     return { connected: false };
   }
@@ -643,7 +657,9 @@ export async function loadPipelineCaseForUi(params: {
       note: params.note,
       useCache: true,
     });
-    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Live (Fallback)';
+    // Only a real Gemini run is "Live". Without a key (or when Gemini failed) the server answers
+    // with the rule-based fallback, which must be labelled as a demo, never as live AI.
+    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Demo (ohne KI)';
     return adaptPipelineResultForUi(result, {
       testCaseId: params.testCaseId,
       currentItems: params.currentItems,

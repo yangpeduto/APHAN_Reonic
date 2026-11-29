@@ -214,6 +214,8 @@ export function AphanFieldStudio({
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
   const [visitStateVersion, setVisitStateVersion] = useState<number>(0);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  // Honest home badge: "Pipeline bereit" only when the server has a Gemini key.
+  const [backendReadiness, setBackendReadiness] = useState<'ready' | 'no-ai'>('ready');
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
 
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
@@ -283,6 +285,7 @@ export function AphanFieldStudio({
     void checkBackendHealth().then((info) => {
       // /api/health answers without a session; a missing access code still means no live API.
       setBackendConnected(info.connected && !isAccessCodeRequired());
+      setBackendReadiness(info.aiConfigured === false ? 'no-ai' : 'ready');
     });
   }, []);
 
@@ -1735,7 +1738,9 @@ export function AphanFieldStudio({
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
   const homeBadgeLabel = backendConnected
-    ? 'Pipeline bereit'
+    ? backendReadiness === 'no-ai'
+      ? 'Demo-Modus · ohne KI'
+      : 'Pipeline bereit'
     : isAccessCodeRequired()
       ? 'Zugangscode fehlt'
       : 'Offline-Snapshots';
