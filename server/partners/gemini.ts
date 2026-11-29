@@ -47,6 +47,11 @@ export async function generateGeminiJson<T>(params: {
   useCache?: boolean;
   /** Overrides the configured model order (e.g. a small model for speech-to-text). */
   models?: string[];
+  /**
+   * Tries per model before the next one (default 2). Live calls use 1: an answer that comes
+   * after the person moved on is worth nothing, the next model is the better retry.
+   */
+  attemptsPerModel?: number;
 }): Promise<{ data: T; modelUsed: string; cached?: boolean }> {
   const cfg = getServerConfig();
   if (!cfg.geminiKey) {
@@ -110,7 +115,8 @@ export async function generateGeminiJson<T>(params: {
       ...(params.responseJsonSchema ? { responseJsonSchema: params.responseJsonSchema } : {}),
     };
 
-    for (let retry = 0; retry < 2; retry++) {
+    const attempts = Math.max(1, Math.min(2, params.attemptsPerModel ?? 2));
+    for (let retry = 0; retry < attempts; retry++) {
       try {
         let res = await fetch(url, {
           method: 'POST',
@@ -193,7 +199,10 @@ export async function generateGeminiJson<T>(params: {
           }
         }
 
-        if ((res.status === 429 || res.status === 502 || res.status === 503) && retry === 0) {
+        if (
+          (res.status === 429 || res.status === 502 || res.status === 503) &&
+          retry + 1 < attempts
+        ) {
           await sleep(600);
           continue;
         }
@@ -220,7 +229,7 @@ export async function generateGeminiJson<T>(params: {
         return { data: parsed, modelUsed: model };
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e));
-        if (retry === 0) {
+        if (retry + 1 < attempts) {
           await sleep(400);
           continue;
         }
