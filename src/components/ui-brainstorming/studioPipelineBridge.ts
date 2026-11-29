@@ -24,6 +24,12 @@ import type {
 } from './brainstormingData.ts';
 import { UI_TO_SCHEMA_ID_ALIASES } from './checklistSyncMerge.ts';
 import {
+  derivePhotoItemValueFromEvaluation,
+  formatVideoClock,
+  formatVideoTimestampLabel,
+} from './photoVideoHelpers.ts';
+import {
+  isRawImageFilename,
   sanitizeUiPipelineNote,
   sanitizeUiRiskExplanation,
   sanitizeUiRiskTitle,
@@ -326,7 +332,9 @@ export function adaptPipelineResultForUi(
   result: SiteVisitPipelineResult,
   options?: {
     testCaseId?: string;
+    localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
+    videoFrameSeconds?: Record<string, number>;
     currentItems?: BrainstormChecklistItem[];
     sourceLabel?: string;
     isSnapshot?: boolean;
@@ -334,10 +342,12 @@ export function adaptPipelineResultForUi(
 ): MappedUiPipelineState {
   const studio = mapPipelineResultToStudioView(result, {
     testCaseId: options?.testCaseId,
+    localPhotoUrlsByPhotoId: options?.localPhotoUrlsByPhotoId,
     localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
   });
 
   const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
+  const rawEvById = new Map(result.evidence.map((ev) => [ev.id, ev]));
   const currentList = options?.currentItems ?? [];
 
   const items: BrainstormChecklistItem[] = studio.items.map((it) => {
@@ -361,10 +371,19 @@ export function adaptPipelineResultForUi(
       };
     }
 
+    const shouldResolvePhotoValue =
+      (itemType === 'Image' || (it.value.length > 0 && it.value.every(isRawImageFilename))) &&
+      (it.status === 'filled' || it.status === 'needs_human');
+    const resolvedPhotoValue = shouldResolvePhotoValue
+      ? derivePhotoItemValueFromEvaluation(rawItem, it.value, result)
+      : null;
+
     const shortValue =
       itemType === 'Signature' && it.status !== 'filled'
         ? 'Unterschrift manuell erforderlich'
-        : it.shortValue;
+        : resolvedPhotoValue
+          ? resolvedPhotoValue.shortValue
+          : it.shortValue;
 
     return {
       id: it.id,
@@ -373,7 +392,7 @@ export function adaptPipelineResultForUi(
       itemType,
       label: it.label,
       shortValue,
-      value: it.value,
+      value: resolvedPhotoValue ? resolvedPhotoValue.value : it.value,
       status: it.status,
       evidenceIds: it.evidenceIds,
       photoProposal: it.photoProposal,
@@ -386,17 +405,25 @@ export function adaptPipelineResultForUi(
 
   const evidenceMap: Record<string, BrainstormEvidence> = {};
   for (const [key, ev] of Object.entries(studio.evidenceMap)) {
+    const rawEv = rawEvById.get(ev.id);
+    const videoSeconds =
+      ev.type === 'photo'
+        ? ((ev.photoId ? options?.videoFrameSeconds?.[ev.photoId] : undefined) ??
+          (rawEv?.file ? options?.videoFrameSeconds?.[rawEv.file] : undefined))
+        : undefined;
+    const hasVideoTimestamp = typeof videoSeconds === 'number' && Number.isFinite(videoSeconds);
+
     evidenceMap[key] = {
       id: ev.id,
       type: ev.type,
       title: ev.title,
-      slotLabel: ev.slotLabel,
+      slotLabel: hasVideoTimestamp ? formatVideoTimestampLabel(videoSeconds) : ev.slotLabel,
       customImageUrl: ev.customImageUrl,
       illustrationKind: ev.illustrationKind,
       box_2d: ev.box_2d,
       boxLabel: ev.boxLabel,
       boxTone: ev.boxTone,
-      timestamp: ev.timestamp,
+      timestamp: hasVideoTimestamp ? formatVideoClock(videoSeconds) : ev.timestamp,
       speaker: ev.speaker,
       excerpt: ev.excerpt,
       highlightPhrase: ev.highlightPhrase,
@@ -489,7 +516,9 @@ export async function loadPipelineCaseForUi(params: {
 
 export async function analyzeUploadedPayloadsForUi(params: {
   photos: InputPhoto[];
+  localUrlsByPhotoId?: Record<string, string>;
   localUrlsByFileName: Record<string, string>;
+  videoFrameSeconds?: Record<string, number>;
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
   testCaseId?: string;
@@ -516,7 +545,9 @@ export async function analyzeUploadedPayloadsForUi(params: {
   const result = (await res.json()) as SiteVisitPipelineResult;
   return adaptPipelineResultForUi(result, {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
+    localPhotoUrlsByPhotoId: params.localUrlsByPhotoId,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
+    videoFrameSeconds: params.videoFrameSeconds,
     currentItems: params.currentItems,
     sourceLabel:
       params.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),

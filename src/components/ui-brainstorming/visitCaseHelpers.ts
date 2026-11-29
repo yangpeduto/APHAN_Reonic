@@ -148,30 +148,54 @@ export function getSignatureCopy(item: Pick<BrainstormChecklistItem, 'id' | 'lab
   };
 }
 
+export const MANUAL_KEPT_PHOTO_SUBTITLE = 'Foto · manuell übernommen';
+export const VIDEO_ANALYZING_SUBTITLE = 'Video wird ausgewertet';
+
+const ENGLISH_IMAGE_SLOT_LABELS: Record<string, string> = {
+  'scaffolding area': 'Gerüststellfläche',
+  'photos of the roof surfaces': 'Dachflächen',
+  'photo of a roof tile': 'Dachziegel',
+  'photos of the meter cabinet': 'Zählerschrank',
+  'photos of the solar thermal system': 'Solarthermie-Anlage',
+  'photos of the current heating system': 'Heizung & Warmwasserspeicher',
+  "location of the new heat pump's indoor unit": 'Aufstellort Inneneinheit',
+  'wall penetration, inside': 'Wanddurchführung innen',
+  'heat pump location outdoors': 'Aufstellort Wärmepumpe',
+  'wall penetration, outside': 'Wanddurchführung außen',
+  'photo of meter 1.8.0 (readable meter number and reading)': 'Zählerstand 1.8.0 (Bezug)',
+  'photo of meter 2.8.0 (readable meter number and reading)': 'Zählerstand 2.8.0 (Einspeisung)',
+  'photo of the service connection box': 'Hausanschlusskasten',
+  'photo or file of the power of attorney': 'Vollmacht',
+};
+
 /**
  * Display labels for a whole checklist. Reonic's checklists ask for one signature per protocol
  * part (e.g. four consultant signatures), so repeated signature titles get "1 von 4".
  */
 export function buildItemDisplayLabels(items: BrainstormChecklistItem[]): Map<string, string> {
   const labels = new Map<string, string>();
-  const signatureGroups = new Map<string, string[]>();
+  const repeatedGroups = new Map<string, string[]>();
   for (const item of items) {
     const label = getItemDisplayLabel(item);
     labels.set(item.id, label);
-    if (isSignatureItem(item)) {
-      signatureGroups.set(label, [...(signatureGroups.get(label) ?? []), item.id]);
+    if (isSignatureItem(item) || isPhotoChecklistItem(item)) {
+      repeatedGroups.set(label, [...(repeatedGroups.get(label) ?? []), item.id]);
     }
   }
-  for (const [label, ids] of signatureGroups) {
+  for (const [label, ids] of repeatedGroups) {
     if (ids.length < 2) continue;
     ids.forEach((id, index) => labels.set(id, `${label} · ${index + 1} von ${ids.length}`));
   }
   return labels;
 }
 
-/** Label shown in lists and cards: signatures get their German who-signs title. */
+/** Label shown in lists and cards: signatures and English photo slots get crisp German titles. */
 export function getItemDisplayLabel(item: BrainstormChecklistItem): string {
-  return isSignatureItem(item) ? getSignatureCopy(item).title : getGermanDisplayLabel(item);
+  if (isSignatureItem(item)) return getSignatureCopy(item).title;
+  const normalized = item.label.replace(/\s+/g, ' ').trim().toLowerCase();
+  const mappedPhotoLabel = ENGLISH_IMAGE_SLOT_LABELS[normalized];
+  if (mappedPhotoLabel) return mappedPhotoLabel;
+  return getGermanDisplayLabel(item);
 }
 
 export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
@@ -192,21 +216,32 @@ export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
   );
 }
 
-function isRawImageFilename(val: string): boolean {
+function isSingleRawFilenameToken(val: string): boolean {
   const trimmed = val.trim();
-  if (!trimmed || trimmed.includes(' ')) return false;
-  return /\.(jpe?g|png|webp|heic)$/i.test(trimmed) || /^\d{2}_[a-z0-9_]+…$/i.test(trimmed);
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  return (
+    /\.(?:jpe?g|png|webp|heic|mp4|mov|webm)$/i.test(trimmed) ||
+    /^(?:\d{2}_|upload-\d+-|live-|demo-|kept-|rundgang-|video-)[a-z0-9_.-]+…$/i.test(trimmed)
+  );
+}
+
+export function isRawImageFilename(val: string): boolean {
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (isSingleRawFilenameToken(trimmed)) return true;
+  const parts = trimmed
+    .split(/\s*(?:,|·)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return parts.length > 1 && parts.every(isSingleRawFilenameToken);
 }
 
 function formatPhotoValueFallback(item: BrainstormChecklistItem, rawVal: string): string {
-  if (item.value.length > 1 && item.value.every(isRawImageFilename)) {
-    return `${item.value.length} Fotos vorhanden · öffnen`;
-  }
   if (
-    (item.value.length === 1 && isRawImageFilename(item.value[0])) ||
+    (item.value.length > 0 && item.value.every(isRawImageFilename)) ||
     isRawImageFilename(rawVal)
   ) {
-    return 'Foto vorhanden · öffnen';
+    return 'Foto vorhanden';
   }
   return rawVal;
 }
@@ -215,6 +250,7 @@ export function getChecklistRowSubtitle(
   item: BrainstormChecklistItem,
   risk?: BrainstormRisk,
   pendingAnswer?: { answer: string; holdReason?: string },
+  options?: { videoAnalyzing?: boolean },
 ): string {
   if (pendingAnswer) {
     if (pendingAnswer.holdReason === 'implausible') {
@@ -241,13 +277,23 @@ export function getChecklistRowSubtitle(
       : 'Widerspruch · Foto vs. Gespräch';
   }
   if (item.status === 'missing') {
+    if (options?.videoAnalyzing && isPhotoChecklistItem(item)) {
+      return VIDEO_ANALYZING_SUBTITLE;
+    }
     const base = isPhotoChecklistItem(item) ? 'Foto fehlt' : 'Angabe fehlt';
     return hasCostRisk && risk
       ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
       : base;
   }
-  const rawVal = getGermanDisplayValue(item.shortValue || item.value.join(', '));
-  const cleanVal = formatPhotoValueFallback(item, rawVal);
+  if (item.humanEdited && item.shortValue === MANUAL_KEPT_PHOTO_SUBTITLE) {
+    return hasCostRisk && risk
+      ? `${MANUAL_KEPT_PHOTO_SUBTITLE} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
+      : MANUAL_KEPT_PHOTO_SUBTITLE;
+  }
+  const rawVal = getGermanDisplayValue(item.shortValue || item.value.join(', '))
+    .replace(/(\d)\s*[–—]\s*(\d)/g, '$1 bis $2')
+    .replace(/\s+[—–]\s+|—|–/g, ' · ');
+  const cleanVal = normalizeGermanAsciiUmlauts(formatPhotoValueFallback(item, rawVal));
   if (item.status === 'needs_human') {
     return hasCostRisk && risk
       ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · prüfen`
@@ -274,6 +320,13 @@ export function getDetailStatusEyebrow(
   }
   if (item.status === 'conflict') return 'Widerspruch';
   if (isSignatureItem(item) && item.status !== 'filled') return 'Unterschrift';
+  if (
+    item.status === 'needs_human' &&
+    item.humanEdited &&
+    item.shortValue === MANUAL_KEPT_PHOTO_SUBTITLE
+  ) {
+    return MANUAL_KEPT_PHOTO_SUBTITLE;
+  }
   if (item.status === 'needs_human') return 'Fachprüfung';
   if (item.status === 'missing' && item.pendingAudioEvidenceState === 'pending') {
     return 'Im Gespräch geklärt · Beleg folgt';
@@ -582,6 +635,8 @@ function inferPhotoQualityHint(raw: string): 'dark' | 'blur' | 'both' {
 
 function normalizeGermanAsciiUmlauts(text: string): string {
   return text
+    .replace(/\b([Ff])uer\b/g, (_, c: string) => (c === 'F' ? 'Für' : 'für'))
+    .replace(/([Gg])eraet/g, '$1erät')
     .replace(/([Ff])laeche/g, '$1läche')
     .replace(/([Zz])aehler/g, '$1ähler')
     .replace(/([Ww])aerme/g, '$1ärme')
@@ -594,8 +649,9 @@ function normalizeGermanAsciiUmlauts(text: string): string {
 
 function stripRawFileNames(text: string): string {
   return text
-    .replace(/\s*\([^()]*\.(?:jpe?g|png|webp|heic)\)/gi, '')
-    .replace(/\b\d{2}_[a-z0-9_.-]+\.(?:jpe?g|png|webp|heic)\b/gi, 'Foto')
+    .replace(/\s*\([^()]*\.(?:jpe?g|png|webp|heic|mp4|mov|webm)\)/gi, '')
+    .replace(/\b[a-z0-9_.-]+\.(?:jpe?g|png|webp|heic|mp4|mov|webm)\b/gi, 'Foto')
+    .replace(/\s+[—–]\s+|—/g, ' · ')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -658,34 +714,66 @@ export function sanitizeUiRiskExplanation(explanation: string): string {
 
 export function localizePhotoObservation(raw?: string): string | undefined {
   if (!raw) return undefined;
-  const cleaned = raw.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
-  if (!cleaned) return undefined;
-  const lower = cleaned.toLowerCase();
+  const withoutPrefix = raw
+    .replace(/^Ganzes Bild\s*·\s*/i, '')
+    .replace(/^[a-z0-9_.-]+\.(?:jpe?g|png|webp|heic|mp4|mov|webm)\s*(?:[—–:]|·)\s*/i, '')
+    .trim();
+  if (!withoutPrefix) return undefined;
+  if (isRawImageFilename(withoutPrefix)) {
+    return 'Originalaufnahme';
+  }
+  const lower = withoutPrefix.toLowerCase();
+  if (
+    /^foto im slot zugeordnet\b/i.test(withoutPrefix) ||
+    /^aufnahme\s+[a-z0-9_.-]+$/i.test(withoutPrefix)
+  ) {
+    return 'Foto vorhanden';
+  }
   if (
     lower.includes('qualitätsprüfung fehlgeschlagen') ||
     lower.includes('nicht lesbar') ||
     lower.includes('zu unscharf zum ablesen') ||
     /\((?:blurry|too_dark|closed_cover|obstructed)/.test(lower)
   ) {
-    const kind = inferPhotoQualityHint(cleaned);
+    const kind = inferPhotoQualityHint(withoutPrefix);
     if (kind === 'dark') return 'Foto zu dunkel · bitte neu aufnehmen';
     if (kind === 'blur') return 'Foto unscharf · bitte neu aufnehmen';
     return 'Foto unscharf oder zu dunkel · bitte neu aufnehmen';
   }
-  if (isRawImageFilename(cleaned)) {
-    return 'Originalaufnahme';
-  }
   if (lower.includes('heat pump base') && lower.includes('narrow')) {
     return 'Aufstellort im engen Durchgang zum Nachbarn (< 5 m)';
   }
-  if (lower.includes('heat pump') && lower.includes('outdoor')) {
+  if (
+    (lower.includes('heat pump') && lower.includes('outdoor')) ||
+    (lower.includes('outdoor') && lower.includes('gravel')) ||
+    (lower.includes('pathway') && lower.includes('neighbour'))
+  ) {
     return 'Geplanter Aufstellort im Außenbereich';
   }
-  if (lower.includes('storage tank') || (lower.includes('boiler') && lower.includes('tank'))) {
+  if (lower.includes('oil boiler')) {
+    return 'Ölkessel mit Warmwasserspeicher';
+  }
+  if (lower.includes('gas boiler') && (lower.includes('tank') || lower.includes('cylinder'))) {
+    return 'Gastherme mit Warmwasserspeicher';
+  }
+  if (
+    lower.includes('storage tank') ||
+    lower.includes('storage cylinder') ||
+    (lower.includes('boiler') && lower.includes('tank'))
+  ) {
     return 'Heizkessel mit Warmwasserspeicher';
+  }
+  if (lower.includes('nameplate') && lower.includes('vitodens 200')) {
+    return 'Typenschild · Viessmann Vitodens 200';
   }
   if (lower.includes('nameplate')) {
     return 'Typenschild Wärmeerzeuger';
+  }
+  if ((lower.includes('service connection') || lower.includes('hak')) && lower.includes('35a')) {
+    return 'Hausanschlusskasten · 3x 35 A';
+  }
+  if ((lower.includes('service connection') || lower.includes('hak')) && /63\s*a/.test(lower)) {
+    return 'Hausanschlusskasten · 63 A';
   }
   if (lower.includes('service connection') || lower.includes('sealed hak')) {
     return 'Hausanschlusskasten (verplombt)';
@@ -693,19 +781,48 @@ export function localizePhotoObservation(raw?: string): string | undefined {
   if (lower.includes('diazed') || lower.includes('old meter')) {
     return 'Zählerschrank (Schraubsicherungen)';
   }
+  if (lower.includes('ehz') && lower.includes('meter')) {
+    return 'Moderner Zählerschrank (eHZ)';
+  }
   if (lower.includes('meter cabinet')) {
     return 'Zählerschrank-Übersicht';
   }
   if (lower.includes('corrugated') || lower.includes('asbestos')) {
     return 'Wellplatten auf Nebendach (Prüfung)';
   }
-  if (lower.includes('roof tile') || lower.includes('frankfurt') || lower.includes('pantile')) {
+  if (
+    lower.includes('flat tile') ||
+    lower.includes('flat clay') ||
+    lower.includes('flat roof tile')
+  ) {
+    return 'Flachziegel';
+  }
+  if (lower.includes('pantile')) {
+    return 'Ton-Hohlpfannen';
+  }
+  if (lower.includes('beaver') || lower.includes('biberschwanz')) {
+    return 'Biberschwanzziegel';
+  }
+  if (lower.includes('frankfurt')) {
+    return 'Frankfurter Pfanne';
+  }
+  if (
+    lower.includes('roof tile') ||
+    lower.includes('pitched roof') ||
+    lower.includes('roof surface')
+  ) {
     return 'Dacheindeckung / Ziegelprofil';
   }
   if (lower.includes('scaffolding')) {
     return 'Zugang & Gerüststellfläche';
   }
-  return normalizeGermanAsciiUmlauts(stripRawFileNames(cleaned));
+  if (looksEnglish(withoutPrefix)) {
+    for (const [pattern, germanLabel] of PHOTO_TOPIC_TRANSLATIONS) {
+      if (pattern.test(withoutPrefix)) return germanLabel;
+    }
+    return 'Foto vorhanden';
+  }
+  return normalizeGermanAsciiUmlauts(stripRawFileNames(withoutPrefix));
 }
 
 export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
@@ -713,19 +830,35 @@ export function formatEvidencePillLabel(ev: BrainstormEvidence): string {
     const time = ev.timestamp || ev.slotLabel.replace(/^Ton\s*·?\s*/i, '');
     return `Ton ${time}`;
   }
+  if (/^Video\s+\d{2}:\d{2}\b/i.test(ev.slotLabel.trim())) {
+    const match = ev.slotLabel.trim().match(/^Video\s+\d{2}:\d{2}/i);
+    return match ? match[0] : ev.slotLabel.trim();
+  }
+  const isDemo = /^Demo\b/i.test(ev.slotLabel.trim());
   const slotMatch = ev.slotLabel.match(/^Foto\s*(\d+)/i);
-  const photoNum = slotMatch ? `Foto ${slotMatch[1]}` : 'Foto';
-  const rawName = (ev.title.split(/\s+—\s+|:\s+/)[0] ?? '')
-    .trim()
-    .replace(/\.(jpe?g|png|webp)$/i, '');
-  const shortName = rawName.replace(/^\d+_/, '').replace(/_/g, ' ').trim();
-  if (!shortName) return photoNum;
+  const basePrefix = isDemo ? 'Demo' : slotMatch ? `Foto ${slotMatch[1]}` : 'Foto';
+
+  const rawObsCandidate = ev.boxLabel
+    ? localizePhotoObservation(ev.boxLabel)
+    : cleanPhotoTitle(ev).observation
+      ? localizePhotoObservation(cleanPhotoTitle(ev).observation)
+      : undefined;
+  const obsCandidate = rawObsCandidate?.replace(/^Demo\s*·?\s*/i, '').trim() || undefined;
+
   for (const [pattern, germanLabel] of PHOTO_TOPIC_TRANSLATIONS) {
-    if (pattern.test(shortName) || pattern.test(ev.title)) {
-      return `${photoNum} · ${germanLabel}`;
+    if ((obsCandidate && pattern.test(obsCandidate)) || pattern.test(ev.boxLabel ?? '')) {
+      return `${basePrefix} · ${germanLabel}`;
     }
   }
-  if (looksEnglish(shortName)) return photoNum;
-  const compact = shortName.length > 18 ? `${shortName.slice(0, 17)}…` : shortName;
-  return `${photoNum} · ${compact}`;
+  if (
+    obsCandidate &&
+    obsCandidate !== 'Originalaufnahme' &&
+    obsCandidate !== 'Foto vorhanden' &&
+    !looksEnglish(obsCandidate)
+  ) {
+    const compact =
+      obsCandidate.length > 20 ? `${obsCandidate.slice(0, 19).trimEnd()}…` : obsCandidate;
+    return `${basePrefix} · ${compact}`;
+  }
+  return isDemo ? 'Demo · Foto' : basePrefix;
 }

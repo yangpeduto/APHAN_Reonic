@@ -125,6 +125,8 @@ import {
 import { useVisitPersistence } from './useVisitPersistence';
 import { deleteVisitRecording } from './visitRecordingStore';
 import {
+  MANUAL_KEPT_PHOTO_SUBTITLE,
+  VIDEO_ANALYZING_SUBTITLE,
   formatEvidencePillLabel,
   getAppointmentOpenCount,
   getChecklistRowSubtitle,
@@ -142,6 +144,20 @@ import {
   getItemDisplayLabel,
   getSignatureCopy,
 } from './visitCaseHelpers';
+import { DemoPhotoPicker, type DemoTargetPhotoSlot } from './demoPhotoPicker';
+import {
+  applyLocalPhotoCaptureToState,
+  buildVideoFrameSecondsMap,
+  deduplicateVisibleEvidenceIds,
+  formatChecklistConfirmedValue,
+  formatVideoClock,
+  formatVideoTimestampLabel,
+  isDemoPhotoFileName,
+  isKeptAnywayCapture,
+  markFileAsKeptAnyway,
+  mergeServerEvidenceIntoLocalMap,
+  pickTargetPhotoItemForDemo,
+} from './photoVideoHelpers';
 import { VisitErrorState, VisitLoadingState } from './VisitCaseStates';
 import { SignatureImage, SignaturePad, type SignaturePadResult } from './SignaturePad';
 import { applyHandSignature, formatSignedAtLabel, isHandSignedItem } from './signaturePadLogic';
@@ -167,6 +183,7 @@ type LocalCaptureItem = {
   file: File;
   url: string;
   targetItemId?: string;
+  keptAnyway?: boolean;
   report: PhotoQualityReport;
 };
 
@@ -356,6 +373,12 @@ export function AphanFieldStudio({
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
   const [ingestedVideoPhotos, setIngestedVideoPhotos] = useState<InputPhoto[]>([]);
   const [ingestedVideoUrls, setIngestedVideoUrls] = useState<Record<string, string>>({});
+  const [ingestedVideoFrameSeconds, setIngestedVideoFrameSeconds] = useState<
+    Record<string, number>
+  >({});
+  const [videoAnalyzing, setVideoAnalyzing] = useState(false);
+  const [demoPhotoPickerOpen, setDemoPhotoPickerOpen] = useState(false);
+  const [demoPhotoSlotId, setDemoPhotoSlotId] = useState<string | undefined>(undefined);
   // Videos waiting for the server, each tied to the visit it was recorded in.
   const pendingOfflineVideosRef = useRef<{ file: File; appointmentId: string }[]>([]);
   const localCapturesRef = useRef<LocalCaptureItem[]>(localCaptures);
@@ -364,11 +387,17 @@ export function AphanFieldStudio({
   ingestedVideoPhotosRef.current = ingestedVideoPhotos;
   const ingestedVideoUrlsRef = useRef<Record<string, string>>(ingestedVideoUrls);
   ingestedVideoUrlsRef.current = ingestedVideoUrls;
+  const ingestedVideoFrameSecondsRef = useRef<Record<string, number>>(ingestedVideoFrameSeconds);
+  ingestedVideoFrameSecondsRef.current = ingestedVideoFrameSeconds;
   // Photo sync and video import share one `/api/analyze` lane: one request at a time, a request
   // asked for meanwhile runs right after, and only the newest answer may change the checklist.
   const analyzeGateRef = useRef(createLatestRequestGate());
   const analyzeInFlightRef = useRef(false);
-  const analyzeQueuedRef = useRef<{ sourceLabel?: string } | null>(null);
+  const analyzeQueuedRef = useRef<{
+    sourceLabel?: string;
+    focusFirstVideoMatch?: boolean;
+    fallbackTargetSlotId?: string;
+  } | null>(null);
   // Test case loaded into an appointment from the demo tests (replaces the appointment's own case).
   const [testCaseOverrides, setTestCaseOverrides] = useState<Record<string, string>>({});
   const activeCaseIdRef = useRef<string | undefined>(undefined);
@@ -1785,14 +1814,34 @@ export function AphanFieldStudio({
       const guide = inferCameraGuideForItem(it);
       return {
         id: it.id,
-        label: it.label,
+        label: displayLabels.get(it.id) ?? getItemDisplayLabel(it),
         zoneLabel: zoneTitleById[it.zoneId] ?? 'Hausbesuch',
         status: it.status,
         hint: guide.hint,
         frameShape: guide.frameShape,
       };
     });
-  }, [scopedItems, evidenceMap]);
+  }, [scopedItems, evidenceMap, displayLabels]);
+
+  const demoPhotoSlots = useMemo<DemoTargetPhotoSlot[]>(
+    () =>
+      cameraTargetSlots.map((slot) => ({
+        id: slot.id,
+        displayLabel: slot.label,
+        requirement: inferCameraGuideForItem(slot).requirement,
+        isOpen: slot.status !== 'filled',
+      })),
+    [cameraTargetSlots],
+  );
+
+  function openDemoPhotoPicker() {
+    const target = pickTargetPhotoItemForDemo(scopedItems, selectedItem);
+    if (!target) return;
+    setSelectedItemId(target.id);
+    setActiveCaptureId(null);
+    setDemoPhotoSlotId(target.id);
+    setDemoPhotoPickerOpen(true);
+  }
 
   function openGuidedCamera(preferredItemId?: string) {
     const target =
@@ -1844,7 +1893,11 @@ export function AphanFieldStudio({
    * For a test visit the case id goes along, so the server also sees the case photos and the
    * recorded conversation instead of only the new photo.
    */
-  async function runAutoPipelineSync(options?: { sourceLabel?: string }) {
+  async function runAutoPipelineSync(options?: {
+    sourceLabel?: string;
+    focusFirstVideoMatch?: boolean;
+    fallbackTargetSlotId?: string;
+  }) {
     if (isOfflineRef.current) return;
     if (cameraOpenRef.current) {
       pipelineSyncPendingRef.current = true;
@@ -1853,13 +1906,19 @@ export function AphanFieldStudio({
     if (analyzeInFlightRef.current) {
       analyzeQueuedRef.current = {
         sourceLabel: options?.sourceLabel ?? analyzeQueuedRef.current?.sourceLabel,
+        focusFirstVideoMatch:
+          options?.focusFirstVideoMatch || analyzeQueuedRef.current?.focusFirstVideoMatch,
+        fallbackTargetSlotId:
+          options?.fallbackTargetSlotId ?? analyzeQueuedRef.current?.fallbackTargetSlotId,
       };
       return;
     }
     const captures = localCapturesRef.current;
-    const goodCaptures = captures.filter((c) => c.report.status === 'good');
+    const syncableCaptures = captures.filter(
+      (c) => c.report.status === 'good' || c.keptAnyway || isKeptAnywayCapture(c),
+    );
     const videoPhotos = ingestedVideoPhotosRef.current;
-    if (!goodCaptures.length && !videoPhotos.length) return;
+    if (!syncableCaptures.length && !videoPhotos.length) return;
 
     const reqAppointmentId = activeAppointmentIdRef.current;
     const reqLoadSeq = loadRequestSeqRef.current;
@@ -1870,16 +1929,28 @@ export function AphanFieldStudio({
     analyzeInFlightRef.current = true;
     setPipelineBusy(true);
     try {
-      const localPhotos = goodCaptures.length
-        ? await filesToInputPhotos(goodCaptures.map((c) => c.file))
+      const localPhotos = syncableCaptures.length
+        ? await filesToInputPhotos(syncableCaptures.map((c) => c.file))
         : [];
+      const localUrlsByPhotoId: Record<string, string> = {};
+      localPhotos.forEach((lp, idx) => {
+        const cap = syncableCaptures[idx];
+        if (cap) localUrlsByPhotoId[lp.id] = cap.url;
+      });
+      for (const vp of videoPhotos) {
+        const vUrl =
+          ingestedVideoUrlsRef.current[vp.id] ?? ingestedVideoUrlsRef.current[vp.fileName];
+        if (vUrl) localUrlsByPhotoId[vp.id] = vUrl;
+      }
       const localUrlsByFileName: Record<string, string> = {
         ...ingestedVideoUrlsRef.current,
         ...Object.fromEntries(captures.map((c) => [c.name, c.url])),
       };
       const mapped = await analyzeUploadedPayloadsForUi({
         photos: pickPhotosWithinBudget([...localPhotos, ...[...videoPhotos].reverse()]),
+        localUrlsByPhotoId,
         localUrlsByFileName,
+        videoFrameSeconds: ingestedVideoFrameSecondsRef.current,
         transcriptNotes: voiceNotesRef.current,
         visitId: reqAppointmentId,
         testCaseId,
@@ -1894,10 +1965,85 @@ export function AphanFieldStudio({
         return;
       }
 
-      const mergedItems = mergeSyncedChecklist(itemsRef.current, mapped.items);
+      const nextEvidenceMap = mergeServerEvidenceIntoLocalMap(
+        evidenceMapRef.current,
+        mapped.evidenceMap,
+      );
+
+      let mergedItems = mergeSyncedChecklist(itemsRef.current, mapped.items).map((it) => {
+        if (it.humanEdited) return it;
+        const hasDemoLocalEv = it.evidenceIds.some((id) =>
+          /^Demo\b/i.test(nextEvidenceMap[id]?.slotLabel ?? ''),
+        );
+        if (!hasDemoLocalEv) return it;
+        const nextShort = it.shortValue.startsWith('Demo')
+          ? it.shortValue
+          : `Demo · ${it.shortValue}`;
+        const nextNote =
+          it.note && !it.note.startsWith('Demo')
+            ? `Demo: ${it.note}`
+            : it.note || 'Demo: Testfoto ausgewertet.';
+        return { ...it, shortValue: nextShort, note: nextNote };
+      });
+
+      let firstMatchedVideoItem: { itemId: string; evidenceId: string } | null = null;
+      for (const it of mergedItems) {
+        const videoEvId = it.evidenceIds.find((id) =>
+          /^Video\s+\d{2}:\d{2}/i.test(nextEvidenceMap[id]?.slotLabel ?? ''),
+        );
+        if (videoEvId) {
+          firstMatchedVideoItem = { itemId: it.id, evidenceId: videoEvId };
+          break;
+        }
+      }
+
+      // If no checklist slot was matched by the server for an uploaded video, attach the first
+      // extracted video still to the targeted (or next open) photo slot so the video is never lost.
+      if (options?.focusFirstVideoMatch && !firstMatchedVideoItem && videoPhotos.length > 0) {
+        const fallbackId = options.fallbackTargetSlotId;
+        const fallbackPhoto = videoPhotos[videoPhotos.length - 1]!;
+        const fallbackSec =
+          ingestedVideoFrameSecondsRef.current[fallbackPhoto.id] ??
+          ingestedVideoFrameSecondsRef.current[fallbackPhoto.fileName] ??
+          0;
+        const fallbackUrl =
+          ingestedVideoUrlsRef.current[fallbackPhoto.id] ??
+          ingestedVideoUrlsRef.current[fallbackPhoto.fileName];
+        if (fallbackId && fallbackUrl) {
+          const evId = `ev-video-${fallbackPhoto.id}`;
+          nextEvidenceMap[evId] = {
+            id: evId,
+            type: 'photo',
+            title: `${formatVideoTimestampLabel(fallbackSec)} · Standbild`,
+            slotLabel: formatVideoTimestampLabel(fallbackSec),
+            timestamp: formatVideoClock(fallbackSec),
+            customImageUrl: fallbackUrl,
+            boxLabel: 'Standbild aus Video · prüfen',
+            boxTone: 'warn',
+          };
+          mergedItems = mergedItems.map((it) => {
+            if (it.id !== fallbackId || it.humanEdited) return it;
+            return {
+              ...it,
+              status: it.status === 'missing' ? ('needs_human' as const) : it.status,
+              shortValue: it.status === 'missing' ? 'Video-Standbild prüfen' : it.shortValue,
+              value: it.value.length > 0 ? it.value : ['Video-Standbild prüfen'],
+              evidenceIds: [evId, ...it.evidenceIds.filter((id) => id !== evId)],
+            };
+          });
+          firstMatchedVideoItem = { itemId: fallbackId, evidenceId: evId };
+        }
+      }
+
       itemsRef.current = mergedItems;
+      evidenceMapRef.current = nextEvidenceMap;
       setItems(mergedItems);
-      setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
+      setEvidenceMap(nextEvidenceMap);
+      if (options?.focusFirstVideoMatch && firstMatchedVideoItem) {
+        setSelectedItemId(firstMatchedVideoItem.itemId);
+        setActiveEvidenceId(firstMatchedVideoItem.evidenceId);
+        setActiveCaptureId(null);
+      }
       setRisks((prev) => {
         const merged = [...mapped.risks];
         for (const r of prev) {
@@ -1921,7 +2067,7 @@ export function AphanFieldStudio({
       setPipelineBusy(false);
       const queued = analyzeQueuedRef.current;
       analyzeQueuedRef.current = null;
-      if (queued) void runAutoPipelineSync(queued);
+      if (queued) await runAutoPipelineSync(queued);
     }
   }
 
@@ -1945,6 +2091,8 @@ export function AphanFieldStudio({
       setLocalCaptures([]);
       setIngestedVideoPhotos([]);
       setIngestedVideoUrls({});
+      setIngestedVideoFrameSeconds({});
+      ingestedVideoFrameSecondsRef.current = {};
       setVoiceNotes([]);
       setPendingSmsTicket(null);
       visitSessionRef.current = crypto.randomUUID().slice(0, 8);
@@ -2169,8 +2317,10 @@ export function AphanFieldStudio({
       // Video frames belong to the visit they were recorded in.
       ingestedVideoPhotosRef.current = [];
       ingestedVideoUrlsRef.current = {};
+      ingestedVideoFrameSecondsRef.current = {};
       setIngestedVideoPhotos([]);
       setIngestedVideoUrls({});
+      setIngestedVideoFrameSeconds({});
     }
     setActiveAppointment(appointment);
     activeAppointmentIdRef.current = appointment.id;
@@ -2225,7 +2375,11 @@ export function AphanFieldStudio({
     }
   }
 
-  async function handleFiles(files: FileList | File[] | null, targetSlotId?: string) {
+  async function handleFiles(
+    files: FileList | File[] | null,
+    targetSlotId?: string,
+    options?: { keepAnyway?: boolean; recognizedComponent?: string },
+  ) {
     if (!files || !files.length) return;
     const all = Array.from(files);
     const videos = all.filter((f) => f.type.startsWith('video/'));
@@ -2236,10 +2390,6 @@ export function AphanFieldStudio({
         pendingOfflineVideosRef.current.push(
           ...videos.map((file) => ({ file, appointmentId: activeAppointment.id })),
         );
-        const queued = pendingOfflineVideosRef.current.filter(
-          (v) => v.appointmentId === activeAppointment.id,
-        ).length;
-        notify(`Video lokal gesichert (${queued}): wird bei Verbindung automatisch ausgewertet`);
         return;
       }
       // Several videos at once: the first runs now, the others follow one after another.
@@ -2248,9 +2398,11 @@ export function AphanFieldStudio({
           ...videos.slice(1).map((file) => ({ file, appointmentId: activeAppointment.id })),
         );
       }
+      setVideoAnalyzing(true);
       setPipelineBusy(true);
-      notify('Video wird ausgewertet (Standbilder & Sprache) …');
       const videoAppointmentId = activeAppointmentIdRef.current;
+      const fallbackSlotId =
+        targetSlotId || pickTargetPhotoItemForDemo(scopedItems, selectedItem)?.id;
       try {
         const ingested = await ingestVideoViaServer(videos[0], { language: 'de' });
         if (activeAppointmentIdRef.current !== videoAppointmentId) {
@@ -2264,36 +2416,47 @@ export function AphanFieldStudio({
         const frameUrls: Record<string, string> = { ...ingestedVideoUrlsRef.current };
         for (const p of ingested.photos) {
           if (p.base64Data) {
-            frameUrls[p.fileName] = `data:${p.mimeType};base64,${p.base64Data}`;
+            const dataUrl = `data:${p.mimeType};base64,${p.base64Data}`;
+            frameUrls[p.fileName] = dataUrl;
+            frameUrls[p.id] = dataUrl;
           }
         }
+        const frameSeconds = buildVideoFrameSecondsMap(
+          ingested,
+          ingestedVideoFrameSecondsRef.current,
+        );
         const mergedVideoPhotos = [...ingestedVideoPhotosRef.current, ...ingested.photos].slice(
           -16,
         );
         const mergedNotes = [...voiceNotesRef.current, ...ingested.transcript];
         ingestedVideoPhotosRef.current = mergedVideoPhotos;
         ingestedVideoUrlsRef.current = frameUrls;
+        ingestedVideoFrameSecondsRef.current = frameSeconds;
         voiceNotesRef.current = mergedNotes;
         setIngestedVideoPhotos(mergedVideoPhotos);
         setIngestedVideoUrls(frameUrls);
+        setIngestedVideoFrameSeconds(frameSeconds);
         setVoiceNotes(mergedNotes);
-        notify(
-          `Video ausgewertet: ${ingested.frames.length} Standbilder${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}, Checkliste wird abgeglichen`,
-        );
-        // Same lane as the photo sync, so the two never overwrite each other's answer.
-        void runAutoPipelineSync({
+        // Same lane as the photo sync, awaited so the calm checklist indicator stays until done.
+        cameraOpenRef.current = false;
+        await runAutoPipelineSync({
           sourceLabel: `Video (${ingested.frames.length} Standbilder${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
+          focusFirstVideoMatch: true,
+          fallbackTargetSlotId: fallbackSlotId,
         });
       } catch (e) {
         notify(`Video-Import fehlgeschlagen: ${(e as Error).message}`);
       } finally {
+        setVideoAnalyzing(false);
         if (!analyzeInFlightRef.current) setPipelineBusy(false);
       }
       return;
     }
 
     const next: LocalCaptureItem[] = [];
-    for (const f of images) {
+    for (const rawFile of images) {
+      const keptAnyway = isKeptAnywayCapture(rawFile, options);
+      const f = keptAnyway ? markFileAsKeptAnyway(rawFile) : rawFile;
       const report = await analyzeImageBlob(f);
       next.push({
         id: crypto.randomUUID(),
@@ -2301,6 +2464,7 @@ export function AphanFieldStudio({
         file: f,
         url: URL.createObjectURL(f),
         targetItemId: targetSlotId,
+        keptAnyway,
         report,
       });
     }
@@ -2310,67 +2474,46 @@ export function AphanFieldStudio({
     setLocalCaptures(mergedCaptures);
 
     const first = next[0];
-    if (first.report.status === 'warn') {
+    const keepAnyway = Boolean(first.keptAnyway);
+    if (!keepAnyway && first.report.status === 'warn') {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
-      notify(`Qualitätscheck (offline): ${first.report.summary}. Bitte neu aufnehmen.`);
       return;
     }
 
-    // Link sharp & well-lit capture directly to the targeted checklist item!
-    const linkedItemId = first.targetItemId || selectedItem?.id;
+    // Link accepted or consciously kept capture directly to the targeted checklist item
+    const linkedItemId =
+      first.targetItemId ||
+      pickTargetPhotoItemForDemo(scopedItems, selectedItem)?.id ||
+      selectedItem?.id;
     if (linkedItemId) {
-      const evId = `ev-local-${first.id}`;
-      const targetItem = itemsRef.current.find((it) => it.id === linkedItemId);
-      // Frames from the test tour or the no-camera demo image are never shown as site photos.
-      const isDemoImage = first.name.startsWith('demo-');
-      setEvidenceMap((prev) => ({
-        ...prev,
-        [evId]: {
-          id: evId,
-          type: 'photo',
-          title: `${isDemoImage ? 'Demo-Testbild' : 'Vor-Ort-Foto'} · ${targetItem?.label ?? first.name}`,
-          slotLabel: isDemoImage ? 'Demo · Testbild' : 'Kamera · Lokal',
-          customImageUrl: first.url,
-          boxLabel: `${targetItem?.label ?? 'Aufnahme'} · Lokal geprüft (scharf)`,
-          boxTone: 'ok',
-        },
-      }));
-
-      const nextChecklist = itemsRef.current.map((it) => {
-        if (it.id !== linkedItemId) return it;
-        const updatedEvidenceIds = [evId, ...it.evidenceIds];
-        if (it.status === 'missing' || (it.status === 'needs_human' && isStrictPhotoOnlySlot(it))) {
-          return {
-            ...it,
-            status: 'filled' as const,
-            shortValue: isDemoImage
-              ? 'Demo-Testbild (lokal geprüft)'
-              : 'Foto aufgenommen (lokal geprüft)',
-            value: [`${it.label} fotografiert`],
-            evidenceIds: updatedEvidenceIds,
-            humanEdited: false,
-            note: isDemoImage
-              ? 'Demo: Testbild statt Kamera. Lokaler Helligkeits- & Schärfecheck bestanden.'
-              : 'Vor-Ort-Aufnahme hat lokalen Helligkeits- & Schärfecheck bestanden.',
-          };
-        }
-        return {
-          ...it,
-          evidenceIds: updatedEvidenceIds,
-        };
+      const assigned = applyLocalPhotoCaptureToState({
+        items: itemsRef.current,
+        captureId: first.id,
+        fileName: first.name,
+        url: first.url,
+        report: first.report,
+        linkedItemId,
+        isStrictPhotoSlot: isStrictPhotoOnlySlot,
+        keepAnyway,
+        recognizedComponent: options?.recognizedComponent,
       });
-      setItems(nextChecklist);
-      setRisks((prev) =>
-        prev.filter((r) => !(r.id === 'risk-blurry-photo' && r.relatedItemId === linkedItemId)),
-      );
+      const nextEvidenceMap = {
+        ...evidenceMapRef.current,
+        [assigned.evidenceId]: assigned.evidence,
+      };
+      evidenceMapRef.current = nextEvidenceMap;
+      itemsRef.current = assigned.items;
+      setEvidenceMap(nextEvidenceMap);
+      setItems(assigned.items);
+      if (!keepAnyway) {
+        setRisks((prev) =>
+          prev.filter((r) => !(r.id === 'risk-blurry-photo' && r.relatedItemId === linkedItemId)),
+        );
+      }
       setSelectedItemId(linkedItemId);
-      setActiveEvidenceId(evId);
+      setActiveEvidenceId(assigned.evidenceId);
       setActiveCaptureId(null);
-      notify(
-        `${isDemoImage ? 'Demo-Testbild' : 'Foto'} für „${targetItem?.label ?? 'Punkt'}“ gespeichert (scharf & hell · 0 KB offline geprüft)`,
-      );
-      itemsRef.current = nextChecklist;
       void runAutoPipelineSync();
     } else {
       setActiveCaptureId(first.id);
@@ -2579,6 +2722,7 @@ export function AphanFieldStudio({
     !isSignatureItem(selectedItem) &&
     isPhotoChecklistItem(selectedItem) &&
     (selectedItem.status === 'missing' ||
+      selectedItem.shortValue === MANUAL_KEPT_PHOTO_SUBTITLE ||
       (selectedItem.status === 'needs_human' &&
         !selectedItem.humanEdited &&
         (selectedExamplePhotoKey !== null || isStrictPhotoOnlySlot(selectedItem)))),
@@ -2726,7 +2870,10 @@ export function AphanFieldStudio({
                   }
                 }}
               >
-                <span className="ap-demo-menu-label">Lokaler Qualitätscheck</span>
+                <span className="ap-demo-menu-label">Foto &amp; lokaler Qualitätscheck</span>
+                <button type="button" onClick={openDemoPhotoPicker}>
+                  Demo-Foto für diesen Punkt
+                </button>
                 <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
                   Foto zu dunkel
                 </button>
@@ -3208,6 +3355,12 @@ export function AphanFieldStudio({
                 </div>
 
                 <div className="ap-list">
+                  {videoAnalyzing && !caseLoading && !caseLoadError && (
+                    <div className="ap-video-eval-row" role="status" aria-live="polite">
+                      <span className="ap-video-eval-dot" aria-hidden="true" />
+                      <span>{VIDEO_ANALYZING_SUBTITLE}</span>
+                    </div>
+                  )}
                   {caseLoading ? (
                     <VisitLoadingState caseLabel={activeAppointment.customerName} />
                   ) : caseLoadError ? (
@@ -3240,7 +3393,9 @@ export function AphanFieldStudio({
                       const pendingAnswer = visitPendingAnswers.find((x) => x.itemId === item.id);
                       const implausiblePending =
                         pendingAnswer?.holdReason === 'implausible' && item.status !== 'filled';
-                      const subtitle = getChecklistRowSubtitle(item, risk, pendingAnswer);
+                      const subtitle = getChecklistRowSubtitle(item, risk, pendingAnswer, {
+                        videoAnalyzing,
+                      });
                       const riskOpen = hasOpenRisk(item);
 
                       return (
@@ -3438,11 +3593,11 @@ export function AphanFieldStudio({
                 <ZoomablePhotoStage
                   customImageUrl={activeCapture.url}
                   boxLabel={
-                    activeCapture.name.startsWith('beispiel-') ||
-                    activeCapture.name.startsWith('demo-')
+                    isDemoPhotoFileName(activeCapture.name)
                       ? 'Demo-Testbild · Lokale Prüfung'
                       : 'Aufnahme · Lokale Prüfung'
                   }
+                  slotLabel={isDemoPhotoFileName(activeCapture.name) ? 'Demo · Prüfung' : undefined}
                   evidenceKey={activeCapture.id}
                 />
                 <div className="ap-detail-card">
@@ -3453,8 +3608,7 @@ export function AphanFieldStudio({
                         : 'Lokale Bildprüfung · In Ordnung'}
                     </span>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      {(activeCapture.name.startsWith('beispiel-') ||
-                        activeCapture.name.startsWith('demo-')) && (
+                      {isDemoPhotoFileName(activeCapture.name) && (
                         <span className="ap-demo-tag">Demo</span>
                       )}
                       <button
@@ -3468,28 +3622,14 @@ export function AphanFieldStudio({
                   </div>
                   <h3>{activeCapture.report.summary}</h3>
                   <p className="ap-detail-desc">{activeCapture.report.guidance}</p>
-                  <div className="ap-stat-strip">
-                    <div>
-                      <span>Helligkeit</span>
-                      <strong>{activeCapture.report.metrics.brightness}/255</strong>
-                    </div>
-                    <div>
-                      <span>Schärfe</span>
-                      <strong>{activeCapture.report.metrics.sharpness}</strong>
-                    </div>
-                    <div>
-                      <span>Netzwerk</span>
-                      <strong>0 KB</strong>
-                    </div>
-                  </div>
                   {activeCapture.report.status === 'warn' && (
-                    <div className="ap-action-row" style={{ marginTop: 16 }}>
+                    <div className="ap-action-stack">
                       <button
                         type="button"
                         className="ap-dark-action"
                         onClick={() => openGuidedCamera(activeCapture.targetItemId)}
                       >
-                        <Camera size={15} />
+                        <Camera size={16} />
                         <span>Foto neu aufnehmen</span>
                       </button>
                     </div>
@@ -3515,6 +3655,7 @@ export function AphanFieldStudio({
                     customImageUrl={activeEvidence.customImageUrl}
                     box2d={activeEvidence.box_2d}
                     boxLabel={activeEvidence.boxLabel}
+                    slotLabel={activeEvidence.slotLabel}
                     evidenceKey={activeEvidence.id}
                   />
                 ) : activeEvidence?.type === 'transcript' ? (
@@ -3556,26 +3697,37 @@ export function AphanFieldStudio({
                   })()
                 )}
 
-                {/* Source Switcher Pills (only when field has multiple sources, e.g. Photo + Audio!) */}
-                {selectedItem.evidenceIds.length > 1 && !isSignatureItem(selectedItem) && (
-                  <div className="ap-source-pills">
-                    {selectedItem.evidenceIds.map((id) => {
-                      const ev = evidenceMap[id];
-                      if (!ev) return null;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          aria-pressed={activeEvidence?.id === id}
-                          title={ev.title}
-                          onClick={() => setActiveEvidenceId(id)}
-                        >
-                          {formatEvidencePillLabel(ev)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                {/* Source Switcher Pills (multiple sources, or video still timestamp pill) */}
+                {(() => {
+                  if (isSignatureItem(selectedItem)) return null;
+                  const visibleEvIds = deduplicateVisibleEvidenceIds(
+                    selectedItem.evidenceIds,
+                    evidenceMap,
+                  );
+                  const hasVideoPill = visibleEvIds.some((id) =>
+                    /^Video\s+\d{2}:\d{2}/i.test(evidenceMap[id]?.slotLabel ?? ''),
+                  );
+                  if (visibleEvIds.length <= 1 && !hasVideoPill) return null;
+                  return (
+                    <div className="ap-source-pills">
+                      {visibleEvIds.map((id) => {
+                        const ev = evidenceMap[id];
+                        if (!ev) return null;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={activeEvidence?.id === id}
+                            title={formatEvidencePillLabel(ev)}
+                            onClick={() => setActiveEvidenceId(id)}
+                          >
+                            {formatEvidencePillLabel(ev)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Detail & Decision Card */}
                 <div className="ap-detail-card">
@@ -3592,9 +3744,12 @@ export function AphanFieldStudio({
                           )}
                     </span>
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
-                    {isDemoSourceLabel(dataSourceLabel) && !isSignatureItem(selectedItem) && (
-                      <span className="ap-demo-tag">Demo</span>
-                    )}
+                    {!isSignatureItem(selectedItem) &&
+                      (isDemoSourceLabel(dataSourceLabel) ||
+                        /^Demo\b/i.test(activeEvidence?.slotLabel ?? '') ||
+                        selectedItem.note.startsWith('Demo:')) && (
+                        <span className="ap-demo-tag">Demo</span>
+                      )}
                   </div>
 
                   <h3>{labelFor(selectedItem)}</h3>
@@ -3626,13 +3781,13 @@ export function AphanFieldStudio({
                       </p>
                     )}
 
-                  {/* Filled value: one clean line (the eyebrow already says who confirmed it) */}
+                  {/* Filled value: one clean line, never raw filenames */}
                   {selectedItem.status === 'filled' && !isSignatureItem(selectedItem) && (
                     <div className="ap-confirmed-box">
                       <span className="ap-check filled">
                         <Check size={14} strokeWidth={2.5} />
                       </span>
-                      <strong>{selectedItem.value.join(' · ')}</strong>
+                      <strong>{formatChecklistConfirmedValue(selectedItem, evidenceMap)}</strong>
                     </div>
                   )}
 
@@ -3714,14 +3869,16 @@ export function AphanFieldStudio({
                     </div>
                   )}
 
-                  <DetailItemManualAndExample
-                    item={selectedItem}
-                    evidenceMap={evidenceMap}
-                    strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
-                    hideExamplePhoto
-                    onSaveItem={applyManualItemUpdate}
-                    onOpenCamera={openGuidedCamera}
-                  />
+                  {selectedItem.shortValue !== MANUAL_KEPT_PHOTO_SUBTITLE && (
+                    <DetailItemManualAndExample
+                      item={selectedItem}
+                      evidenceMap={evidenceMap}
+                      strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
+                      hideExamplePhoto
+                      onSaveItem={applyManualItemUpdate}
+                      onOpenCamera={openGuidedCamera}
+                    />
+                  )}
 
                   {/* Euro Risk Radar (Connected with Yang's Tavily / Curated Norm Citations) */}
                   {relatedRisk && (
@@ -3937,6 +4094,25 @@ export function AphanFieldStudio({
           openItem(item, true);
         }}
         onCompleteVisit={() => completeCurrentVisit()}
+      />
+
+      <DemoPhotoPicker
+        open={demoPhotoPickerOpen}
+        isOffline={isOffline}
+        photoSlots={demoPhotoSlots}
+        activeSlotId={demoPhotoSlotId}
+        onSelectSlot={(slotId) => {
+          setDemoPhotoSlotId(slotId);
+          setSelectedItemId(slotId);
+          setActiveCaptureId(null);
+        }}
+        onAcceptPhoto={(file, slotId, acceptOptions) => {
+          void handleFiles([file], slotId, acceptOptions);
+        }}
+        onClose={() => {
+          setDemoPhotoPickerOpen(false);
+          if (deviceView === 'handy') setMobileDrawerOpen(true);
+        }}
       />
 
       <CameraViewfinderModal

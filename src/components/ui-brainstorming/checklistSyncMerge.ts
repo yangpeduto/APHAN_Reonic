@@ -5,13 +5,36 @@ import type { BrainstormChecklistItem } from './brainstormingData.ts';
  * These aliases let a later analysis find the matching local point.
  */
 export const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
-  'hot-water': ['hot-water', 'hot_water_supply'],
-  'hak-photo': ['hak-photo', 'photo_house_connection_box'],
-  'meter-cabinet': ['meter-cabinet', 'meter_cabinet_replacement', 'photo_meter_cabinet'],
-  'outdoor-location': ['outdoor-location', 'photos_hp_location', 'hp_outdoor_location'],
+  'hot-water': ['hot-water', 'hot_water_supply', 'b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a'],
+  'hak-photo': ['hak-photo', 'photo_house_connection_box', '2dd18f63-5bfd-474b-81d0-f7a8f4ebc287'],
+  'meter-cabinet': [
+    'meter-cabinet',
+    'meter_cabinet_replacement',
+    'photo_meter_cabinet',
+    '9b1143a1-f60c-4c6a-8344-c20a9f6817ee',
+    '9e18fc3f-02f8-4064-bc94-9179ee9393de',
+  ],
+  'outdoor-location': [
+    'outdoor-location',
+    'photos_hp_location',
+    'hp_outdoor_location',
+    'aaa8f15f-fa0b-41ec-bb58-486e92a2e8d9',
+  ],
   'heat-distribution': ['heat-distribution', 'heating_distribution'],
-  nameplate: ['nameplate', 'photos_heating_system', 'current_heating_system'],
-  'roof-main': ['roof-main', 'roof_tile_type', 'photo_roof_overview'],
+  nameplate: [
+    'nameplate',
+    'photos_heating_system',
+    'current_heating_system',
+    '1c1070c9-1532-4fcd-bc3c-a12f0ea383b0',
+  ],
+  'roof-main': [
+    'roof-main',
+    'roof_tile_type',
+    'photo_roof_overview',
+    '1aa2942f-cf3c-4dbc-bd41-354d75390a11',
+    '8386b490-4831-4fd2-b8b1-2b2029872d15',
+    'd9a11fbf-48f0-41ce-a06a-4ff3ad12a64b',
+  ],
   'roof-garage': ['roof-garage', 'roof_asbestos_check'],
 };
 

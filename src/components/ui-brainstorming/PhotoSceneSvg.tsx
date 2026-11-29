@@ -472,12 +472,14 @@ export function ZoomablePhotoStage({
   customImageUrl,
   box2d,
   boxLabel,
+  slotLabel,
   evidenceKey,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
   box2d?: BoundingBox2D;
   boxLabel?: string;
+  slotLabel?: string;
   evidenceKey: string;
 }) {
   const zoomRef = useRef<ReactZoomPanPinchRef>(null);
@@ -533,8 +535,11 @@ export function ZoomablePhotoStage({
     zoomRef.current.resetTransform(160);
   }, [evidenceKey]);
 
+  const videoBadgeMatch = slotLabel?.trim().match(/^Video\s+\d{2}:\d{2}/i);
+  const videoBadge = videoBadgeMatch ? videoBadgeMatch[0] : undefined;
+  const isDemoStage = Boolean(slotLabel && /^Demo\b/i.test(slotLabel.trim()));
+
   if (realImageUnavailable) {
-    const fileName = customImageUrl?.split('/').pop();
     return (
       <div className="ap-stage-shell">
         <div className="ap-stage-offline" role="status">
@@ -546,15 +551,15 @@ export function ZoomablePhotoStage({
             Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen
             werden.
           </p>
-          {(boxLabel || fileName) && (
-            <span className="ap-stage-offline-file">
-              {boxLabel ?? decodeURIComponent(fileName ?? '')}
-            </span>
-          )}
+          {localizedCaption && <span className="ap-stage-offline-file">{localizedCaption}</span>}
         </div>
         <div className="ap-stage-bar">
           <span className="ap-stage-caption">
-            {boxLabel ? `${boxLabel} · Server offline` : 'Originalfoto · Server offline'}
+            {videoBadge
+              ? `${videoBadge} · Server offline`
+              : localizedCaption
+                ? `${localizedCaption} · Server offline`
+                : 'Originalfoto · Server offline'}
           </span>
         </div>
       </div>
@@ -662,9 +667,22 @@ export function ZoomablePhotoStage({
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
                 {usingRealImage
-                  ? box2d && localizedCaption === detectionTag
-                    ? 'Originalaufnahme'
-                    : (localizedCaption ?? 'Originalaufnahme')
+                  ? videoBadge
+                    ? localizedCaption &&
+                      localizedCaption !== 'Originalaufnahme' &&
+                      localizedCaption !== 'Foto vorhanden' &&
+                      (!box2d || localizedCaption !== detectionTag)
+                      ? `${videoBadge} · ${localizedCaption}`
+                      : videoBadge
+                    : isDemoStage
+                      ? localizedCaption &&
+                        localizedCaption !== 'Originalaufnahme' &&
+                        (!box2d || localizedCaption !== detectionTag)
+                        ? `Demo · ${localizedCaption.replace(/^Demo\s*·\s*/i, '')}`
+                        : 'Demo · Testaufnahme'
+                      : box2d && localizedCaption === detectionTag
+                        ? 'Originalaufnahme'
+                        : (localizedCaption ?? 'Originalaufnahme')
                   : `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">
