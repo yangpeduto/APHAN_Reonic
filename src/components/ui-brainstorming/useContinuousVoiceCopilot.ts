@@ -35,15 +35,26 @@ const ENVELOPE = [
 const TARGET_SAMPLE_RATE = 16_000;
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.35); // 350 ms pre-speech pad
 const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.36); // 360 ms zero-PCM pad so Gradium delay_in_frames=16 never clips final syllable
-const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.42); // allow crisp short answers ("Ja, Fußbodenheizung")
-const NATURAL_PAUSE_SILENCE_MS = 680; // cut cleanly after ~0.68 s sentence pause
-const BREATH_PAUSE_AFTER_SEC = 6.5; // after 6.5 s, cut on 360 ms breath pause
-const BREATH_PAUSE_SILENCE_MS = 360;
-const HARD_MAX_UTTERANCE_SEC = 13.0; // cap non-stop monologue at 13 s
+export const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.3); // allow crisp short answers ("Ja", "Nein", "63 Ampere")
+export const NATURAL_PAUSE_SILENCE_MS = 460; // cut briskly after ~0.46 s sentence pause
+export const BREATH_PAUSE_AFTER_SEC = 4.0; // after 4.0 s, cut on 300 ms breath pause
+export const BREATH_PAUSE_SILENCE_MS = 300;
+export const HARD_MAX_UTTERANCE_SEC = 9.0; // cap non-stop monologue at 9 s for responsive live ticking
+
+const MAX_BATCH_CHUNKS = 5;
+const MAX_BATCH_WAV_BYTES = 2_400_000;
+const INITIAL_RECONNECT_RETRY_MS = 700;
+const MAX_RECONNECT_RETRY_MS = 2800;
 
 const MEDIA_RECORDER_BITRATE_BPS = 32_000;
 const MEDIA_RECORDER_TIMESLICE_MS = 2500;
 const RECORDER_STOP_TIMEOUT_MS = 1500;
+
+export type ActiveQuestionContext = {
+  itemId: string;
+  label: string;
+  question: string;
+};
 
 export type LiveVoiceChecklistSnapshot = {
   id: string;
@@ -97,6 +108,7 @@ export type LiveTurnServerResponse = {
     transcriptProposal?: string;
     protectedHumanEdit?: boolean;
     photoStillRequired?: boolean;
+    matchedActiveQuestion?: boolean;
   }[];
   risks: {
     id: string;
@@ -367,6 +379,7 @@ export function useContinuousVoiceCopilot(params: {
   visitId: string;
   isOffline: boolean;
   getChecklistSnapshot: () => LiveVoiceChecklistSnapshot[];
+  getActiveQuestion?: () => ActiveQuestionContext | null;
   onTurnEvaluated: (visitId: string, turn: LiveTurnServerResponse) => string[];
   onNotify?: (message: string) => void;
 }) {
@@ -393,6 +406,10 @@ export function useContinuousVoiceCopilot(params: {
   const elapsedRef = useRef(0);
   const seqRef = useRef(1);
   const drainingRef = useRef(false);
+  const pendingDrainRef = useRef(false);
+  const inFlightAbortRef = useRef<AbortController | null>(null);
+  const retryDelayMsRef = useRef(INITIAL_RECONNECT_RETRY_MS);
+  const prevOfflineRef = useRef(params.isOffline);
   const turnChainRef = useRef<Promise<void>>(Promise.resolve());
   const paramsRef = useRef(params);
   paramsRef.current = params;
@@ -419,6 +436,7 @@ export function useContinuousVoiceCopilot(params: {
     rafId: number;
     fallbackWaveTimer: number;
     flushCurrentUtterance: (() => void) | null;
+    flushReadyPauseUtterance: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
@@ -432,6 +450,7 @@ export function useContinuousVoiceCopilot(params: {
     rafId: 0,
     fallbackWaveTimer: 0,
     flushCurrentUtterance: null,
+    flushReadyPauseUtterance: null,
   });
 
   const getCurrentTimelineSec = useCallback((): number => {
@@ -509,6 +528,62 @@ export function useContinuousVoiceCopilot(params: {
     };
   }, [params.visitId]);
 
+  const applyEvaluatedTurnResult = useCallback(
+    async (opts: {
+      targetVisitId: string;
+      data: LiveTurnServerResponse;
+      isSimulated?: boolean;
+      hasAudioPayload: boolean;
+      recordingPartId?: string;
+      offsetInPartSec?: number;
+    }): Promise<LiveTranscriptEntry | null> => {
+      const {
+        targetVisitId,
+        data,
+        isSimulated,
+        hasAudioPayload,
+        recordingPartId,
+        offsetInPartSec,
+      } = opts;
+      if (data.skipped || !data.segment) {
+        return null;
+      }
+
+      if (isSimulated || data.transcriptionMode === 'direct-text') {
+        simulatedSegmentIdsRef.current.add(data.segment.id);
+      } else if (hasAudioPayload) {
+        await saveRecordedSegmentLink({
+          segmentId: data.segment.id,
+          visitId: targetVisitId,
+          partId: recordingPartId ?? '',
+          startSeconds: data.segment.startSeconds,
+          offsetInPartSec: Math.max(0, offsetInPartSec ?? data.segment.startSeconds),
+        });
+      }
+
+      const appliedLabels = paramsRef.current.onTurnEvaluated(targetVisitId, data);
+      const entry: LiveTranscriptEntry = {
+        id: data.segment.id,
+        visitId: targetVisitId,
+        timestamp: data.segment.timestamp,
+        startSeconds: data.segment.startSeconds,
+        speakerLabel: data.segment.speakerLabel,
+        text: data.segment.text,
+        appliedLabels,
+        mode: data.transcriptionMode,
+      };
+
+      if (appliedLabels.length > 0) {
+        setVisitBadge(targetVisitId, appliedLabels.join(' · '));
+      } else {
+        setVisitBadge(targetVisitId, `Transkribiert (${data.segment.timestamp})`);
+      }
+
+      return entry;
+    },
+    [setVisitBadge],
+  );
+
   const submitSingleTurnPayload = useCallback(
     async (payload: {
       targetVisitId: string;
@@ -521,6 +596,8 @@ export function useContinuousVoiceCopilot(params: {
       isSimulated?: boolean;
       overrideChecklist?: LiveVoiceChecklistSnapshot[];
       overrideRecent?: { timestamp: string; speaker: string; text: string }[];
+      overrideActiveQuestion?: ActiveQuestionContext | null;
+      signal?: AbortSignal;
     }): Promise<LiveTurnServerResponse | null> => {
       const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
       const recentSegments =
@@ -533,10 +610,15 @@ export function useContinuousVoiceCopilot(params: {
             speaker: h.speakerLabel,
             text: h.text,
           }));
+      const activeQuestion =
+        payload.overrideActiveQuestion !== undefined
+          ? payload.overrideActiveQuestion
+          : (paramsRef.current.getActiveQuestion?.() ?? null);
 
       const res = await fetch('/api/voice-live-turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: payload.signal,
         body: JSON.stringify({
           visitId: payload.targetVisitId,
           audioBase64: payload.audioBase64,
@@ -545,6 +627,7 @@ export function useContinuousVoiceCopilot(params: {
           startSeconds: payload.startSeconds,
           checklistItems,
           recentSegments,
+          activeQuestion: activeQuestion ?? undefined,
         }),
       });
 
@@ -553,131 +636,290 @@ export function useContinuousVoiceCopilot(params: {
       }
 
       const data = (await res.json()) as LiveTurnServerResponse;
-      if (data.skipped || !data.segment) {
-        return data;
-      }
+      const entry = await applyEvaluatedTurnResult({
+        targetVisitId: payload.targetVisitId,
+        data,
+        isSimulated: payload.isSimulated,
+        hasAudioPayload: Boolean(payload.audioBase64),
+        recordingPartId: payload.recordingPartId,
+        offsetInPartSec: payload.offsetInPartSec,
+      });
 
-      if (payload.isSimulated || data.transcriptionMode === 'direct-text') {
-        simulatedSegmentIdsRef.current.add(data.segment.id);
-      } else if (payload.audioBase64) {
-        await saveRecordedSegmentLink({
-          segmentId: data.segment.id,
-          visitId: payload.targetVisitId,
-          partId: payload.recordingPartId ?? '',
-          startSeconds: data.segment.startSeconds,
-          offsetInPartSec: Math.max(0, payload.offsetInPartSec ?? payload.startSeconds),
-        });
-        void refreshVisitRecordingSummary(payload.targetVisitId);
-      }
-
-      const appliedLabels = paramsRef.current.onTurnEvaluated(payload.targetVisitId, data);
-      const entry: LiveTranscriptEntry = {
-        id: data.segment.id,
-        visitId: payload.targetVisitId,
-        timestamp: data.segment.timestamp,
-        startSeconds: data.segment.startSeconds,
-        speakerLabel: data.segment.speakerLabel,
-        text: data.segment.text,
-        appliedLabels,
-        mode: data.transcriptionMode,
-      };
-
-      setAllTranscriptHistory((prev) => [...prev, entry]);
-
-      if (appliedLabels.length > 0) {
-        setVisitBadge(payload.targetVisitId, appliedLabels.join(' · '));
-      } else {
-        setVisitBadge(payload.targetVisitId, `Transkribiert (${data.segment.timestamp})`);
+      if (entry) {
+        if (payload.audioBase64) {
+          void refreshVisitRecordingSummary(payload.targetVisitId);
+        }
+        setAllTranscriptHistory((prev) => [...prev, entry]);
       }
 
       return data;
     },
-    [setVisitBadge, refreshVisitRecordingSummary],
+    [applyEvaluatedTurnResult, refreshVisitRecordingSummary],
+  );
+
+  const submitBatchTurnPayload = useCallback(
+    async (payload: {
+      targetVisitId: string;
+      chunks: QueuedVoiceChunk[];
+      checklistItems: LiveVoiceChecklistSnapshot[];
+      recentSegments: { timestamp: string; speaker: string; text: string }[];
+      activeQuestion: ActiveQuestionContext | null;
+      signal?: AbortSignal;
+    }): Promise<{ clientChunkId: string; turn: LiveTurnServerResponse }[] | null> => {
+      const encodedChunks = await Promise.all(
+        payload.chunks.map(async (c) => ({
+          clientChunkId: c.id,
+          audioBase64: await blobToBase64(c.wavBlob),
+          mimeType: c.mimeType,
+          startSeconds: c.startSeconds,
+        })),
+      );
+
+      const res = await fetch('/api/voice-live-turn-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: payload.signal,
+        body: JSON.stringify({
+          visitId: payload.targetVisitId,
+          chunks: encodedChunks,
+          checklistItems: payload.checklistItems,
+          recentSegments: payload.recentSegments,
+          activeQuestion: payload.activeQuestion ?? undefined,
+        }),
+      });
+
+      if (res.status === 404) {
+        return null; // Fallback to single-turn calls on older mock servers
+      }
+      if (!res.ok) {
+        throw new HttpTurnError(res.status);
+      }
+
+      const body = (await res.json()) as {
+        results: { clientChunkId: string; turn: LiveTurnServerResponse }[];
+      };
+      const chunkById = new Map(payload.chunks.map((c) => [c.id, c]));
+      const addedEntries: LiveTranscriptEntry[] = [];
+
+      for (const item of body.results ?? []) {
+        const sourceChunk = chunkById.get(item.clientChunkId);
+        const entry = await applyEvaluatedTurnResult({
+          targetVisitId: payload.targetVisitId,
+          data: item.turn,
+          hasAudioPayload: true,
+          recordingPartId: sourceChunk?.recordingPartId,
+          offsetInPartSec: sourceChunk?.offsetInPartSec,
+        });
+        if (entry) {
+          addedEntries.push(entry);
+        }
+      }
+
+      if (addedEntries.length > 0) {
+        void refreshVisitRecordingSummary(payload.targetVisitId);
+        setAllTranscriptHistory((prev) => [...prev, ...addedEntries]);
+      }
+
+      return body.results ?? [];
+    },
+    [applyEvaluatedTurnResult, refreshVisitRecordingSummary],
   );
 
   const drainQueue = useCallback(async () => {
-    if (drainingRef.current || paramsRef.current.isOffline) return;
+    if (paramsRef.current.isOffline) return;
+    if (drainingRef.current) {
+      pendingDrainRef.current = true;
+      return;
+    }
+
     drainingRef.current = true;
-    const drainVisitId = paramsRef.current.visitId;
     try {
-      let workingChecklist = paramsRef.current.getChecklistSnapshot();
-      let workingRecent = historyRef.current
-        .filter((h) => h.visitId === drainVisitId)
-        .slice(-5)
-        .map((h) => ({ timestamp: h.timestamp, speaker: h.speakerLabel, text: h.text }));
+      do {
+        pendingDrainRef.current = false;
+        const drainVisitId = paramsRef.current.visitId;
+        let workingChecklist = paramsRef.current.getChecklistSnapshot();
+        let workingRecent = historyRef.current
+          .filter((h) => h.visitId === drainVisitId)
+          .slice(-5)
+          .map((h) => ({ timestamp: h.timestamp, speaker: h.speakerLabel, text: h.text }));
 
-      while (!paramsRef.current.isOffline && paramsRef.current.visitId === drainVisitId) {
-        const pending = await listPendingVoiceChunks(drainVisitId);
-        setQueuedOfflineCount(pending.length);
-        if (pending.length === 0) break;
-
-        const nextChunk = pending[0];
-        setIsProcessingChunk(true);
-        try {
-          const audioBase64 = await blobToBase64(nextChunk.wavBlob);
-          const turnOut = await submitSingleTurnPayload({
-            targetVisitId: nextChunk.visitId,
-            audioBase64,
-            mimeType: nextChunk.mimeType,
-            startSeconds: nextChunk.startSeconds,
-            recordingPartId: nextChunk.recordingPartId,
-            offsetInPartSec: nextChunk.offsetInPartSec,
-            overrideChecklist: workingChecklist,
-            overrideRecent: workingRecent,
-          });
-          if (turnOut && !turnOut.skipped && turnOut.segment) {
-            workingChecklist = applyPatchesToSnapshot(workingChecklist, turnOut.patches);
-            workingRecent = [
-              ...workingRecent,
-              {
-                timestamp: turnOut.segment.timestamp,
-                speaker: turnOut.segment.speakerLabel,
-                text: turnOut.segment.text,
-              },
-            ].slice(-5);
+        while (!paramsRef.current.isOffline && paramsRef.current.visitId === drainVisitId) {
+          const pending = await listPendingVoiceChunks(drainVisitId);
+          setQueuedOfflineCount(pending.length);
+          if (pending.length === 0) {
+            retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
+            break;
           }
-          await removeVoiceChunk(nextChunk.id);
-          const remaining = await listPendingVoiceChunks(drainVisitId);
-          setQueuedOfflineCount(remaining.length);
-        } catch (err) {
-          // Drop malformed 400/422 chunks so a single bad payload can never poison-pill the queue
-          if (
-            err instanceof HttpTurnError &&
-            err.status >= 400 &&
-            err.status < 500 &&
-            err.status !== 429
-          ) {
+
+          setIsProcessingChunk(true);
+          const abortCtrl = new AbortController();
+          inFlightAbortRef.current = abortCtrl;
+
+          try {
+            // Fast offline-to-online catch-up: process up to 5 queued chunks in one parallel-STT batch
+            if (pending.length >= 2) {
+              const batch: QueuedVoiceChunk[] = [];
+              let batchBytes = 0;
+              for (const candidate of pending) {
+                if (batch.length >= MAX_BATCH_CHUNKS) break;
+                const size = candidate.wavBlob.size || 0;
+                if (batch.length > 0 && batchBytes + size > MAX_BATCH_WAV_BYTES) break;
+                batch.push(candidate);
+                batchBytes += size;
+              }
+
+              if (batch.length >= 2) {
+                const batchResults = await submitBatchTurnPayload({
+                  targetVisitId: drainVisitId,
+                  chunks: batch,
+                  checklistItems: workingChecklist,
+                  recentSegments: workingRecent,
+                  activeQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
+                  signal: abortCtrl.signal,
+                });
+
+                if (batchResults !== null) {
+                  for (const r of batchResults) {
+                    if (!r.turn.skipped && r.turn.segment) {
+                      workingChecklist = applyPatchesToSnapshot(workingChecklist, r.turn.patches);
+                      workingRecent = [
+                        ...workingRecent,
+                        {
+                          timestamp: r.turn.segment.timestamp,
+                          speaker: r.turn.segment.speakerLabel,
+                          text: r.turn.segment.text,
+                        },
+                      ].slice(-5);
+                    }
+                  }
+                  await Promise.all(batch.map((c) => removeVoiceChunk(c.id)));
+                  const remaining = await listPendingVoiceChunks(drainVisitId);
+                  setQueuedOfflineCount(remaining.length);
+                  retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
+                  // Refresh checklist snapshot from latest React ref in case onTurnEvaluated mutated state
+                  workingChecklist = paramsRef.current.getChecklistSnapshot();
+                  continue;
+                }
+              }
+            }
+
+            const nextChunk = pending[0];
+            const audioBase64 = await blobToBase64(nextChunk.wavBlob);
+            const turnOut = await submitSingleTurnPayload({
+              targetVisitId: nextChunk.visitId,
+              audioBase64,
+              mimeType: nextChunk.mimeType,
+              startSeconds: nextChunk.startSeconds,
+              recordingPartId: nextChunk.recordingPartId,
+              offsetInPartSec: nextChunk.offsetInPartSec,
+              overrideChecklist: workingChecklist,
+              overrideRecent: workingRecent,
+              overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
+              signal: abortCtrl.signal,
+            });
+            if (turnOut && !turnOut.skipped && turnOut.segment) {
+              workingChecklist = paramsRef.current.getChecklistSnapshot();
+              workingRecent = [
+                ...workingRecent,
+                {
+                  timestamp: turnOut.segment.timestamp,
+                  speaker: turnOut.segment.speakerLabel,
+                  text: turnOut.segment.text,
+                },
+              ].slice(-5);
+            }
             await removeVoiceChunk(nextChunk.id);
-            continue;
+            const remaining = await listPendingVoiceChunks(drainVisitId);
+            setQueuedOfflineCount(remaining.length);
+            retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
+          } catch (err) {
+            if (abortCtrl.signal.aborted || paramsRef.current.isOffline) {
+              break;
+            }
+            // Drop malformed 400/422 chunks so a single bad payload can never poison-pill the queue
+            if (
+              err instanceof HttpTurnError &&
+              err.status >= 400 &&
+              err.status < 500 &&
+              err.status !== 429
+            ) {
+              await removeVoiceChunk(pending[0].id);
+              continue;
+            }
+            setVisitBadge(
+              drainVisitId,
+              `${pending.length} ${pending.length === 1 ? 'Segment' : 'Segmente'} gepuffert · warte auf API-Server`,
+            );
+            break;
+          } finally {
+            if (inFlightAbortRef.current === abortCtrl) {
+              inFlightAbortRef.current = null;
+            }
           }
-          setVisitBadge(
-            drainVisitId,
-            `${pending.length} ${pending.length === 1 ? 'Segment' : 'Segmente'} gepuffert · warte auf API-Server`,
-          );
-          break;
         }
-      }
+      } while (pendingDrainRef.current && !paramsRef.current.isOffline);
     } finally {
       setIsProcessingChunk(false);
       drainingRef.current = false;
     }
-  }, [submitSingleTurnPayload, setVisitBadge]);
+  }, [submitBatchTurnPayload, submitSingleTurnPayload, setVisitBadge]);
 
   useEffect(() => {
-    void refreshOfflineCount();
-    if (!params.isOffline) {
-      void drainQueue();
+    const wasOffline = prevOfflineRef.current;
+    prevOfflineRef.current = params.isOffline;
+
+    if (params.isOffline) {
+      // Immediately cancel any stalled in-flight HTTP turn so the chunk stays queued and drainingRef frees up
+      inFlightAbortRef.current?.abort();
+      void refreshOfflineCount();
+      return;
     }
+
+    if (wasOffline) {
+      // Coming back online: seal any already-spoken utterance waiting in a brief pause and flush immediately
+      audioResourcesRef.current.flushReadyPauseUtterance?.();
+      retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
+    }
+
+    void refreshOfflineCount();
+    void drainQueue();
   }, [params.isOffline, params.visitId, drainQueue, refreshOfflineCount]);
 
   useEffect(() => {
-    if (queuedOfflineCount === 0 || params.isOffline) return;
-    const retryTimer = window.setInterval(() => {
-      if (!paramsRef.current.isOffline && !drainingRef.current) {
+    const handleBrowserOnline = () => {
+      if (!paramsRef.current.isOffline) {
+        retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
+        audioResourcesRef.current.flushReadyPauseUtterance?.();
         void drainQueue();
       }
-    }, 3500);
-    return () => window.clearInterval(retryTimer);
+    };
+    window.addEventListener('online', handleBrowserOnline);
+    return () => window.removeEventListener('online', handleBrowserOnline);
+  }, [drainQueue]);
+
+  useEffect(() => {
+    if (queuedOfflineCount === 0 || params.isOffline) return;
+    let cancelled = false;
+    let timerId = 0;
+
+    const scheduleRetry = () => {
+      const delay = retryDelayMsRef.current;
+      timerId = window.setTimeout(() => {
+        if (cancelled || paramsRef.current.isOffline) return;
+        retryDelayMsRef.current = Math.min(MAX_RECONNECT_RETRY_MS, Math.round(delay * 1.7));
+        void drainQueue().finally(() => {
+          if (!cancelled && !paramsRef.current.isOffline) {
+            scheduleRetry();
+          }
+        });
+      }, delay);
+    };
+
+    scheduleRetry();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
   }, [queuedOfflineCount, params.isOffline, drainQueue]);
 
   useEffect(() => {
@@ -759,6 +1001,7 @@ export function useContinuousVoiceCopilot(params: {
         res.flushCurrentUtterance();
       }
       res.flushCurrentUtterance = null;
+      res.flushReadyPauseUtterance = null;
 
       if (res.rafId) {
         window.cancelAnimationFrame(res.rafId);
@@ -1191,6 +1434,12 @@ export function useContinuousVoiceCopilot(params: {
         }
       };
 
+      audioResourcesRef.current.flushReadyPauseUtterance = () => {
+        if (inSpeech && activeSampleCount >= MIN_SPEECH_SAMPLES && silenceMs >= 200) {
+          sealCurrentUtterance(false);
+        }
+      };
+
       processor.onaudioprocess = (ev) => {
         if (!isListeningRef.current) return;
         const channel = ev.inputBuffer.getChannelData(0);
@@ -1248,7 +1497,7 @@ export function useContinuousVoiceCopilot(params: {
         }
 
         if (
-          (utteranceSec >= 0.65 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
+          (utteranceSec >= 0.42 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
           (utteranceSec >= BREATH_PAUSE_AFTER_SEC && silenceMs >= BREATH_PAUSE_SILENCE_MS)
         ) {
           sealCurrentUtterance(false);
