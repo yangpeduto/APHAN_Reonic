@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ImagePlus, RotateCcw, SwitchCamera, X } from 'lucide-react';
 import { analyzeImageBlob, assessRgbaPixels, type QualityIssueCode } from '../photoQuality';
+import { addCenterSharpnessCheck } from './centerSharpness';
 import type { Status } from '../../domain';
 import {
   TOUR_CANVAS_HEIGHT,
@@ -927,7 +928,7 @@ export function CameraViewfinderModal({
         type: 'image/jpeg',
       });
       // Same local check the checklist runs on every photo: a frame it would reject is no ✓.
-      const report = await analyzeImageBlob(file);
+      const report = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
       if (session !== sessionRef.current) return;
       if (report.status === 'warn') {
         selectSlot(matched.id);
@@ -1189,7 +1190,7 @@ export function CameraViewfinderModal({
 
     // Video-tour manual shutter keeps the instant QR-green capture behavior
     if (mode === 'video') {
-      const report = await analyzeImageBlob(file);
+      const report = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
       if (session !== sessionRef.current) return;
       if (report.status === 'warn') {
         showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
@@ -1218,7 +1219,7 @@ export function CameraViewfinderModal({
     const previewUrl = URL.createObjectURL(blob);
     updatePhotoReview({ phase: 'checking', previewUrl, slotId: slot?.id, slotLabel });
 
-    const localReport = await analyzeImageBlob(file);
+    const localReport = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
     if (session !== sessionRef.current) {
       URL.revokeObjectURL(previewUrl);
       return;
