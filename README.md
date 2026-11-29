@@ -5,7 +5,7 @@ Built for the **Reonic track** at **Big Berlin Hack 2026**, the live extraction,
 
 ### Try It Live — No API Keys Needed
 
-- **Hosted demo:** [`aphan-reonic.onrender.com`](https://aphan-reonic.onrender.com) — the **access code / ready-to-open judge link is in our submission form** (kept out of this public repo so nobody can burn our API quota). Works on phone and laptop; open it in Safari/Chrome, not inside a messenger's in-app browser.
+- **Judge link (full live AI, opens directly):** **[aphan-reonic.onrender.com/#access=O_XTZCny4D2lYLQj](https://aphan-reonic.onrender.com/#access=O_XTZCny4D2lYLQj)** — the access code is removed from the address bar right after opening. Without the code, [`aphan-reonic.onrender.com`](https://aphan-reonic.onrender.com) shows labelled offline demo snapshots only. (Code is rotated after judging.) Works on phone and laptop; open it in Safari/Chrome, not inside a messenger's in-app browser.
 - **Judges need no keys of their own:** all partner keys (Gemini, Gradium, Tavily, Vonage, ClickHouse) live only as server-side environment variables on the host. The browser never sees them.
 - **First open can take ~50 s:** the free Render instance sleeps after 15 min idle. After waking, the server pre-warms the five demo cases `TC-01`–`TC-05` so their checklists load fast.
 - **Honest labels:** results analysed by Gemini show **`Live`**. If the AI is unavailable, the UI says **`Demo (ohne KI)`** / `Demo-Modus · ohne KI` and falls back to the rule-based demo matcher. We never present demo output as live AI.
