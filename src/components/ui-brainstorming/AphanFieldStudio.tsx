@@ -924,6 +924,16 @@ export function AphanFieldStudio({
     ? visitPendingAnswers.find((p) => p.itemId === selectedItem.id)
     : undefined;
 
+  /** The answer is proven; the consultant confirms that the cost risk is planned into the offer. */
+  function acknowledgeRisk(item: BrainstormChecklistItem) {
+    const nextItems = itemsRef.current.map((it) =>
+      it.id === item.id ? { ...it, humanEdited: true } : it,
+    );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    notify(`Kostenrisiko für „${item.label}“ eingeplant`);
+  }
+
   function confirmPendingAnswer(proposal: PendingAnswer) {
     const nextItems = itemsRef.current.map((it) =>
       it.id !== proposal.itemId
@@ -2624,7 +2634,11 @@ export function AphanFieldStudio({
                 <div className="ap-detail-card">
                   <div className="ap-detail-meta">
                     <span className="ap-eyebrow">
-                      {getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
+                      {selectedItem.status === 'filled' &&
+                      hasOpenRisk(selectedItem) &&
+                      !selectedPendingAnswer
+                        ? 'Belegt · Kostenrisiko offen'
+                        : getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
                     </span>
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
                     {dataSourceLabel === 'Beispielfall' && !isSignatureItem(selectedItem) && (
@@ -2764,7 +2778,11 @@ export function AphanFieldStudio({
                     <div className="ap-risk-box">
                       <div className="ap-risk-top">
                         <div>
-                          <span className="ap-eyebrow">Kalkulationsrisiko</span>
+                          <span className="ap-eyebrow">
+                            {selectedItem.status === 'filled' && selectedItem.humanEdited
+                              ? 'Kalkulationsrisiko · eingeplant'
+                              : 'Kalkulationsrisiko'}
+                          </span>
                           <strong>{relatedRisk.title}</strong>
                         </div>
                         <span className="ap-eur-pill">
@@ -2791,6 +2809,17 @@ export function AphanFieldStudio({
                           ) : null}
                         </small>
                       </details>
+                      {/* The answer is proven, only the cost decision is open: one tap settles it. */}
+                      {selectedItem.status === 'filled' && hasOpenRisk(selectedItem) && (
+                        <button
+                          type="button"
+                          className="ap-dark-action ap-risk-ack"
+                          onClick={() => acknowledgeRisk(selectedItem)}
+                        >
+                          <Check size={16} />
+                          <span>Im Angebot eingeplant</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

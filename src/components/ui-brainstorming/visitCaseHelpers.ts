@@ -198,7 +198,8 @@ export function getChecklistRowSubtitle(
   }
   if (risk) {
     const val = cleanVal || 'Belegt';
-    return `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
+    // Say what the amount is: without the word it reads like a second, unexplained value.
+    return `${val} · Risiko ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
   }
   return cleanVal || 'Belegt';
 }

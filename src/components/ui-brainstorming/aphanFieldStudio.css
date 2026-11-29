@@ -3609,3 +3609,9 @@
   font-size: 13px;
   line-height: 1.4;
 }
+
+/* Settles an open cost risk on a proven answer (detail card). */
+.ap-risk-ack {
+  width: 100%;
+  margin-top: 12px;
+}
