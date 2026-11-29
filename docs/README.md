@@ -244,6 +244,7 @@ Regeln im Detail: [`CONTRIBUTING.md`](../CONTRIBUTING.md). Aufgaben und Zeitplan
 | [`SUBMISSION-CHECKLIST.md`](SUBMISSION-CHECKLIST.md)                                               | Was vor der Abgabe noch offen ist.                                                      |
 | [`RECHERCHE-USP.md`](RECHERCHE-USP.md)                                                             | Marktlücke, USP, belastbare Zahlen. Stand Sa. 16:00.                                    |
 | [`pitch/PITCH-DECK.md`](pitch/PITCH-DECK.md), [`pitch/DEMO-2MIN.md`](pitch/DEMO-2MIN.md)           | Folien und Skript für das Abgabevideo.                                                  |
+| [`pitch/SPRACHE-FUNKTIONEN.md`](pitch/SPRACHE-FUNKTIONEN.md)                                       | Was die Sprachfunktion kann, mit Demo-Sätzen und Messwerten.                            |
 | [`archiv/`](archiv/README.md)                                                                      | Überholte Dokumente. Nicht als Vorgabe lesen.                                           |
 
 ---
