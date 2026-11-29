@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
 import {
+  OPEN_HAK_HINT,
   componentNameFromLabel,
   normalizeLiveFrameAnswer,
+  tidyHint,
   validateLiveFrameBody,
   type LiveFrameTarget,
 } from '../../server/live-frame-check.ts';
@@ -264,7 +266,9 @@ test('e-scooter photo decision returns green pass or red reject with clear Germa
     isOffline: false,
   });
   assert.equal(localReject.status, 'reject');
-  assert.match(localReject.detail, /Unscharf/i);
+  // Same shape as the online check: reason in the title, short instruction below.
+  assert.equal(localReject.headline, 'Passt nicht · Unscharf');
+  assert.equal(localReject.detail, 'Handy ruhig halten.');
 
   // 2. Online AI check pass -> green pass
   const aiPass = evaluateCapturedPhotoDecision({
@@ -532,4 +536,98 @@ test('photo-verify: a part of the requirement the model cannot see, or a turned 
     t,
   );
   assert.equal(scan.verdict, 'check');
+});
+
+test('open service connection box: a warning, never "wrong motif", never a pass', () => {
+  const t: LiveFrameTarget[] = [{ id: 'hak', label: 'Foto vom Hausanschlusskasten (HAK)' }];
+  for (const verdict of ['check', 'none', 'retry']) {
+    const out = normalizeLiveFrameAnswer(
+      {
+        component: 'Offener Hausanschlusskasten',
+        matchedItemId: verdict === 'none' ? 'none' : 'hak',
+        sharpEnough: true,
+        fullyVisible: true,
+        legible: true,
+        infoSufficient: true,
+        rejectReasons: ['wrong_subject', 'open_hak'],
+        verdict,
+        hint: 'Deckel schließen',
+        elements: [],
+        textOrientation: 'normal',
+        upright: true,
+      },
+      t,
+      { mode: 'photo-verify', focusItemId: 'hak' },
+    );
+    assert.equal(out.verdict, 'retry');
+    assert.equal(out.hint, OPEN_HAK_HINT);
+    assert.equal(out.rejectReasons[0], 'open_hak');
+  }
+  const decision = evaluateCapturedPhotoDecision({
+    slotLabel: 'Foto vom Hausanschlusskasten (HAK)',
+    localReport: {
+      status: 'good',
+      issues: [],
+      summary: '',
+      guidance: '',
+      metrics: { width: 1280, height: 960, brightness: 130, sharpness: 240, glareRatio: 0 },
+    },
+    liveResult: {
+      mode: 'live-gemini',
+      verdict: 'retry',
+      matchedItemId: 'hak',
+      component: 'Offener Hausanschlusskasten',
+      hint: OPEN_HAK_HINT,
+      rejectReasons: ['open_hak'],
+      latencyMs: 900,
+    },
+    isOffline: false,
+  });
+  assert.equal(decision.headline, 'Achtung · Hausanschlusskasten offen');
+  assert.equal(decision.detail, 'Nicht anfassen. Netzbetreiber informieren.');
+});
+
+test('hints: no "bitte", no "leider", no slash; the sealed sentence only without a concrete reason', () => {
+  assert.equal(
+    tidyHint('Sicherungswert auf dem Etikett ist leider abgerissen/unleserlich.'),
+    'Sicherungswert auf dem Etikett ist abgerissen oder unleserlich.',
+  );
+  assert.equal(tidyHint('Bitte näher herangehen'), 'Näher herangehen');
+
+  // F-42 runde 1: finger in front of the box got "Geschlossen lassen, ganz ins Bild nehmen".
+  const finger = normalizeLiveFrameAnswer(
+    {
+      component: 'Hausanschlusskasten',
+      matchedItemId: 'hak-photo',
+      fullyVisible: true,
+      legible: false,
+      rejectReasons: ['obstructed'],
+      verdict: 'retry',
+      hint: '',
+    },
+    TARGETS,
+  );
+  assert.match(finger.hint, /Finger/);
+});
+
+test('photo-verify: a finger on the lens is named before what it hides (F-42 runde 2)', () => {
+  const out = normalizeLiveFrameAnswer(
+    {
+      component: 'Hausanschlusskasten',
+      matchedItemId: 'hak-photo',
+      sharpEnough: true,
+      fullyVisible: true,
+      legible: false,
+      infoSufficient: false,
+      rejectReasons: ['obstructed'],
+      verdict: 'retry',
+      hint: '',
+      elements: [{ name: 'Sicherungswert', visible: false }],
+      textOrientation: 'normal',
+      upright: true,
+    },
+    TARGETS,
+    { mode: 'photo-verify', focusItemId: 'hak-photo' },
+  );
+  assert.equal(out.hint, 'Verdeckt: Finger oder Hindernis aus dem Bild');
 });

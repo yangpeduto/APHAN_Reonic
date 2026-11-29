@@ -37,11 +37,10 @@ const ISSUE_LABELS: Record<QualityIssueCode, string> = {
 };
 
 const ISSUE_GUIDANCE: Record<QualityIssueCode, string> = {
-  too_dark:
-    'Kellerlicht oder Taschenlampe einschalten, damit Klemmen und Beschriftungen lesbar sind.',
-  blurry: 'Handy ruhig halten und auf das Bauteil scharf stellen.',
-  glare: 'Leicht schräg fotografieren, damit Blitz oder Lampe nicht auf Glas oder Metall spiegeln.',
-  low_resolution: 'Näher herangehen und das Foto in voller Größe aufnehmen.',
+  too_dark: 'Licht oder Taschenlampe einschalten.',
+  blurry: 'Handy ruhig halten, scharf stellen.',
+  glare: 'Leicht schräg fotografieren, ohne Blitz.',
+  low_resolution: 'Foto in voller Größe aufnehmen.',
 };
 
 export function getIssueLabel(code: QualityIssueCode): string {

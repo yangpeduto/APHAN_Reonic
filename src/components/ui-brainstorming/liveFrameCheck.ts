@@ -4,7 +4,7 @@
  */
 
 import { componentNameFromLabel } from '../../pipeline/componentName.ts';
-import type { PhotoQualityReport } from '../photoQuality';
+import { getIssueLabel, type PhotoQualityReport } from '../photoQuality.ts';
 
 export type LiveFrameTarget = { id: string; label: string; requirement?: string };
 
@@ -18,7 +18,8 @@ export type LiveFrameRejectReason =
   | 'cropped'
   | 'wrong_subject'
   | 'unreadable_details'
-  | 'tilted';
+  | 'tilted'
+  | 'open_hak';
 
 export type LiveFrameResponse = {
   mode: 'live-gemini' | 'unavailable';
@@ -51,6 +52,7 @@ const REJECT_REASON_LABELS: Record<LiveFrameRejectReason, string> = {
   wrong_subject: 'Falsches Motiv',
   unreadable_details: 'Details unlesbar',
   tilted: 'Schief',
+  open_hak: 'Hausanschlusskasten offen',
 };
 
 /**
@@ -69,10 +71,12 @@ export function evaluateCapturedPhotoDecision(params: {
   const slotLabel = componentNameFromLabel(params.slotLabel);
 
   if (localReport.status === 'warn') {
+    // Same shape as the online check: reason in the title, one short instruction below.
+    const first = localReport.issues[0];
     return {
       status: 'reject',
-      headline: 'Foto passt noch nicht',
-      detail: `${localReport.summary}: ${localReport.guidance}`,
+      headline: first ? `Passt nicht · ${getIssueLabel(first)}` : 'Passt nicht',
+      detail: localReport.guidance,
       source: 'offline-local',
       reasons: localReport.issues,
     };
@@ -122,8 +126,11 @@ export function evaluateCapturedPhotoDecision(params: {
 
   return {
     status: 'reject',
-    headline:
-      reasonTags.length > 0 ? `Passt nicht · ${reasonTags[0]}` : 'Foto reicht noch nicht aus',
+    headline: liveResult.rejectReasons?.includes('open_hak')
+      ? 'Achtung · Hausanschlusskasten offen'
+      : reasonTags.length > 0
+        ? `Passt nicht · ${reasonTags[0]}`
+        : 'Foto reicht noch nicht aus',
     detail,
     source: 'live-ai',
     reasons: liveResult.rejectReasons ?? [],
