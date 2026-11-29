@@ -124,7 +124,7 @@ Entschieden von Sascha in der Nacht 28./29.11. Verbindliche Fassung für die Obe
 - Tablet quer: zwei Spalten. Links Gespräch und Checkliste, rechts Beleg und Entscheidung.
 - Tablet hoch: wie Handy. Das Detail kommt als Blatt von unten.
 - PC: wie Tablet quer.
-- Der Tablet-Abschnitt in `UI-RULES.md` wird gerade auf diesen Stand gebracht. Bei Abweichung gilt diese Liste.
+- Maße und Einzelheiten je Gerät stehen in `UI-RULES.md`, Abschnitt 1.
 
 ### Texte
 
