@@ -1018,7 +1018,44 @@
   color: rgba(255, 255, 255, 0.78);
 }
 
-/* "Beantwortet" confirmation with a tap target to the quote (evidence) of the ticked answer. */
+/* "Beantwortet" confirmation with a tap target to the quote (evidence) of the ticked answer,
+   plus "Rückgängig". A proposal that waits for OK uses the same calm row without the tick. */
+.ap-instant-match-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ap-instant-match-row .ap-instant-match-pill {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+
+.ap-instant-match-undo {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  background: transparent;
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-instant-match-row.is-proposal .ap-instant-match-pill {
+  border-style: dashed;
+}
+
+.ap-question-card.is-recording .ap-instant-match-undo {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
 .ap-instant-match-pill {
   margin-top: 10px;
   width: 100%;

@@ -457,12 +457,15 @@ export function useContinuousVoiceCopilot(params: {
   getRecordingMode?: (visitId: string) => VoiceRecordingMode | undefined;
   /** Richer view of the displayed question for the in-speech instant matcher. */
   getInstantQuestionTarget?: () => ActiveQuestionTarget | null;
-  /** In-speech instant match of the displayed question (provisional, server verifies it). */
+  /**
+   * In-speech instant match of the displayed question (provisional, server verifies it).
+   * Returns `false` when the answer was not ticked (e.g. kept as a proposal that waits for OK).
+   */
   onInstantQuestionMatched?: (
     visitId: string,
     match: InstantQuestionMatchResult,
     segmentId: string,
-  ) => void;
+  ) => boolean | void;
   onTurnEvaluated: (
     visitId: string,
     turn: LiveTurnServerResponse,
@@ -707,8 +710,12 @@ export function useContinuousVoiceCopilot(params: {
           }).then(() => refreshVisitRecordingSummary(slice.visitId));
         }
 
-        paramsRef.current.onInstantQuestionMatched?.(slice.visitId, match, stitched.segmentId);
-        setVisitBadge(slice.visitId, match.statusAnnouncement);
+        const ticked = paramsRef.current.onInstantQuestionMatched?.(
+          slice.visitId,
+          match,
+          stitched.segmentId,
+        );
+        if (ticked !== false) setVisitBadge(slice.visitId, match.statusAnnouncement);
 
         // A bare "Ja"/"Nein" for the just answered question must not bleed into the next one.
         const nextFront = paramsRef.current.getInstantQuestionTarget?.() ?? null;

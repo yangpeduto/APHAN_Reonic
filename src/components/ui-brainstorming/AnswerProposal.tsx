@@ -1,4 +1,5 @@
 import { Check, ChevronRight } from 'lucide-react';
+import type { SpokenAnswerHoldReason } from './spokenAnswerHold';
 import './answerProposal.css';
 
 /**
@@ -22,6 +23,11 @@ export type PendingAnswer = {
   /** Position in the recording, e.g. "00:42". */
   timestamp: string;
   evidenceId: string;
+  /**
+   * Why the answer waits for OK. `replace` (or absent, older saved state) takes over the question
+   * card; `hedged` and `sensitive` wait in the checklist while the card moves on.
+   */
+  holdReason?: SpokenAnswerHoldReason;
 };
 
 export { expandTradeAbbreviations } from './spokenAnswerPolicy.ts';

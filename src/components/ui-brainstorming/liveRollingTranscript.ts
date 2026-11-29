@@ -81,6 +81,8 @@ export type InstantQuestionMatchResult = {
   requiresHumanReview?: boolean;
   hazard?: InstantHazardKind;
   note: string;
+  /** The heard answer around the quote, so the client can tell a guess ("ich denke …") apart. */
+  answerText?: string;
 };
 
 const NON_SPEECH_NOISE_RE =
@@ -1501,5 +1503,6 @@ export function tryInstantMatchActiveQuestion(params: {
     provisional: true,
     hazard: 'none',
     note: sanitizeNoDashes(`Live aus Gespräch (${timestamp}) belegt: „${verbatimQuote}“.`),
+    answerText: declarativeText,
   };
 }

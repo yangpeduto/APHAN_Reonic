@@ -192,10 +192,13 @@ function formatPhotoValueFallback(item: BrainstormChecklistItem, rawVal: string)
 export function getChecklistRowSubtitle(
   item: BrainstormChecklistItem,
   risk?: BrainstormRisk,
-  pendingAnswer?: { answer: string },
+  pendingAnswer?: { answer: string; holdReason?: string },
 ): string {
   if (pendingAnswer) {
-    return `${pendingAnswer.answer} · OK offen`;
+    // A vague or risky spoken answer is only a proposal until the consultant taps OK.
+    return pendingAnswer.holdReason === 'hedged' || pendingAnswer.holdReason === 'sensitive'
+      ? `Vorschlag · ${pendingAnswer.answer} · OK offen`
+      : `${pendingAnswer.answer} · OK offen`;
   }
   if (item.status !== 'filled' && item.pendingAudioEvidenceState === 'pending') {
     return 'Im Gespräch geklärt · Beleg folgt';

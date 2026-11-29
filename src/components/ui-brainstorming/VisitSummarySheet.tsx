@@ -24,6 +24,8 @@ export type VisitSummarySheetProps = {
   evidenceMap: Record<string, BrainstormEvidence>;
   risks: BrainstormRisk[];
   localFileNamesByUrl?: Record<string, string>;
+  /** Points whose spoken answer waits for OK ("Vorschlag · OK offen"); they stay open. */
+  awaitingConfirmationItemIds?: readonly string[];
   isReconciling?: boolean;
   onBeforeCompleteVisit?: () => Promise<{
     items: BrainstormChecklistItem[];
@@ -38,7 +40,8 @@ export type VisitSummarySheetProps = {
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
-function openStatusSubtitle(item: BrainstormChecklistItem): string {
+function openStatusSubtitle(item: BrainstormChecklistItem, awaitingConfirmation = false): string {
+  if (awaitingConfirmation) return 'Vorschlag · OK offen';
   if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
   if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
   if (item.status === 'conflict') return 'Widerspruch · Foto vs. Aussage';
@@ -54,6 +57,7 @@ export function VisitSummarySheet({
   evidenceMap,
   risks,
   localFileNamesByUrl,
+  awaitingConfirmationItemIds,
   isReconciling = false,
   onBeforeCompleteVisit,
   onClose,
@@ -83,8 +87,17 @@ export function VisitSummarySheet({
         evidenceMap,
         risks,
         localFileNamesByUrl,
+        awaitingConfirmationItemIds,
       }),
-    [visit, sourceLabel, items, evidenceMap, risks, localFileNamesByUrl],
+    [
+      visit,
+      sourceLabel,
+      items,
+      evidenceMap,
+      risks,
+      localFileNamesByUrl,
+      awaitingConfirmationItemIds,
+    ],
   );
 
   const openChecklistItems = useMemo(() => {
@@ -113,6 +126,7 @@ export function VisitSummarySheet({
         evidenceMap: reconciled?.evidenceMap ?? evidenceMap,
         risks: reconciled?.risks ?? risks,
         localFileNamesByUrl,
+        awaitingConfirmationItemIds,
       });
       setCompletedDoc(finalDoc);
       setFeedback(null);
@@ -240,7 +254,12 @@ export function VisitSummarySheet({
                             <span className="ap-summary-open-title">
                               {getItemDisplayLabel(item)}
                             </span>
-                            <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
+                            <span className="ap-summary-open-meta">
+                              {openStatusSubtitle(
+                                item,
+                                awaitingConfirmationItemIds?.includes(item.id),
+                              )}
+                            </span>
                           </span>
                           <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
                         </button>

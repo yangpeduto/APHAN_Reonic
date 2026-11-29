@@ -324,10 +324,15 @@ function itemCategoryRank(item: BrainstormChecklistItem): number {
 export function getOrderedOpenQuestions(
   scopedItems: BrainstormChecklistItem[],
   activeZone: ZoneId | 'all',
+  awaitingConfirmationItemIds?: ReadonlySet<string>,
 ): BrainstormChecklistItem[] {
-  // Questions pre-checked in conversation ("Beleg folgt") leave the card right away.
+  // Questions pre-checked in conversation ("Beleg folgt") and questions whose spoken answer waits
+  // for the consultant's OK ("Vorschlag · OK offen") leave the card right away.
   const openItems = scopedItems.filter(
-    (item) => item.status !== 'filled' && item.pendingAudioEvidenceState !== 'pending',
+    (item) =>
+      item.status !== 'filled' &&
+      item.pendingAudioEvidenceState !== 'pending' &&
+      !awaitingConfirmationItemIds?.has(item.id),
   );
 
   return [...openItems].sort((a, b) => {
@@ -354,13 +359,15 @@ export function getQuestionCardState(
   scopedItems: BrainstormChecklistItem[],
   activeZone: ZoneId | 'all',
   askAgainItemId?: string | null,
+  awaitingConfirmationItemIds?: ReadonlySet<string>,
 ): QuestionCardState {
   if (askAgainItemId) {
     const askAgainItem = scopedItems.find(
       (item) =>
         item.id === askAgainItemId &&
         item.status !== 'filled' &&
-        item.pendingAudioEvidenceState !== 'pending',
+        item.pendingAudioEvidenceState !== 'pending' &&
+        !awaitingConfirmationItemIds?.has(item.id),
     );
     if (askAgainItem && !isPhotoOnlyItem(askAgainItem)) {
       return {
@@ -372,8 +379,21 @@ export function getQuestionCardState(
     }
   }
 
-  const ordered = getOrderedOpenQuestions(scopedItems, activeZone);
+  const ordered = getOrderedOpenQuestions(scopedItems, activeZone, awaitingConfirmationItemIds);
   if (ordered.length === 0) {
+    if (
+      awaitingConfirmationItemIds &&
+      scopedItems.some(
+        (item) => item.status !== 'filled' && awaitingConfirmationItemIds.has(item.id),
+      )
+    ) {
+      return {
+        kind: 'complete',
+        eyebrow: 'Gespräch',
+        headline: 'Alle Fragen geklärt',
+        subline: 'Vorschläge warten auf OK',
+      };
+    }
     if (scopedItems.some((item) => item.pendingAudioEvidenceState === 'pending')) {
       return {
         kind: 'complete',

@@ -82,7 +82,16 @@ import {
   expandTradeAbbreviations,
   type PendingAnswer,
 } from './AnswerProposal';
-import { shouldHoldSpokenPatchForConfirmation } from './spokenAnswerPolicy';
+import {
+  buildSpokenTickUndoEntry,
+  confirmSpokenAnswer,
+  decideSpokenAnswerHold,
+  formatSpokenFeedbackText,
+  isBlockingHoldReason,
+  undoSpokenTicks,
+  type SpokenAnswerHoldReason,
+  type SpokenTickUndoEntry,
+} from './spokenAnswerHold';
 import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
@@ -185,12 +194,6 @@ function isStrictPhotoOnlySlot(item: BrainstormChecklistItem): boolean {
   );
 }
 
-/** "Steht das Gebäude unter Denkmalschutz? Nein" / "Hauptsicherung: 63 A" */
-function formatTickFeedback(label: string, value: string): string {
-  const cleanLabel = label.trim();
-  return /[?:]$/.test(cleanLabel) ? `${cleanLabel} ${value}` : `${cleanLabel}: ${value}`;
-}
-
 /** Restored from browser storage, so only plain `appointmentId -> caseId` strings are kept. */
 function sanitizeTestCaseOverrides(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -232,14 +235,21 @@ export function AphanFieldStudio({
   const [risks, setRisks] = useState<BrainstormRisk[]>([]);
   // Answers heard in the conversation wait here until the consultant confirms them.
   const [pendingAnswers, setPendingAnswers] = useState<PendingAnswer[]>([]);
-  // Short confirmation in the question card when a spoken answer was ticked off instantly.
+  // Short confirmation in the question card when a spoken answer was ticked off instantly
+  // (with "Rückgängig"), or when it was only kept as a proposal that waits for OK.
   const [instantTickFeedback, setInstantTickFeedback] = useState<{
     visitId: string;
     itemId: string;
     evidenceId: string;
     text: string;
     timestamp: string;
+    kind?: 'ticked' | 'proposal';
+    /** Number of points ticked by the same statement ("✓ 2 Antworten erkannt"). */
+    count?: number;
+    undo?: SpokenTickUndoEntry[];
   } | null>(null);
+  // Undone spoken ticks: the verification of the same statement must not tick them again.
+  const undoneVoiceTicksRef = useRef<Map<string, { atMs: number; value: string }>>(new Map());
   // Answers ticked before the LLM looked at them (in-speech instant match or the server's
   // deterministic early phase). Until verified, the verifying turn may silently correct them;
   // a newer statement owns the item and an older verification never overwrites it.
@@ -297,6 +307,8 @@ export function AphanFieldStudio({
   activeZoneRef.current = activeZone;
   const askAgainItemIdRef = useRef<string | null>(askAgainItemId);
   askAgainItemIdRef.current = askAgainItemId;
+  const pendingAnswersRef = useRef<PendingAnswer[]>(pendingAnswers);
+  pendingAnswersRef.current = pendingAnswers;
   const activeAppointmentScopesRef = useRef<VisitScopeTag[]>(activeAppointment.scopes);
   activeAppointmentScopesRef.current = activeAppointment.scopes;
   const autoDetectedScopesRef = useRef<VisitScopeTag[]>(autoDetectedScopes);
@@ -382,12 +394,13 @@ export function AphanFieldStudio({
   // Provisional ticks belong to one visit (item ids repeat across visits).
   useEffect(() => {
     provisionalVoiceTicksRef.current.clear();
+    undoneVoiceTicksRef.current.clear();
     setInstantTickFeedback(null);
   }, [activeAppointment.id]);
 
   useEffect(() => {
     if (!instantTickFeedback) return;
-    const t = window.setTimeout(() => setInstantTickFeedback(null), 5200);
+    const t = window.setTimeout(() => setInstantTickFeedback(null), 3500);
     return () => window.clearTimeout(t);
   }, [instantTickFeedback]);
 
@@ -412,6 +425,11 @@ export function AphanFieldStudio({
       scoped,
       activeZoneRef.current,
       askAgainItemIdRef.current,
+      new Set(
+        pendingAnswersRef.current
+          .filter((p) => p.visitId === activeAppointmentIdRef.current)
+          .map((p) => p.itemId),
+      ),
     );
     if (
       cardState.kind !== 'question' ||
@@ -462,13 +480,19 @@ export function AphanFieldStudio({
     targetVisitId: string,
     match: InstantQuestionMatchResult,
     segmentId: string,
-  ): void {
-    if (targetVisitId !== activeAppointmentIdRef.current) return;
+  ): boolean {
+    if (targetVisitId !== activeAppointmentIdRef.current) return false;
     const target = itemsRef.current.find((i) => i.id === match.itemId);
-    if (!target || target.humanEdited) return;
-    if (isSignatureItem(target) || isStrictPhotoOnlySlot(target)) return;
+    if (!target || target.humanEdited) return false;
+    if (isSignatureItem(target) || isStrictPhotoOnlySlot(target)) return false;
     const isReAsked = askAgainItemIdRef.current === target.id;
-    if (target.status !== 'missing' && !isReAsked) return;
+    if (target.status !== 'missing' && !isReAsked) return false;
+    const recentlyUndone = undoneVoiceTicksRef.current.get(target.id);
+    if (recentlyUndone && Date.now() - recentlyUndone.atMs < 20_000) return false;
+    const holdReason = decideSpokenAnswerHold(target, match, {
+      askAgainItemId: askAgainItemIdRef.current,
+      segmentText: match.answerText ?? match.verbatimQuote,
+    });
 
     const evId = `ev-${segmentId}-${target.id}`;
     const evidence: BrainstormEvidence = {
@@ -490,6 +514,39 @@ export function AphanFieldStudio({
 
     const proposed = expandTradeAbbreviations(match.proposedValue);
     const short = expandTradeAbbreviations(match.shortValue || match.proposedValue);
+
+    if (holdReason) {
+      // A guess or a risky point: only a proposal. The card moves on, the point waits for OK.
+      queueSpokenProposals(targetVisitId, [
+        {
+          visitId: targetVisitId,
+          itemId: target.id,
+          question: formatConciseQuestion(target),
+          answer: short,
+          proposedValue: proposed,
+          transcriptProposal: proposed,
+          quote: match.verbatimQuote,
+          speakerLabel: match.speakerRole,
+          timestamp: match.timestamp,
+          evidenceId: evId,
+          holdReason,
+        },
+      ]);
+      if (isReAsked) {
+        askAgainItemIdRef.current = null;
+        setAskAgainItemId(null);
+      }
+      setInstantTickFeedback({
+        visitId: targetVisitId,
+        itemId: target.id,
+        evidenceId: evId,
+        text: formatSpokenFeedbackText(target.label, short),
+        timestamp: match.timestamp,
+        kind: 'proposal',
+      });
+      return false;
+    }
+
     const nextItems = itemsRef.current.map((it) => {
       if (it.id !== target.id) return it;
       const hasPhoto = it.evidenceIds.some((id) => evidenceMapRef.current[id]?.type === 'photo');
@@ -535,9 +592,25 @@ export function AphanFieldStudio({
       visitId: targetVisitId,
       itemId: target.id,
       evidenceId: evId,
-      text: formatTickFeedback(target.label, short),
+      text: formatSpokenFeedbackText(target.label, short),
       timestamp: match.timestamp,
+      kind: 'ticked',
+      count: 1,
+      undo: [buildSpokenTickUndoEntry(target, evId, match.proposedValue, risksRef.current)],
     });
+    return true;
+  }
+
+  /**
+   * Adds spoken answers that wait for OK. A newer statement about the same point replaces the
+   * older proposal. The ref is updated at once so the live matcher skips these points right away.
+   */
+  function queueSpokenProposals(targetVisitId: string, fresh: PendingAnswer[]) {
+    if (fresh.length === 0) return;
+    const ids = new Set(fresh.map((f) => f.itemId));
+    const keep = (x: PendingAnswer) => !(x.visitId === targetVisitId && ids.has(x.itemId));
+    pendingAnswersRef.current = [...pendingAnswersRef.current.filter(keep), ...fresh];
+    setPendingAnswers((prev) => [...prev.filter(keep), ...fresh]);
   }
 
   function applyEvaluatedVoiceTurn(
@@ -563,9 +636,18 @@ export function AphanFieldStudio({
       if (tick.source === 'instant' && nowMs - tick.atMs > 30_000) provisional.delete(itemId);
     }
     const silentCorrectionIds = new Set<string>();
+    const undone = undoneVoiceTicksRef.current;
     const turn: LiveTurnServerResponse = {
       ...incomingTurn,
       patches: incomingTurn.patches.filter((p) => {
+        // "Rückgängig" on a spoken tick: the verification or a quick repeat of the same statement
+        // must not tick the point again. A new, different answer is handled normally.
+        const undoneTick = undone.get(p.itemId);
+        if (undoneTick && nowMs - undoneTick.atMs < 20_000) {
+          if (isVerification || p.proposedValue.trim().toLowerCase() === undoneTick.value) {
+            return false;
+          }
+        }
         const tick = provisional.get(p.itemId);
         if (!tick) return true;
         if (isVerification) {
@@ -586,27 +668,32 @@ export function AphanFieldStudio({
       }
     }
 
-    // Open points (`missing`) and explicitly re-asked questions (`askAgainItemId`) tick off
-    // immediately when a verified answer arrives so the conversation flows briskly.
-    // Replacing an ALREADY recorded/flagged value (`status !== 'missing'` with an existing value)
-    // still presents a confirmation proposal (`vorher …` + OK) so prior answers are never lost silently.
+    // Answer rule (`spokenAnswerHold.ts`): a clear answer to an open point ticks off at once.
+    // A vague answer ("ich denke so 3 m"), a risky point (fuse, distances, meter cabinet, roof
+    // tiles) or the replacement of an existing answer waits for the consultant's OK instead.
     const itemsBeforeTurn = new Map(itemsRef.current.map((i) => [i.id, i]));
-    const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-    const proposalPatches = turn.patches.filter((p) => {
+    const holdReasons = new Map<string, SpokenAnswerHoldReason>();
+    for (const p of turn.patches) {
       const target = itemsBeforeTurn.get(p.itemId);
-      if (!target || target.humanEdited) return false;
-      if (p.nextStatus !== 'filled' || p.protectedHumanEdit || p.photoStillRequired) return false;
-      if (silentCorrectionIds.has(p.itemId)) return false;
-      const repeatsCurrentAnswer =
-        target.status === 'filled' &&
-        (target.value.some((v) => sameText(v, p.proposedValue)) ||
-          sameText(target.shortValue, p.shortValue));
-      if (repeatsCurrentAnswer) return false;
-
-      const isReAskedQuestion = askAgainItemIdRef.current === p.itemId;
-      const hasExistingRecordedValue = target.status !== 'missing' && target.value.length > 0;
-      return hasExistingRecordedValue && !isReAskedQuestion;
-    });
+      // A provisional tick verified by this turn keeps its earlier decision.
+      if (!target || silentCorrectionIds.has(p.itemId)) continue;
+      let reason = decideSpokenAnswerHold(target, p, {
+        askAgainItemId: askAgainItemIdRef.current,
+        segmentText: seg.text,
+      });
+      if (!reason && isVerification && p.nextStatus === 'filled' && !target.humanEdited) {
+        // The verification of a statement already kept as a proposal never ticks it silently.
+        const waiting = pendingAnswersRef.current.find(
+          (x) =>
+            x.visitId === targetVisitId &&
+            x.itemId === p.itemId &&
+            x.evidenceId === `ev-${seg.id}-${p.itemId}`,
+        );
+        if (waiting) reason = waiting.holdReason ?? 'replace';
+      }
+      if (reason) holdReasons.set(p.itemId, reason);
+    }
+    const proposalPatches = turn.patches.filter((p) => holdReasons.has(p.itemId));
     const proposalItemIds = new Set(proposalPatches.map((p) => p.itemId));
     const autoTickedItemIds = new Set(
       turn.patches
@@ -787,16 +874,51 @@ export function AphanFieldStudio({
         }
       }
       if (!isVerification && autoTickedItemIds.size > 0) {
-        const firstTicked = turn.patches.find((p) => autoTickedItemIds.has(p.itemId));
+        const tickedPatches = turn.patches.filter((p) => autoTickedItemIds.has(p.itemId));
+        const firstTicked = tickedPatches[0];
         const tickedItem = firstTicked ? currentById.get(firstTicked.itemId) : undefined;
         if (firstTicked && tickedItem) {
-          const extra = autoTickedItemIds.size > 1 ? ` (+${autoTickedItemIds.size - 1})` : '';
+          const undoEntries = tickedPatches.flatMap((p) => {
+            const before = itemsBeforeTurn.get(p.itemId);
+            return before
+              ? [
+                  buildSpokenTickUndoEntry(
+                    before,
+                    `ev-${seg.id}-${p.itemId}`,
+                    p.proposedValue,
+                    risksRef.current,
+                  ),
+                ]
+              : [];
+          });
           setInstantTickFeedback({
             visitId: targetVisitId,
             itemId: firstTicked.itemId,
             evidenceId: `ev-${seg.id}-${firstTicked.itemId}`,
-            text: `${formatTickFeedback(tickedItem.label, expandTradeAbbreviations(firstTicked.shortValue || firstTicked.proposedValue))}${extra}`,
+            text: formatSpokenFeedbackText(
+              tickedItem.label,
+              expandTradeAbbreviations(firstTicked.shortValue || firstTicked.proposedValue),
+            ),
             timestamp: seg.timestamp,
+            kind: 'ticked',
+            count: tickedPatches.length,
+            undo: undoEntries,
+          });
+        }
+      } else if (!isVerification && proposalPatches.length > 0) {
+        const firstHeld = proposalPatches.find((p) => holdReasons.get(p.itemId) !== 'replace');
+        const heldItem = firstHeld ? currentById.get(firstHeld.itemId) : undefined;
+        if (firstHeld && heldItem) {
+          setInstantTickFeedback({
+            visitId: targetVisitId,
+            itemId: firstHeld.itemId,
+            evidenceId: `ev-${seg.id}-${firstHeld.itemId}`,
+            text: formatSpokenFeedbackText(
+              heldItem.label,
+              expandTradeAbbreviations(firstHeld.shortValue || firstHeld.proposedValue),
+            ),
+            timestamp: seg.timestamp,
+            kind: 'proposal',
           });
         }
       }
@@ -850,6 +972,7 @@ export function AphanFieldStudio({
             speakerLabel: seg.speakerLabel,
             timestamp: seg.timestamp,
             evidenceId: `ev-${seg.id}-${p.itemId}`,
+            holdReason: holdReasons.get(p.itemId),
           }));
           if (isVerification) {
             // Verification of the same statement: refine the waiting proposal in place, so the
@@ -870,6 +993,28 @@ export function AphanFieldStudio({
           ];
         });
         setAskAgainItemId((id) => (id && proposalItemIds.has(id) ? null : id));
+        // The live matcher must skip these points at once, before React renders again.
+        const heldIds = new Set(proposalPatches.map((p) => p.itemId));
+        pendingAnswersRef.current = [
+          ...pendingAnswersRef.current.filter(
+            (x) => !(x.visitId === targetVisitId && heldIds.has(x.itemId)),
+          ),
+          ...proposalPatches.map(
+            (p) =>
+              ({
+                visitId: targetVisitId,
+                itemId: p.itemId,
+                question: '',
+                answer: p.shortValue || p.proposedValue,
+                proposedValue: p.proposedValue,
+                quote: p.verbatimQuote,
+                speakerLabel: seg.speakerLabel,
+                timestamp: seg.timestamp,
+                evidenceId: `ev-${seg.id}-${p.itemId}`,
+                holdReason: holdReasons.get(p.itemId),
+              }) satisfies PendingAnswer,
+          ),
+        ];
       }
 
       const firstPatchedId = turn.patches[0]?.itemId;
@@ -1048,9 +1193,18 @@ export function AphanFieldStudio({
 
   const activeCapture = localCaptures.find((c) => c.id === activeCaptureId);
 
+  // Points whose spoken answer waits for OK leave the question card (they stay in the checklist).
+  const awaitingConfirmationIds = useMemo(
+    () => pendingAnswers.filter((p) => p.visitId === activeAppointment.id).map((p) => p.itemId),
+    [pendingAnswers, activeAppointment.id],
+  );
+  const awaitingConfirmationIdSet = useMemo(
+    () => new Set(awaitingConfirmationIds),
+    [awaitingConfirmationIds],
+  );
   const orderedOpenQuestions = useMemo(
-    () => getOrderedOpenQuestions(scopedItems, activeZone),
-    [scopedItems, activeZone],
+    () => getOrderedOpenQuestions(scopedItems, activeZone, awaitingConfirmationIdSet),
+    [scopedItems, activeZone, awaitingConfirmationIdSet],
   );
   // "Nochmal fragen" keeps that question in front until it is answered.
   const askAgainQuestion = askAgainItemId
@@ -1061,7 +1215,9 @@ export function AphanFieldStudio({
   const visitPendingAnswers = pendingAnswers.filter(
     (p) => p.visitId === activeAppointment.id && scopedItems.some((item) => item.id === p.itemId),
   );
-  const currentProposal = visitPendingAnswers[0];
+  // Only replacing an existing answer takes over the card; guesses and risky points wait in the
+  // checklist ("Vorschlag · OK offen") while the card moves on to the next question.
+  const currentProposal = visitPendingAnswers.find((p) => isBlockingHoldReason(p.holdReason));
 
   /**
    * Re-checks already transcribed segments against `✓` pre-checked questions (only those): a
@@ -1219,23 +1375,7 @@ export function AphanFieldStudio({
   }
 
   function confirmPendingAnswer(proposal: PendingAnswer) {
-    const nextItems = itemsRef.current.map((it) =>
-      it.id !== proposal.itemId
-        ? it
-        : {
-            ...it,
-            status: 'filled' as const,
-            shortValue: proposal.answer,
-            value: [proposal.proposedValue],
-            evidenceIds: [
-              proposal.evidenceId,
-              ...it.evidenceIds.filter((id) => id !== proposal.evidenceId),
-            ],
-            transcriptProposal: proposal.transcriptProposal ?? proposal.proposedValue,
-            humanEdited: true,
-            note: `Vom Berater bestätigt. ${proposal.speakerLabel} bei ${proposal.timestamp}: „${proposal.quote}“`,
-          },
-    );
+    const nextItems = confirmSpokenAnswer(itemsRef.current, proposal);
     itemsRef.current = nextItems;
     setItems(nextItems);
     setRisks((prev) => prev.filter((r) => r.relatedItemId !== proposal.itemId));
@@ -1258,7 +1398,30 @@ export function AphanFieldStudio({
     setActiveEvidenceId(proposal.evidenceId);
     setMobileDrawerOpen(true);
   }
-  const questionCard = getQuestionCardState(scopedItems, activeZone, askAgainItemId);
+  const questionCard = getQuestionCardState(
+    scopedItems,
+    activeZone,
+    askAgainItemId,
+    awaitingConfirmationIdSet,
+  );
+
+  /** "Rückgängig" on the short confirmation line: the point goes back to its previous state. */
+  function undoInstantTick() {
+    const feedback = instantTickFeedback;
+    setInstantTickFeedback(null);
+    if (!feedback?.undo?.length || feedback.visitId !== activeAppointmentIdRef.current) return;
+    const result = undoSpokenTicks(itemsRef.current, risksRef.current, feedback.undo);
+    if (result.undoneItemIds.length === 0) return;
+    itemsRef.current = result.items;
+    setItems(result.items);
+    setRisks(result.risks);
+    const atMs = Date.now();
+    for (const entry of feedback.undo) {
+      if (!result.undoneItemIds.includes(entry.itemId)) continue;
+      provisionalVoiceTicksRef.current.delete(entry.itemId);
+      undoneVoiceTicksRef.current.set(entry.itemId, { atMs, value: entry.tickedValue });
+    }
+  }
   const nextQuestionHeadline = nextOpenQuestion ? questionCard.headline : questionCard.headline;
   const activeConsent = recordingConsents[activeAppointment.id];
 
@@ -1558,6 +1721,11 @@ export function AphanFieldStudio({
       {
         sec: 46,
         text: 'Auf dem Hauptdach liegen rote Biberschwanzziegel und der Hausanschlusskasten sitzt links im Heizungskeller.',
+      },
+      {
+        // Clear answer (ticks off at once) next to a guess (only a proposal, waits for OK).
+        sec: 64,
+        text: 'Nein, das Haus steht nicht unter Denkmalschutz. Warmwasser macht ich glaube ein Durchlauferhitzer.',
       },
     ];
 
@@ -2588,24 +2756,55 @@ export function AphanFieldStudio({
 
                       {instantTickFeedback &&
                       instantTickFeedback.visitId === activeAppointment.id ? (
-                        <button
-                          type="button"
-                          className="ap-instant-match-pill"
-                          aria-label={`Beantwortet: ${instantTickFeedback.text}, Beleg bei ${instantTickFeedback.timestamp} öffnen`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedItemId(instantTickFeedback.itemId);
-                            setActiveCaptureId(null);
-                            setActiveEvidenceId(instantTickFeedback.evidenceId);
-                            if (deviceView === 'handy') setMobileDrawerOpen(true);
-                          }}
-                          onKeyDown={(e) => e.stopPropagation()}
+                        <div
+                          className={`ap-instant-match-row ${instantTickFeedback.kind === 'proposal' ? 'is-proposal' : ''}`}
+                          role="status"
                         >
-                          <Check size={13} strokeWidth={2.6} aria-hidden="true" />
-                          <span>
-                            {instantTickFeedback.text} · Beleg {instantTickFeedback.timestamp}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            className="ap-instant-match-pill"
+                            aria-label={
+                              instantTickFeedback.kind === 'proposal'
+                                ? `Vorschlag, wartet auf OK: ${instantTickFeedback.text}. Details öffnen`
+                                : (instantTickFeedback.count ?? 1) > 1
+                                  ? `${instantTickFeedback.count} Antworten erkannt. Details öffnen`
+                                  : `Beantwortet: ${instantTickFeedback.text}. Beleg bei ${instantTickFeedback.timestamp} öffnen`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedItemId(instantTickFeedback.itemId);
+                              setActiveCaptureId(null);
+                              setActiveEvidenceId(instantTickFeedback.evidenceId);
+                              if (deviceView === 'handy') setMobileDrawerOpen(true);
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                          >
+                            {instantTickFeedback.kind === 'proposal' ? null : (
+                              <Check size={13} strokeWidth={2.6} aria-hidden="true" />
+                            )}
+                            <span>
+                              {instantTickFeedback.kind === 'proposal'
+                                ? `Vorschlag · ${instantTickFeedback.text}`
+                                : (instantTickFeedback.count ?? 1) > 1
+                                  ? `${instantTickFeedback.count} Antworten erkannt`
+                                  : instantTickFeedback.text}
+                            </span>
+                          </button>
+                          {instantTickFeedback.kind !== 'proposal' &&
+                          instantTickFeedback.undo?.length ? (
+                            <button
+                              type="button"
+                              className="ap-instant-match-undo"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                undoInstantTick();
+                              }}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              Rückgängig
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
                     </>
                   )}
@@ -3354,6 +3553,7 @@ export function AphanFieldStudio({
         evidenceMap={evidenceMap}
         risks={scopedRisks}
         localFileNamesByUrl={localFileNamesByUrl}
+        awaitingConfirmationItemIds={awaitingConfirmationIds}
         isReconciling={isReconcilingFinish}
         canRequestFromCustomer={(item) =>
           isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
