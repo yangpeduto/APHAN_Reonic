@@ -124,6 +124,22 @@ import './aphanFieldStudio.css';
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 type DeviceView = 'handy' | 'tablet' | 'pc';
 
+/** Narrow screen, or a touch device held sideways (landscape phone). Mirrors the CSS. */
+const REAL_PHONE_QUERY = '(max-width: 600px), (pointer: coarse) and (max-height: 500px)';
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false);
+  useEffect(() => {
+    const mql = window.matchMedia?.(query);
+    if (!mql) return;
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
 type LocalCaptureItem = {
   id: string;
   name: string;
@@ -191,9 +207,12 @@ export function AphanFieldStudio({
   variant: StudioThemeVariant;
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
-  const [deviceView, setDeviceView] = useState<DeviceView>(() =>
+  const [chosenDeviceView, setDeviceView] = useState<DeviceView>(() =>
     window.innerWidth < 768 ? 'handy' : 'pc',
   );
+  // On a real phone the Handy/Tablet/PC simulation makes no sense: always the phone layout.
+  const isRealPhone = useMediaQuery(REAL_PHONE_QUERY);
+  const deviceView: DeviceView = isRealPhone ? 'handy' : chosenDeviceView;
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
   const [activeAppointment, setActiveAppointment] = useState<FieldAppointment>(DEFAULT_APPOINTMENT);
@@ -1780,7 +1799,7 @@ export function AphanFieldStudio({
         </div>
 
         <div className="ap-toolbar-center">
-          <div className="ap-segmented" role="group" aria-label="Geräte-Ansicht">
+          <div className="ap-segmented ap-device-switch" role="group" aria-label="Geräte-Ansicht">
             <button
               type="button"
               aria-pressed={deviceView === 'handy'}
