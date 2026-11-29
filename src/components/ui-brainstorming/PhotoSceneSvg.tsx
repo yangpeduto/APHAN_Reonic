@@ -6,6 +6,7 @@ import {
 } from 'react-zoom-pan-pinch';
 import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
+import { computeDetectionTagPlacement } from './detectionTagPlacement';
 import { localizePhotoObservation } from './visitCaseHelpers';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -493,6 +494,7 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
+  const tagPlacement = box2d ? computeDetectionTagPlacement(box2d) : null;
   const localizedCaption = localizePhotoObservation(boxLabel);
 
   // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
@@ -580,7 +582,7 @@ export function ZoomablePhotoStage({
                     if (hasCustomImage) setImgFailed(true);
                   }}
                 />
-                {box2d && (
+                {box2d && tagPlacement && (
                   <div
                     className="ap-bbox-frame"
                     style={
@@ -613,14 +615,19 @@ export function ZoomablePhotoStage({
                       aria-hidden="true"
                       style={{
                         position: 'absolute',
-                        ...(box2d[0] >= 150
-                          ? { bottom: `calc(${100 - box2d[0] / 10}% + 6px)` }
-                          : { top: `calc(${Math.min(88, box2d[2] / 10)}% + 6px)` }),
+                        // Above the box, else below it, else inside its top edge: the tag never
+                        // leaves the photo, also when the box fills it.
+                        ...(tagPlacement.vertical === 'above'
+                          ? { bottom: `calc(${(tagPlacement.bottom ?? 0) / 10}% + 6px)` }
+                          : tagPlacement.vertical === 'below'
+                            ? { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 6px)` }
+                            : { top: `calc(${(tagPlacement.top ?? 0) / 10}% + 8px)` }),
                         // Anchored on the side the box sits on and bounded by the photo on both
                         // sides, so a long observation wraps instead of running out of the frame.
-                        ...((box2d[1] + box2d[3]) / 2 > 500
-                          ? { right: `max(8px, ${100 - box2d[3] / 10}%)` }
-                          : { left: `max(8px, ${box2d[1] / 10}%)` }),
+                        [tagPlacement.horizontal]:
+                          tagPlacement.vertical === 'inside'
+                            ? `calc(${tagPlacement.inset / 10}% + 8px)`
+                            : `max(8px, ${tagPlacement.inset / 10}%)`,
                         maxWidth: 'min(calc(100% - 16px), 300px)',
                         display: 'inline-flex',
                         alignItems: 'flex-start',
