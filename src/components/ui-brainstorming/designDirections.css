@@ -1,0 +1,1297 @@
+/* ==========================================================================
+   Design exploration: three directions on top of the current look.
+   Switch: `data-design="a|b|c"` on `.ap-app` (no attribute = current design).
+   Picker in the demo bar, `?design=a|b|c|current`, remembered in localStorage.
+
+   Structure
+   1. Hooks that are hidden in the current design
+   2. Tokens per direction and colour mode (Schwarz = ap-mono-dark, Weiß = ap-mono-light)
+   3. Shared component layer, driven only by tokens
+   4. Direction specifics and the one "wow" detail each
+   5. Reduced motion
+
+   The shared layer uses `:not(#dd)` once in its prefix. That lifts these visual rules above
+   the device and layout rules of the base sheets without touching any layout property
+   (padding, grid, position stay with aphanFieldStudio.css and tabletLayout.css).
+   Camera files are untouched; they can read the same tokens later.
+   ========================================================================== */
+
+@property --dd-progress {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+/* ---------- 1. Hooks ---------- */
+
+.dd-visit-progress {
+  display: none;
+}
+
+.ap-design-switch {
+  flex-shrink: 0;
+}
+
+.ap-design-switch button {
+  min-width: 30px;
+  padding-inline: 9px;
+  justify-content: center;
+}
+
+/* ---------- 2. Tokens ---------- */
+
+.ap-app[data-design] {
+  --dd-font:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --dd-font-display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --dd-font-num: var(--dd-font);
+  --dd-font-question: var(--dd-font-display);
+
+  --dd-title-size: 32px;
+  --dd-title-weight: 700;
+  --dd-title-track: -0.028em;
+  --dd-question-weight: 650;
+  --dd-question-track: -0.022em;
+  --dd-eyebrow-size: 13px;
+  --dd-eyebrow-weight: 600;
+  --dd-eyebrow-track: -0.004em;
+  --dd-eyebrow-case: none;
+
+  --dd-r-shell: 46px;
+  --dd-r-sheet: 32px;
+  --dd-r-card: 26px;
+  --dd-r-inner: 18px;
+  --dd-r-row: 14px;
+  --dd-r-zone: 16px;
+  --dd-r-btn: 999px;
+  --dd-r-check: 50%;
+  --dd-r-thumb: 10px;
+
+  --dd-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --dd-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --dd-dur: 240ms;
+
+  --dd-accent: var(--ap-cta);
+  --dd-accent-fg: var(--ap-cta-fg);
+  --dd-ok: var(--ap-ink);
+  --dd-ok-fg: #ffffff;
+  --dd-warn: var(--ap-ink);
+  --dd-warn-bg: #ffffff;
+  --dd-cost: var(--ap-ink);
+  --dd-cost-bg: var(--ap-ink);
+  --dd-cost-fg: #ffffff;
+
+  --dd-head-bg: var(--ap-bg-dark);
+  --dd-card-bg: var(--ap-stone);
+  --dd-card-border: transparent;
+  --dd-card-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.6);
+  --dd-float-shadow: 0 24px 60px rgba(0, 0, 0, 0.34);
+  --dd-btn-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.55);
+  --dd-zone-bg: color-mix(in srgb, var(--ap-fg-light) 7%, transparent);
+  --dd-zone-sel-bg: var(--ap-fg-light);
+  --dd-zone-sel-fg: var(--ap-bg-dark);
+  --dd-bar-fill: var(--ap-fg-light);
+  --dd-bar-fill-sel: var(--ap-bg-dark);
+}
+
+/* A · Reonic-nah: warm paper, deep blue night, one confident blue, a little sun. */
+.ap-app[data-design='a'] {
+  --dd-font-display: ui-serif, 'New York', 'Iowan Old Style', 'Source Serif 4', Georgia, serif;
+  --dd-font-question: var(--dd-font-display);
+  --dd-title-size: 34px;
+  --dd-title-weight: 600;
+  --dd-title-track: -0.018em;
+  --dd-question-weight: 600;
+  --dd-question-track: -0.012em;
+
+  --dd-r-shell: 44px;
+  --dd-r-sheet: 30px;
+  --dd-r-card: 28px;
+  --dd-r-inner: 20px;
+  --dd-r-row: 16px;
+  --dd-r-zone: 18px;
+  --dd-r-thumb: 12px;
+
+  --dd-blue: #1f6beb;
+  --dd-sun: linear-gradient(90deg, #ffc94d, #ff9a1f);
+  --dd-accent: var(--dd-blue);
+  --dd-accent-fg: #ffffff;
+  --dd-ok: var(--dd-blue);
+  --dd-warn: #c2410c;
+  --dd-warn-bg: #fff3eb;
+  --dd-cost: #a14a00;
+  --dd-cost-bg: #ffb020;
+  --dd-cost-fg: #1b1d20;
+}
+
+.ap-app[data-design='a'].ap-mono-dark {
+  --ap-bg-outer: #0a0f20;
+  --ap-bg-dark: #101a34;
+  --ap-bg-pill: rgba(255, 255, 255, 0.08);
+  --ap-border-dark: rgba(255, 255, 255, 0.1);
+  --ap-fg-light: #f8f7f3;
+  --ap-fg-muted: #aab2c8;
+  --ap-stone: #fcfbf8;
+  --ap-stone-elevated: #f3f1ea;
+  --ap-stone-pill: #e9e6dc;
+  --ap-stone-line: rgba(27, 29, 32, 0.08);
+  --ap-ink: #1b1d20;
+  --ap-ink-soft: #5b5e66;
+  --ap-ink-faint: #7c7f86;
+  --ap-cta: #1f6beb;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #c2410c;
+  --dd-head-bg:
+    radial-gradient(130% 70% at 0% -10%, rgba(52, 125, 255, 0.34), transparent 60%),
+    linear-gradient(#13204a, #0f1830 70%);
+  --dd-card-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 18px 40px -22px rgba(0, 0, 0, 0.7);
+  --dd-btn-shadow: 0 10px 24px -12px rgba(31, 107, 235, 0.7);
+  --dd-zone-sel-bg: #f8f7f3;
+  --dd-zone-sel-fg: #101a34;
+}
+
+.ap-app[data-design='a'].ap-mono-light {
+  --ap-bg-outer: #f1eee6;
+  --ap-bg-dark: #fbfaf6;
+  --ap-bg-pill: rgba(27, 29, 32, 0.05);
+  --ap-border-dark: rgba(27, 29, 32, 0.1);
+  --ap-fg-light: #1b1d20;
+  --ap-fg-muted: #5b5e66;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f5f3ed;
+  --ap-stone-pill: #ebe8df;
+  --ap-stone-line: rgba(27, 29, 32, 0.08);
+  --ap-ink: #1b1d20;
+  --ap-ink-soft: #5b5e66;
+  --ap-ink-faint: #7c7f86;
+  --ap-cta: #1f6beb;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #c2410c;
+  --dd-head-bg:
+    radial-gradient(120% 60% at 100% -10%, rgba(255, 176, 32, 0.16), transparent 55%),
+    radial-gradient(120% 70% at 0% 0%, rgba(31, 107, 235, 0.09), transparent 62%), #fbfaf6;
+  --dd-card-border: rgba(27, 29, 32, 0.06);
+  --dd-card-shadow: 0 1px 2px rgba(27, 29, 32, 0.05), 0 14px 32px -20px rgba(27, 29, 32, 0.28);
+  --dd-float-shadow: 0 24px 60px -20px rgba(27, 29, 32, 0.22);
+  --dd-btn-shadow: 0 10px 24px -12px rgba(31, 107, 235, 0.55);
+  --dd-zone-bg: rgba(27, 29, 32, 0.045);
+}
+
+/* B · Edel monochrom: black and white, light and layers, fine hairlines, quiet motion. */
+.ap-app[data-design='b'] {
+  --dd-title-size: 34px;
+  --dd-title-weight: 700;
+  --dd-title-track: -0.032em;
+  --dd-question-weight: 600;
+  --dd-question-track: -0.024em;
+  --dd-eyebrow-size: 11.5px;
+  --dd-eyebrow-weight: 600;
+  --dd-eyebrow-track: 0.07em;
+  --dd-eyebrow-case: uppercase;
+
+  --dd-r-shell: 48px;
+  --dd-r-sheet: 34px;
+  --dd-r-card: 24px;
+  --dd-r-inner: 16px;
+  --dd-r-row: 12px;
+  --dd-r-zone: 14px;
+  --dd-r-thumb: 9px;
+  --dd-ease: cubic-bezier(0.25, 0.9, 0.3, 1);
+}
+
+.ap-app[data-design='b'].ap-mono-dark {
+  --ap-bg-outer: #000000;
+  --ap-bg-dark: #0a0a0b;
+  --ap-bg-pill: rgba(255, 255, 255, 0.08);
+  --ap-border-dark: rgba(255, 255, 255, 0.09);
+  --ap-fg-light: #f5f5f7;
+  --ap-fg-muted: #9a9aa1;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f5f5f7;
+  --ap-stone-pill: #e8e8ed;
+  --ap-stone-line: rgba(0, 0, 0, 0.07);
+  --ap-ink: #1d1d1f;
+  --ap-ink-soft: #6e6e73;
+  --ap-ink-faint: #8e8e93;
+  --ap-cta: #1d1d1f;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #1d1d1f;
+  --dd-head-bg:
+    radial-gradient(90% 50% at 50% -14%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%),
+    linear-gradient(#121214, #0a0a0b 45%);
+  --dd-card-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 1px rgba(0, 0, 0, 0.25),
+    0 22px 44px -24px rgba(0, 0, 0, 0.9);
+  --dd-btn-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.2),
+    0 10px 22px -10px rgba(0, 0, 0, 0.45);
+  --dd-zone-bg: transparent;
+}
+
+.ap-app[data-design='b'].ap-mono-light {
+  --ap-bg-outer: #e9e9ee;
+  --ap-bg-dark: #f5f5f7;
+  --ap-bg-pill: rgba(0, 0, 0, 0.05);
+  --ap-border-dark: rgba(0, 0, 0, 0.08);
+  --ap-fg-light: #1d1d1f;
+  --ap-fg-muted: #6e6e73;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f5f5f7;
+  --ap-stone-pill: #e8e8ed;
+  --ap-stone-line: rgba(0, 0, 0, 0.07);
+  --ap-ink: #1d1d1f;
+  --ap-ink-soft: #6e6e73;
+  --ap-ink-faint: #8e8e93;
+  --ap-cta: #1d1d1f;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #1d1d1f;
+  --dd-head-bg: linear-gradient(#fbfbfd, #f5f5f7 50%);
+  --dd-card-border: rgba(0, 0, 0, 0.05);
+  --dd-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 16px 34px -22px rgba(0, 0, 0, 0.3);
+  --dd-float-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.25);
+  --dd-btn-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.16),
+    0 10px 22px -10px rgba(0, 0, 0, 0.35);
+  --dd-zone-bg: transparent;
+}
+
+/* C · Werkzeug: dense, crisp, strong numerals, status colour only where it means something. */
+.ap-app[data-design='c'] {
+  --dd-font-num: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --dd-title-size: 28px;
+  --dd-title-weight: 800;
+  --dd-title-track: -0.03em;
+  --dd-question-weight: 700;
+  --dd-question-track: -0.02em;
+  --dd-eyebrow-size: 11px;
+  --dd-eyebrow-weight: 700;
+  --dd-eyebrow-track: 0.08em;
+  --dd-eyebrow-case: uppercase;
+
+  --dd-r-shell: 36px;
+  --dd-r-sheet: 22px;
+  --dd-r-card: 16px;
+  --dd-r-inner: 10px;
+  --dd-r-row: 8px;
+  --dd-r-zone: 10px;
+  --dd-r-btn: 12px;
+  --dd-r-check: 7px;
+  --dd-r-thumb: 6px;
+  --dd-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dd-dur: 160ms;
+
+  --dd-ok: #0b7a52;
+  --dd-warn: #d92d20;
+  --dd-warn-bg: #fef3f2;
+  --dd-cost: #a83f06;
+  --dd-cost-bg: #f79009;
+  --dd-cost-fg: #0a0d12;
+}
+
+.ap-app[data-design='c'].ap-mono-dark {
+  --ap-bg-outer: #08090b;
+  --ap-bg-dark: #121418;
+  --ap-bg-pill: rgba(255, 255, 255, 0.07);
+  --ap-border-dark: rgba(255, 255, 255, 0.12);
+  --ap-fg-light: #ffffff;
+  --ap-fg-muted: #a7aeb8;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f2f4f7;
+  --ap-stone-pill: #e4e7ec;
+  --ap-stone-line: rgba(16, 24, 40, 0.12);
+  --ap-ink: #0a0d12;
+  --ap-ink-soft: #475467;
+  --ap-ink-faint: #667085;
+  --ap-cta: #0a0d12;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #d92d20;
+  --dd-card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 20px -12px rgba(0, 0, 0, 0.8);
+  --dd-btn-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.08);
+  --dd-zone-bg: rgba(255, 255, 255, 0.05);
+}
+
+.ap-app[data-design='c'].ap-mono-light {
+  --ap-bg-outer: #e7eaee;
+  --ap-bg-dark: #ffffff;
+  --ap-bg-pill: rgba(16, 24, 40, 0.05);
+  --ap-border-dark: rgba(16, 24, 40, 0.16);
+  --ap-fg-light: #0a0d12;
+  --ap-fg-muted: #344054;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f2f4f7;
+  --ap-stone-pill: #e4e7ec;
+  --ap-stone-line: rgba(16, 24, 40, 0.14);
+  --ap-ink: #0a0d12;
+  --ap-ink-soft: #344054;
+  --ap-ink-faint: #667085;
+  --ap-cta: #0a0d12;
+  --ap-cta-fg: #ffffff;
+  --ap-warn: #d92d20;
+  --dd-card-bg: #ffffff;
+  --dd-card-border: rgba(16, 24, 40, 0.18);
+  --dd-card-shadow: 0 1px 0 rgba(16, 24, 40, 0.06);
+  --dd-float-shadow: 0 0 0 1px rgba(16, 24, 40, 0.14), 0 18px 40px -24px rgba(16, 24, 40, 0.4);
+  --dd-btn-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.5);
+  --dd-zone-bg: #f2f4f7;
+  --dd-zone-sel-bg: #0a0d12;
+  --dd-zone-sel-fg: #ffffff;
+  --dd-bar-fill: #0a0d12;
+  --dd-bar-fill-sel: #ffffff;
+}
+
+/* ---------- 3. Shared component layer ---------- */
+
+.ap-app[data-design]:not(#dd) {
+  font-family: var(--dd-font);
+}
+
+/* Home screen lists read their own label tokens; map them to the direction. */
+.ap-app[data-design]:not(#dd) :is(.ap-appointments-header, .ap-appointments-sheet) {
+  --ap-label: var(--ap-ink);
+  --ap-label-secondary: var(--ap-ink-soft);
+  --ap-label-tertiary: var(--ap-ink-faint);
+  --ap-fill-quiet: var(--ap-stone-elevated);
+  --ap-hairline: var(--ap-stone-line);
+  --ap-spring: var(--dd-ease);
+}
+
+.ap-app[data-design]:not(#dd)[data-device='handy'] .ap-left-pane {
+  border-radius: var(--dd-r-shell);
+  background: var(--dd-head-bg);
+}
+
+.ap-app[data-design]:not(#dd)[data-layout] .ap-container {
+  background: var(--dd-head-bg);
+}
+
+/* Titles */
+.ap-app[data-design]:not(#dd) :is(.ap-visit-title h1, .ap-appointments-title h1) {
+  font-family: var(--dd-font-display);
+  font-size: var(--dd-title-size);
+  font-weight: var(--dd-title-weight);
+  letter-spacing: var(--dd-title-track);
+}
+
+.ap-app[data-design]:not(#dd)[data-layout][data-screen='visit'] .ap-visit-title h1 {
+  font-size: 20px;
+}
+
+.ap-app[data-design]:not(#dd) :is(.ap-eyebrow, .ap-summary-eyebrow, .ap-demo-menu-label) {
+  font-size: var(--dd-eyebrow-size);
+  font-weight: var(--dd-eyebrow-weight);
+  letter-spacing: var(--dd-eyebrow-track);
+  text-transform: var(--dd-eyebrow-case);
+}
+
+/* Question card */
+.ap-app[data-design]:not(#dd) .ap-question-card {
+  background: var(--dd-card-bg);
+  border: 1px solid var(--dd-card-border);
+  border-radius: var(--dd-r-card);
+  box-shadow: var(--dd-card-shadow);
+  transition:
+    transform 320ms var(--dd-ease),
+    box-shadow 320ms var(--dd-ease);
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-card.is-recording {
+  background: var(--dd-rec-bg, #18181b);
+  border-color: var(--dd-rec-border, rgba(255, 255, 255, 0.5));
+  color: #ffffff;
+  box-shadow: var(--dd-rec-shadow, var(--dd-card-shadow));
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-card.is-offline {
+  border-style: dashed;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--ap-ink) 38%, transparent);
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-card.is-offline.is-recording {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-card.is-recording .ap-question-check-btn {
+  background: #ffffff;
+  color: #09090b;
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-headline {
+  font-family: var(--dd-font-question);
+  font-weight: var(--dd-question-weight);
+  letter-spacing: var(--dd-question-track);
+}
+
+.ap-app[data-design]:not(#dd) .ap-instant-match-pill {
+  border-radius: var(--dd-r-inner);
+  animation: dd-pop-in 420ms var(--dd-spring) both;
+}
+
+.ap-app[data-design]:not(#dd) .ap-instant-match-pill svg {
+  stroke-dasharray: 24;
+  animation: dd-draw-check 420ms 120ms var(--dd-ease) both;
+}
+
+/* Zones */
+.ap-app[data-design]:not(#dd) .ap-zone-card {
+  border-radius: var(--dd-r-zone);
+  background: var(--dd-zone-bg);
+}
+
+.ap-app[data-design]:not(#dd) .ap-zone-card.selected {
+  background: var(--dd-zone-sel-bg);
+  color: var(--dd-zone-sel-fg);
+}
+
+.ap-app[data-design]:not(#dd) .ap-zone-count {
+  font-family: var(--dd-font-num);
+}
+
+.ap-app[data-design]:not(#dd) .ap-zone-bar span {
+  background: var(--dd-bar-fill);
+}
+
+.ap-app[data-design]:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
+  background: var(--dd-bar-fill-sel);
+}
+
+/* Sheet */
+.ap-app[data-design]:not(#dd) .ap-sheet {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+}
+
+.ap-app[data-design]:not(#dd)[data-layout] .ap-sheet,
+.ap-app[data-design]:not(#dd)[data-layout] .ap-appointments-sheet {
+  border-radius: var(--dd-r-sheet);
+}
+
+.ap-app[data-design]:not(#dd) .ap-sheet-head h2 {
+  font-family: var(--dd-font-display);
+  letter-spacing: var(--dd-title-track);
+}
+
+.ap-app[data-design]:not(#dd) .ap-tab-count {
+  font-family: var(--dd-font-num);
+}
+
+/* Rows and the five states */
+.ap-app[data-design]:not(#dd) .ap-row {
+  border-radius: var(--dd-r-row);
+  transition: background-color var(--dd-dur) var(--dd-ease);
+}
+
+.ap-app[data-design]:not(#dd) .ap-check {
+  border-radius: var(--dd-r-check);
+  transition:
+    background-color var(--dd-dur) var(--dd-ease),
+    border-color var(--dd-dur) var(--dd-ease),
+    transform 360ms var(--dd-spring);
+}
+
+.ap-app[data-design]:not(#dd) .ap-check.filled {
+  background: var(--dd-ok);
+  border-color: var(--dd-ok);
+  color: var(--dd-ok-fg);
+}
+
+.ap-app[data-design]:not(#dd) .ap-check.filled svg {
+  stroke-dasharray: 24;
+  animation: dd-draw-check 380ms var(--dd-ease) both;
+}
+
+.ap-app[data-design]:not(#dd) .ap-check.pending_evidence {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--dd-ok) 70%, transparent);
+  background: color-mix(in srgb, var(--dd-ok) 6%, transparent);
+  color: var(--dd-ok);
+}
+
+.ap-app[data-design]:not(#dd) :is(.ap-check.conflict, .ap-check.needs_human) {
+  border-color: var(--dd-warn);
+  background: var(--dd-warn-bg);
+  color: var(--dd-warn);
+}
+
+.ap-app[data-design]:not(#dd) .ap-check-cost {
+  background: var(--dd-cost-bg);
+  color: var(--dd-cost-fg);
+  border-color: var(--ap-stone);
+}
+
+.ap-app[data-design]:not(#dd) :is(.ap-row-sub.conflict, .ap-row-sub.needs_human) {
+  color: var(--dd-warn);
+}
+
+.ap-app[data-design]:not(#dd) .ap-thumb-wrap {
+  border-radius: var(--dd-r-thumb);
+}
+
+.ap-app[data-design]:not(#dd) .ap-row-audio {
+  border-radius: var(--dd-r-inner);
+  font-family: var(--dd-font-num);
+}
+
+/* Buttons */
+.ap-app[data-design]:not(#dd)
+  :is(
+    .ap-camera-cta,
+    .ap-dark-action,
+    .ap-light-action,
+    .ap-conflict-action,
+    .ap-summary-primary,
+    .ap-summary-secondary
+  ) {
+  border-radius: var(--dd-r-btn);
+  transition:
+    transform 280ms var(--dd-ease),
+    box-shadow 280ms var(--dd-ease),
+    background-color 200ms ease;
+}
+
+.ap-app[data-design]:not(#dd)
+  :is(.ap-camera-cta, .ap-dark-action, .ap-conflict-action, .ap-summary-primary) {
+  background: var(--dd-accent);
+  color: var(--dd-accent-fg);
+  box-shadow: var(--dd-btn-shadow);
+}
+
+.ap-app[data-design]:not(#dd)
+  :is(.ap-camera-cta, .ap-dark-action, .ap-conflict-action, .ap-summary-primary):active {
+  transform: scale(0.97);
+}
+
+.ap-app[data-design]:not(#dd) .ap-eur-pill {
+  background: var(--dd-cost-bg);
+  color: var(--dd-cost-fg);
+  font-family: var(--dd-font-num);
+}
+
+/* Detail drawer, stage and card */
+.ap-app[data-design]:not(#dd)[data-device='handy'] .ap-detail-panel {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+}
+
+.ap-app[data-design]:not(#dd) .ap-stage-shell {
+  border-radius: var(--dd-r-card);
+}
+
+.ap-app[data-design]:not(#dd) .ap-source-pills {
+  border-radius: calc(var(--dd-r-inner) - 2px);
+}
+
+.ap-app[data-design]:not(#dd) .ap-source-pills button {
+  border-radius: calc(var(--dd-r-inner) - 4px);
+}
+
+.ap-app[data-design]:not(#dd) .ap-detail-card {
+  background: var(--dd-card-bg);
+  border: 1px solid var(--dd-card-border);
+  border-radius: var(--dd-r-card);
+}
+
+.ap-app[data-design]:not(#dd) .ap-detail-card h3 {
+  font-family: var(--dd-font-display);
+  letter-spacing: var(--dd-title-track);
+}
+
+.ap-app[data-design]:not(#dd) :is(.ap-confirmed-box, .ap-risk-box, .ap-conflict-choice) {
+  border-radius: var(--dd-r-inner);
+}
+
+.ap-app[data-design]:not(#dd) .ap-conflict-value {
+  font-family: var(--dd-font-question);
+  font-weight: var(--dd-question-weight);
+}
+
+/* Finish sheet */
+.ap-app[data-design]:not(#dd) .ap-summary-sheet {
+  border-radius: var(--dd-r-card);
+  box-shadow: var(--dd-float-shadow);
+}
+
+.ap-app[data-design]:not(#dd)[data-device='handy'] .ap-summary-sheet {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+}
+
+.ap-app[data-design]:not(#dd) .ap-summary-title {
+  font-family: var(--dd-font-display);
+  letter-spacing: var(--dd-title-track);
+}
+
+.ap-app[data-design]:not(#dd)
+  :is(.ap-summary-counts-card, .ap-summary-risk-card, .ap-summary-file-box) {
+  border-radius: var(--dd-r-inner);
+}
+
+.ap-app[data-design]:not(#dd) .ap-summary-risk-range {
+  font-family: var(--dd-font-num);
+}
+
+/* Home */
+.ap-app[data-design]:not(#dd) .ap-appt-card {
+  border-radius: var(--dd-r-inner);
+  background: var(--dd-card-bg);
+}
+
+.ap-app[data-design]:not(#dd) .ap-appointments-sheet {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+}
+
+.ap-app[data-design]:not(#dd) :is(.ap-time-col, .ap-day-num) {
+  font-family: var(--dd-font-num);
+}
+
+.ap-app[data-design]:not(#dd) .ap-week-indicator {
+  border-radius: var(--dd-r-zone);
+}
+
+.ap-app[data-design]:not(#dd) .ap-day-btn {
+  border-radius: var(--dd-r-zone);
+}
+
+/* Touch targets: 44px on the phone for the two round check buttons. */
+.ap-app[data-design]:not(#dd)[data-device='handy'] :is(.ap-finish-btn, .ap-question-check-btn) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-check-btn {
+  background: var(--ap-ink);
+  color: #ffffff;
+  transition: transform 360ms var(--dd-spring);
+}
+
+.ap-app[data-design]:not(#dd) .ap-question-check-btn:active {
+  transform: scale(0.88);
+}
+
+/* Shared motion */
+@keyframes dd-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dd-draw-check {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ==========================================================================
+   4a. Direction A · Reonic-nah
+   Wow: the visit as one sun ring next to the name. It fills as answers land.
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd) .ap-visit-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-visit-title h1 {
+  min-width: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress {
+  --dd-ring-size: 52px;
+  --dd-ring-track: color-mix(in srgb, var(--ap-fg-light) 14%, transparent);
+  position: relative;
+  flex-shrink: 0;
+  width: var(--dd-ring-size);
+  height: var(--dd-ring-size);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  transition: --dd-progress 900ms var(--dd-ease);
+  animation: dd-ring-in 1100ms 150ms var(--dd-ease) backwards;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    #ffc94d 0deg,
+    #ff8a1f calc(var(--dd-progress) * 360deg),
+    var(--dd-ring-track) calc(var(--dd-progress) * 360deg)
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 5px),
+    #000 calc(100% - 4.5px)
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px));
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress-count {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ap-fg-light);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress-count span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ap-fg-muted);
+}
+
+.ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .ap-visit-title {
+  gap: 10px;
+  justify-content: center;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress {
+  --dd-ring-size: 38px;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress-count {
+  font-size: 11px;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress-count span {
+  display: none;
+}
+
+@keyframes dd-ring-in {
+  from {
+    --dd-progress: 0;
+  }
+}
+
+/* Zone bars carry the same sun. */
+.ap-app[data-design='a']:not(#dd) .ap-zone-bar span,
+.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
+  background: var(--dd-sun);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected {
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.55);
+}
+
+/* Day capsule and pills: the confident blue only where something is chosen. */
+.ap-app[data-design='a']:not(#dd) .ap-quiet-tabs button[aria-pressed='true'] {
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-tab-count {
+  background: var(--dd-blue);
+  color: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline-row.is-featured .ap-timeline-dot {
+  background: var(--dd-blue);
+  box-shadow: 0 0 0 4px rgba(31, 107, 235, 0.16);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-appt-card {
+  border-color: rgba(27, 29, 32, 0.07);
+  box-shadow:
+    0 1px 2px rgba(27, 29, 32, 0.04),
+    0 12px 26px -18px rgba(16, 26, 52, 0.35);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-appt-card.featured {
+  box-shadow:
+    inset 3px 0 0 var(--dd-blue),
+    0 1px 2px rgba(27, 29, 32, 0.05),
+    0 18px 34px -18px rgba(16, 26, 52, 0.4);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-appt-customer {
+  font-family: var(--dd-font-display);
+  font-weight: 600;
+  font-size: 18px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-light-action {
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+}
+
+.ap-app[data-design='a'] {
+  --dd-rec-bg: linear-gradient(160deg, #1d3d8f, #13204a 70%);
+  --dd-rec-border: rgba(140, 180, 255, 0.55);
+  --dd-rec-shadow: 0 0 0 4px rgba(31, 107, 235, 0.22), 0 18px 40px -20px rgba(16, 26, 52, 0.8);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-waveform span {
+  background: #ffd36b;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-zone-card.selected {
+  background: #1b1d20;
+  color: #ffffff;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd)
+  .ap-zone-card.selected
+  :is(.ap-zone-name, .ap-zone-count span) {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-week-indicator {
+  background: #1b1d20;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-day-btn.active :is(.ap-day-num) {
+  color: #ffffff;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-day-btn.active .ap-day-weekday {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* ==========================================================================
+   4b. Direction B · Edel monochrom
+   Wow: evidence reveal. The photo develops from soft to sharp and the frame draws itself
+   around the component, then the tag arrives. The eye lands exactly on the proof.
+   ========================================================================== */
+
+/* Zones become one glass segmented control. */
+.ap-app[data-design='b']:not(#dd) .ap-zones {
+  gap: 2px;
+  padding: 4px;
+  border-radius: calc(var(--dd-r-zone) + 4px);
+  background: color-mix(in srgb, var(--ap-fg-light) 7%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ap-fg-light) 12%, transparent);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-zone-card.selected {
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.2),
+    0 8px 18px -8px rgba(0, 0, 0, 0.5);
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zones {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected {
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.1),
+    0 6px 14px -8px rgba(0, 0, 0, 0.25);
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd)
+  .ap-zone-card.selected
+  :is(.ap-zone-name, .ap-zone-count span) {
+  color: #6e6e73;
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
+  background: #1d1d1f;
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-zone-count {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-zone-bar {
+  height: 2px;
+}
+
+/* Hairlines and layered sheet */
+.ap-app[data-design='b']:not(#dd) .ap-sheet {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 -18px 40px -20px rgba(0, 0, 0, 0.6);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-row::after {
+  height: 0.5px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-row-title {
+  letter-spacing: -0.016em;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-check {
+  border-width: 1.25px;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-thumb-wrap {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.18),
+    0 4px 10px -6px rgba(0, 0, 0, 0.4);
+}
+
+/* Glass where it helps: the drawer, its close button and the stage controls. */
+.ap-app[data-design='b'].ap-mono-dark:not(#dd)[data-device='handy'] .ap-detail-panel {
+  background: rgba(14, 14, 16, 0.78);
+  -webkit-backdrop-filter: saturate(160%) blur(28px);
+  backdrop-filter: saturate(160%) blur(28px);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 -30px 60px -20px rgba(0, 0, 0, 0.7);
+}
+
+.ap-app[data-design='b'].ap-mono-light:not(#dd)[data-device='handy'] .ap-detail-panel {
+  background: rgba(245, 245, 247, 0.86);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  backdrop-filter: saturate(180%) blur(28px);
+}
+
+.ap-app[data-design='b']:not(#dd) :is(.ap-stage-overlay-controls button, .ap-icon-close) {
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-stage-shell {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 24px 50px -28px rgba(0, 0, 0, 0.9);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-detail-card {
+  box-shadow: var(--dd-card-shadow);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-source-pills button[aria-pressed='true'] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* The reveal */
+.ap-app[data-design='b']:not(#dd) .ap-stage-img {
+  animation: dd-develop 760ms var(--dd-ease) both;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-bbox-svg rect {
+  stroke: #ffffff;
+  stroke-width: 1.75px;
+  stroke-dasharray: 3000;
+  fill: rgba(255, 255, 255, 0.06);
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.45));
+  animation: dd-frame-draw 1100ms 380ms var(--dd-ease) both;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-stage-tag {
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: rgba(20, 20, 22, 0.62);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  backdrop-filter: saturate(160%) blur(16px);
+  border-color: rgba(255, 255, 255, 0.22);
+  animation: dd-tag-in 520ms 1000ms var(--dd-spring) both;
+}
+
+@keyframes dd-develop {
+  from {
+    filter: blur(14px) saturate(0.6) brightness(0.8);
+    transform: scale(1.04);
+  }
+  to {
+    filter: none;
+    transform: none;
+  }
+}
+
+@keyframes dd-frame-draw {
+  from {
+    stroke-dashoffset: 3000;
+    fill: rgba(255, 255, 255, 0);
+  }
+  to {
+    stroke-dashoffset: 0;
+    fill: rgba(255, 255, 255, 0.06);
+  }
+}
+
+@keyframes dd-tag-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Listening: a slow breath of light around the card, not a colour. */
+.ap-app[data-design='b'] {
+  --dd-rec-bg: linear-gradient(180deg, #232326, #141416);
+  --dd-rec-border: rgba(255, 255, 255, 0.28);
+}
+
+.ap-app[data-design='b'].ap-mono-light {
+  --dd-rec-bg: linear-gradient(180deg, #2a2a2d, #1d1d1f);
+  --dd-rec-border: #1d1d1f;
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-question-card.is-recording {
+  animation: dd-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes dd-breathe {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--ap-fg-light) 22%, transparent),
+      var(--dd-card-shadow);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--ap-fg-light) 4%, transparent),
+      var(--dd-card-shadow);
+  }
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-appt-card {
+  border-color: rgba(0, 0, 0, 0.05);
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.04),
+    0 14px 30px -20px rgba(0, 0, 0, 0.35);
+}
+
+.ap-app[data-design='b']:not(#dd) .ap-light-action {
+  background: #f5f5f7;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+}
+
+/* ==========================================================================
+   4c. Direction C · Werkzeug
+   Wow: the zone strip as one ruler of the whole visit. Each zone is as wide as its number of
+   items, and every item is one tick, so what is left per room reads at a glance.
+   ========================================================================== */
+
+.ap-app[data-design='c']:not(#dd) .ap-zones {
+  display: flex;
+  gap: 4px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-card {
+  flex: calc(var(--dd-zone-weight, 1) + 9) 1 0;
+  padding: 9px 8px 10px;
+  gap: 2px;
+  box-shadow: inset 0 0 0 1px var(--ap-border-dark);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-card.selected {
+  box-shadow: none;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-count {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-bar {
+  --dd-tick: calc(100% / var(--dd-zone-weight, 1));
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 1px;
+  -webkit-mask: repeating-linear-gradient(
+    90deg,
+    #000 0 calc(var(--dd-tick) - 2px),
+    transparent calc(var(--dd-tick) - 2px) var(--dd-tick)
+  );
+  mask: repeating-linear-gradient(
+    90deg,
+    #000 0 calc(var(--dd-tick) - 2px),
+    transparent calc(var(--dd-tick) - 2px) var(--dd-tick)
+  );
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-bar span {
+  border-radius: 0;
+  background: #3ccb8f;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
+  background: #0b7a52;
+}
+
+.ap-app[data-design='c'].ap-mono-light:not(#dd) .ap-zone-bar span {
+  background: #0b7a52;
+}
+
+.ap-app[data-design='c'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
+  background: #3ccb8f;
+}
+
+/* Visit counter: plain numerals next to the name. */
+.ap-app[data-design='c']:not(#dd) .ap-visit-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-visit-title h1 {
+  min-width: 0;
+}
+
+.ap-app[data-design='c']:not(#dd) .dd-visit-progress {
+  display: inline-flex;
+  flex-shrink: 0;
+  font-family: var(--dd-font-num);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: var(--ap-fg-light);
+}
+
+.ap-app[data-design='c']:not(#dd) .dd-visit-progress-count span {
+  color: var(--ap-fg-muted);
+  font-weight: 500;
+}
+
+.ap-app[data-design='c']:not(#dd)[data-layout][data-screen='visit'] .ap-visit-title {
+  align-items: center;
+  justify-content: center;
+}
+
+.ap-app[data-design='c']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress {
+  font-size: 15px;
+  line-height: 44px;
+}
+
+/* Crisp list: tighter rows, firm separators, checkbox squares. */
+.ap-app[data-design='c']:not(#dd) .ap-row {
+  min-height: 58px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-row::after {
+  left: 8px;
+  background: var(--ap-stone-line);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-row.active {
+  background: var(--ap-stone-elevated);
+  box-shadow: inset 3px 0 0 var(--ap-ink);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-row-title {
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-row-sub {
+  font-weight: 500;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-check {
+  border-width: 2px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-check-cost {
+  border-radius: 4px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-sheet-head h2 {
+  font-weight: 800;
+}
+
+/* Tactile controls: a firm base edge, press moves down one pixel. */
+.ap-app[data-design='c']:not(#dd)
+  :is(.ap-camera-cta, .ap-dark-action, .ap-conflict-action, .ap-summary-primary):active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.ap-app[data-design='c']:not(#dd) :is(.ap-light-action, .ap-summary-secondary) {
+  background: #ffffff;
+  border: 1px solid rgba(16, 24, 40, 0.2);
+  box-shadow: inset 0 -2px 0 rgba(16, 24, 40, 0.08);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-quiet-tabs {
+  border-radius: 10px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-quiet-tabs button {
+  border-radius: 8px;
+}
+
+.ap-app[data-design='c'] {
+  --dd-rec-bg: #0a0d12;
+  --dd-rec-border: #f04438;
+  --dd-rec-shadow: 0 0 0 1px #f04438, 0 10px 24px -14px rgba(0, 0, 0, 0.8);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-stage-tag {
+  border-radius: 4px;
+  background: #0a0d12;
+  border-color: #ffffff;
+  font-family: var(--dd-font-num);
+  font-size: 11px;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-bbox-svg rect {
+  stroke: #ffffff;
+  stroke-width: 2.5px;
+  stroke-dasharray: none;
+  rx: 4;
+  fill: rgba(255, 255, 255, 0.04);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-stage-shell {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-appt-card {
+  border: 1px solid rgba(16, 24, 40, 0.14);
+  box-shadow: none;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-appt-card.featured {
+  border-color: #0a0d12;
+  box-shadow: inset 4px 0 0 #0a0d12;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-time-col {
+  font-weight: 700;
+}
+
+.ap-app[data-design='c']:not(#dd) .ap-row-sub.has-cost,
+.ap-app[data-design='c']:not(#dd) .ap-risk-top strong {
+  color: var(--ap-ink);
+}
+
+/* ---------- 5. Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .ap-app[data-design]:not(#dd) *,
+  .ap-app[data-design]:not(#dd) *::before {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
