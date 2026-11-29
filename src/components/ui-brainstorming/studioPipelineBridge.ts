@@ -15,12 +15,13 @@ import type {
   ReonicItemType,
   SiteVisitPipelineResult,
 } from '../../pipeline/types.ts';
-import type {
-  BrainstormChecklistItem,
-  BrainstormEvidence,
-  BrainstormRisk,
-  VisitScopeTag,
-  ZoneId,
+import {
+  INITIAL_ITEMS,
+  type BrainstormChecklistItem,
+  type BrainstormEvidence,
+  type BrainstormRisk,
+  type VisitScopeTag,
+  type ZoneId,
 } from './brainstormingData.ts';
 import { UI_TO_SCHEMA_ID_ALIASES } from './checklistSyncMerge.ts';
 import {
@@ -109,6 +110,19 @@ const SNAPSHOT_BY_CASE_ID: Record<string, SiteVisitPipelineResult> = {
   'TC-03-old-meter-cabinet': tc03Snapshot as unknown as SiteVisitPipelineResult,
   'TC-04-hot-water-conflict': tc04Snapshot as unknown as SiteVisitPipelineResult,
 };
+
+export function buildInitialDemoItems(): BrainstormChecklistItem[] {
+  return withConversationQuestions([
+    INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
+    INITIAL_ITEMS.find((i) => i.id === 'nameplate')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hot-water')!,
+    INITIAL_ITEMS.find((i) => i.id === 'outdoor-location')!,
+    INITIAL_ITEMS.find((i) => i.id === 'meter-cabinet')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hak-photo')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-main')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-garage')!,
+  ]);
+}
 
 function shortCaseCode(caseId: string): string {
   const match = caseId.match(/^(TC-\d+)/i);

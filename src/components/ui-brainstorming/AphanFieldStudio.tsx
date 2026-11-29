@@ -28,7 +28,6 @@ import {
 import {
   BRAINSTORM_ZONES,
   INITIAL_EVIDENCE,
-  INITIAL_ITEMS,
   INITIAL_RISKS,
   SYNTHETIC_EVAL_PREVIEW,
   formatEurRange,
@@ -111,6 +110,7 @@ import {
 import {
   CONNECTED_CASE_PRESETS,
   analyzeUploadedPayloadsForUi,
+  buildInitialDemoItems,
   checkBackendHealth,
   loadPipelineCaseForUi,
 } from './studioPipelineBridge';
@@ -234,19 +234,6 @@ function sanitizeTestCaseOverrides(value: unknown): Record<string, string> {
       (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
     ),
   );
-}
-
-function buildInitialDemoItems(): BrainstormChecklistItem[] {
-  return [
-    INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
-    INITIAL_ITEMS.find((i) => i.id === 'nameplate')!,
-    INITIAL_ITEMS.find((i) => i.id === 'hot-water')!,
-    INITIAL_ITEMS.find((i) => i.id === 'outdoor-location')!,
-    INITIAL_ITEMS.find((i) => i.id === 'meter-cabinet')!,
-    INITIAL_ITEMS.find((i) => i.id === 'hak-photo')!,
-    INITIAL_ITEMS.find((i) => i.id === 'roof-main')!,
-    INITIAL_ITEMS.find((i) => i.id === 'roof-garage')!,
-  ];
 }
 
 export function AphanFieldStudio({
@@ -1397,7 +1384,14 @@ export function AphanFieldStudio({
       testCaseOverrides,
     },
     apply: (restored) => {
-      visitStatesRef.current = restored.visitStates;
+      const upgradedVisitStates: Record<string, PerAppointmentVisitState> = {};
+      for (const [visitId, state] of Object.entries(restored.visitStates)) {
+        upgradedVisitStates[visitId] = {
+          ...state,
+          items: withConversationQuestions(state.items),
+        };
+      }
+      visitStatesRef.current = upgradedVisitStates;
       restored.items = withConversationQuestions(restored.items);
       itemsRef.current = restored.items;
       evidenceMapRef.current = restored.evidenceMap;
@@ -2103,6 +2097,11 @@ export function AphanFieldStudio({
       visitLoadedRef.current = true;
       setCaseLoading(false);
       setCaseLoadError(null);
+      provisionalVoiceTicksRef.current.clear();
+      undoneVoiceTicksRef.current.clear();
+      lastSpokenTickRef.current = null;
+      retractionSegmentsRef.current.clear();
+      setInstantTickFeedback(null);
       setPendingAnswers((prev) => prev.filter((p) => p.visitId !== activeAppointment.id));
       setAskAgainItemId(null);
 
@@ -2131,6 +2130,19 @@ export function AphanFieldStudio({
         setSelectedItemId(focus.id);
         if (focus.evidenceIds[0]) setActiveEvidenceId(focus.evidenceIds[0]);
       }
+
+      visitStatesRef.current[activeAppointment.id] = {
+        items: mapped.items,
+        evidenceMap: mapped.evidenceMap,
+        risks: mapped.risks,
+        voiceNotes: [],
+        localCaptures: [],
+        autoDetectedScopes: [],
+        dataSourceLabel: mapped.sourceLabel,
+        selectedItemId: focus?.id ?? '',
+        activeEvidenceId: focus?.evidenceIds[0] ?? '',
+      };
+      setVisitStateVersion((v) => v + 1);
 
       const count = (s: BrainstormChecklistItem['status']) =>
         mapped.items.filter((i) => i.status === s).length;

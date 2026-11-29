@@ -15,8 +15,14 @@ import {
 import {
   CONNECTED_CASE_PRESETS,
   adaptPipelineResultForUi,
+  buildInitialDemoItems,
   loadPipelineCaseForUi,
 } from '../src/components/ui-brainstorming/studioPipelineBridge.ts';
+import {
+  getQuestionCardState,
+  isPhotoOnlyItem,
+} from '../src/components/ui-brainstorming/nextQuestion.ts';
+import { withConversationQuestions } from '../src/components/ui-brainstorming/conversationQuestions.ts';
 import {
   DEFAULT_APPOINTMENT,
   WEEK_DAYS,
@@ -61,7 +67,13 @@ test('real TC-03 and TC-04 snapshots spread across all 4 UI zones without losing
       isSnapshot: true,
     });
 
-    assert.equal(mapped.items.length, 62, `${caseId} should expose all 62 visible items`);
+    // 62 official Reonic items + 7 non-overlapping open conversation questions (`conv_*`)
+    // so large demo visits also keep enough open spoken questions for live voice test runs.
+    assert.equal(
+      mapped.items.length,
+      69,
+      `${caseId} should expose 62 official items plus 7 open conversation questions`,
+    );
 
     const byZone = new Map<string, BrainstormChecklistItem[]>();
     for (const item of mapped.items) {
@@ -345,7 +357,9 @@ test('UI sanitizers strip filenames and English codes, format 0-min Euro ranges,
     'Foto zu dunkel. Bitte neu aufnehmen.',
   );
   assert.equal(
-    sanitizeUiRiskTitle('Fotoqualität unzureichend (03_meter_cabinet_blurry.jpg): keine Werte geraten'),
+    sanitizeUiRiskTitle(
+      'Fotoqualität unzureichend (03_meter_cabinet_blurry.jpg): keine Werte geraten',
+    ),
     'Foto unscharf: Neuaufnahme nötig',
   );
   assert.equal(
@@ -353,10 +367,7 @@ test('UI sanitizers strip filenames and English codes, format 0-min Euro ranges,
     'Foto unscharf · bitte neu aufnehmen',
   );
   assert.equal(formatEurRange(0, 450), 'bis 450 €');
-  assert.equal(
-    CONNECTED_CASE_PRESETS.filter((p) => p.id.startsWith('TC-')).length,
-    9,
-  );
+  assert.equal(CONNECTED_CASE_PRESETS.filter((p) => p.id.startsWith('TC-')).length, 9);
 
   const zeroRisk = {
     id: 'risk-baseline-ok',
@@ -382,4 +393,99 @@ test('UI sanitizers strip filenames and English codes, format 0-min Euro ranges,
   };
   assert.equal(getChecklistRowSubtitle(filledItem, zeroRisk), 'Nein');
   assert.equal(getAppointmentOpenCount([filledItem], ['solar'], [zeroRisk]), 0);
+});
+
+test('every demo visit and TC-01..TC-09 starts with >= 8 open (missing, empty) conversation questions without duplicating topics', async () => {
+  const countOpenConversationItems = (items: BrainstormChecklistItem[]) =>
+    items.filter(
+      (i) =>
+        i.status === 'missing' &&
+        !isPhotoOnlyItem(i) &&
+        !isSignatureItem(i) &&
+        i.label.toLowerCase() !== 'photo quality check',
+    );
+
+  // 1. Local fallback demo visit (`buildInitialDemoItems`)
+  const demoItems = buildInitialDemoItems();
+  const demoOpenConv = countOpenConversationItems(demoItems);
+  assert.ok(
+    demoOpenConv.length >= 8,
+    `demo visit should start with >= 8 missing conversation questions, got ${demoOpenConv.length}`,
+  );
+  for (const item of demoOpenConv) {
+    assert.deepEqual(item.value, [], `open question ${item.id} must have empty value`);
+    assert.equal(item.shortValue, '', `open question ${item.id} must have empty shortValue`);
+  }
+  assert.equal(getQuestionCardState(demoItems, 'all').kind, 'question');
+  // Idempotent on restore: calling `withConversationQuestions` again returns the exact reference
+  assert.equal(withConversationQuestions(demoItems), demoItems);
+  // Heat distribution is already in INITIAL_ITEMS (`heat-distribution`), so never duplicated
+  assert.equal(
+    demoItems.some((i) => i.id === 'conv_heat_distribution'),
+    false,
+  );
+
+  // 2. Bundled 62-item Reonic snapshots (TC-03 and TC-04)
+  for (const [caseId, snap] of [
+    ['TC-03-old-meter-cabinet', tc03Snapshot],
+    ['TC-04-hot-water-conflict', tc04Snapshot],
+  ] as const) {
+    const mapped = adaptPipelineResultForUi(snap as unknown as SiteVisitPipelineResult, {
+      testCaseId: caseId,
+      isSnapshot: true,
+    });
+    const openConv = countOpenConversationItems(mapped.items);
+    assert.ok(
+      openConv.length >= 8,
+      `${caseId} snapshot should have >= 8 missing conversation questions, got ${openConv.length}`,
+    );
+    for (const item of openConv) {
+      assert.deepEqual(item.value, [], `${caseId} ${item.id} must not invent values`);
+    }
+    assert.equal(getQuestionCardState(mapped.items, 'all').kind, 'question');
+    // Topics already present in Reonic's 62-item checklist are never duplicated
+    for (const dupId of [
+      'conv_birth_date',
+      'conv_ownership',
+      'conv_system_size',
+      'conv_roof_pitch',
+      'conv_energy_management',
+      'conv_competing_offer',
+    ]) {
+      assert.equal(
+        mapped.items.some((i) => i.id === dupId),
+        false,
+        `${caseId} must not duplicate ${dupId}`,
+      );
+    }
+    // Unanswered Reonic birth-date fields start `missing` (open), not `needs_human`
+    const birthItems = mapped.items.filter((i) => i.label === "Customer's date of birth");
+    assert.ok(birthItems.length >= 1);
+    for (const b of birthItems) {
+      assert.equal(b.status, 'missing');
+      assert.deepEqual(b.value, []);
+    }
+  }
+
+  // 3. All 9 ground-truth test cases (TC-01..TC-09) through the deterministic pipeline
+  const cases = loadGroundTruthTestCases();
+  assert.equal(cases.length, 9);
+  for (const tc of cases) {
+    const result = await runSiteVisitPipeline({
+      visitId: tc.id,
+      schema: PV_HEATPUMP_SCHEMA,
+      photos: tc.photos,
+      transcript: tc.transcript,
+    });
+    const mapped = adaptPipelineResultForUi(result, { testCaseId: tc.id });
+    const openConv = countOpenConversationItems(mapped.items);
+    assert.ok(
+      openConv.length >= 8,
+      `${tc.id} should have >= 8 missing conversation questions, got ${openConv.length}`,
+    );
+    for (const item of openConv) {
+      assert.deepEqual(item.value, [], `${tc.id} ${item.id} must have empty value`);
+    }
+    assert.equal(getQuestionCardState(mapped.items, 'all').kind, 'question');
+  }
 });

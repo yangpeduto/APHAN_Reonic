@@ -63,12 +63,28 @@ const CONVERSATION_QUESTIONS: {
     alreadyAsked: /dachneigung|roof pitch/i,
   },
   {
+    id: 'conv_empty_conduit',
+    label: 'Gibt es ein Leerrohr vom Dach in den Keller?',
+    zoneId: 'dach',
+    scopes: ['solar'],
+    itemType: 'Radio',
+    alreadyAsked: /leerrohr|kabelweg.*dach|empty conduit/i,
+  },
+  {
     id: 'conv_battery',
     label: 'Ist ein Batteriespeicher gewünscht?',
     zoneId: 'keller',
     scopes: ['solar'],
     itemType: 'Radio',
     alreadyAsked: /speicher gewünscht|battery/i,
+  },
+  {
+    id: 'conv_backup_power',
+    label: 'Ist Notstrom bei Stromausfall gewünscht?',
+    zoneId: 'keller',
+    scopes: ['solar'],
+    itemType: 'Radio',
+    alreadyAsked: /notstrom|ersatzstrom|backup power|emergency power/i,
   },
   {
     id: 'conv_energy_management',
@@ -107,12 +123,37 @@ const CONVERSATION_QUESTIONS: {
 export function withConversationQuestions(
   items: BrainstormChecklistItem[],
 ): BrainstormChecklistItem[] {
-  // Only the compact built-in schema (about 14 points) runs out of questions. Reonic's full
-  // checklist (60+ points) already asks all of this, so it stays exactly as delivered.
-  if (items.length === 0 || items.length >= 30) return items;
-  const existingIds = new Set(items.map((it) => it.id));
+  if (items.length === 0) return items;
+
+  // Optional Reonic conversation fields that were not mentioned in photos or transcript arrive
+  // with `needs_human` + empty value/evidence; treat matched unanswered topics (e.g. birth date)
+  // as genuinely open (`missing`) so they can be asked and ticked off cleanly in conversation.
+  let normalizedChanged = false;
+  const normalizedItems = items.map((it): BrainstormChecklistItem => {
+    if (
+      it.status === 'needs_human' &&
+      it.value.length === 0 &&
+      it.evidenceIds.length === 0 &&
+      !it.humanEdited &&
+      !it.pendingAudioEvidenceState &&
+      it.itemType !== 'Image' &&
+      it.itemType !== 'Signature' &&
+      CONVERSATION_QUESTIONS.some((q) => q.alreadyAsked.test(it.label))
+    ) {
+      normalizedChanged = true;
+      return {
+        ...it,
+        status: 'missing',
+        shortValue: '',
+        note: '',
+      };
+    }
+    return it;
+  });
+
+  const existingIds = new Set(normalizedItems.map((it) => it.id));
   const extra = CONVERSATION_QUESTIONS.filter(
-    (q) => !existingIds.has(q.id) && !items.some((it) => q.alreadyAsked.test(it.label)),
+    (q) => !existingIds.has(q.id) && !normalizedItems.some((it) => q.alreadyAsked.test(it.label)),
   ).map((q): BrainstormChecklistItem => ({
     id: q.id,
     zoneId: q.zoneId,
@@ -127,5 +168,6 @@ export function withConversationQuestions(
     humanEdited: false,
     required: true,
   }));
-  return extra.length > 0 ? [...items, ...extra] : items;
+  if (!normalizedChanged && extra.length === 0) return items;
+  return extra.length > 0 ? [...normalizedItems, ...extra] : normalizedItems;
 }
