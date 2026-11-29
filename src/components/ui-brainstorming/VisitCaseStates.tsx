@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertCircle, Check, Loader2, RefreshCw } from 'lucide-react';
+import { DictationField } from './DictationField';
 import './visitCaseStates.css';
 
 export function VisitLoadingState({
@@ -88,14 +89,16 @@ export function ManualAnswerInput({
         Angabe direkt ergänzen (menschlich bestätigt)
       </label>
       <div className="ap-manual-row">
-        <input
-          id={`manual-${itemId}`}
-          type="text"
-          className="ap-manual-input"
-          value={draft}
-          placeholder={`Wert für „${itemLabel}“ eingeben …`}
-          onChange={(e) => setDraft(e.target.value)}
-        />
+        <DictationField value={draft} onChange={setDraft} fieldLabel={itemLabel}>
+          <input
+            id={`manual-${itemId}`}
+            type="text"
+            className="ap-manual-input"
+            value={draft}
+            placeholder={`Wert für „${itemLabel}“ eingeben …`}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        </DictationField>
         <button type="submit" className="ap-dark-action ap-manual-submit" disabled={!draft.trim()}>
           <Check size={15} />
           <span>Speichern</span>

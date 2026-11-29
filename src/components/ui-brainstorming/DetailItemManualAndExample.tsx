@@ -18,6 +18,7 @@ import hakPhotoUrl from '../../../data/test-cases/TC-01-happy-path/photos/05_ser
 import heatingSystemPhotoUrl from '../../../data/test-cases/TC-01-happy-path/photos/06_gas_boiler_with_storage_tank.jpg';
 import outdoorLocationPhotoUrl from '../../../data/test-cases/TC-01-happy-path/photos/07_heat_pump_outdoor_location_garden.jpg';
 import nameplatePhotoUrl from '../../../data/test-cases/TC-04-hot-water-conflict/photos/05_boiler_nameplate_closeup.jpg';
+import { DictationField } from './DictationField';
 import './detailManualAndExample.css';
 
 const EXAMPLE_PHOTO_URL_BY_KEY: Record<ExamplePhotoKey, string> = {
@@ -188,25 +189,33 @@ export function DetailItemManualAndExample({
             <label className="ap-detail-manual-label" htmlFor={`ap-manual-input-${item.id}`}>
               {isPhotoOnly ? 'Warum ist das Foto vor Ort nicht möglich?' : 'Antwort des Beraters'}
             </label>
-            <input
-              ref={inputRef}
-              id={`ap-manual-input-${item.id}`}
-              type="text"
-              className="ap-detail-manual-input"
+            <DictationField
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeEditor();
-                }
-              }}
-              placeholder={
-                isPhotoOnly ? 'Kurzer Grund, z. B. Raum verschlossen …' : 'Antwort eintragen …'
+              onChange={setDraft}
+              fieldLabel={
+                isPhotoOnly ? 'Grund, warum kein Foto möglich ist' : 'Antwort des Beraters'
               }
-              autoComplete="off"
-            />
+            >
+              <input
+                ref={inputRef}
+                id={`ap-manual-input-${item.id}`}
+                type="text"
+                className="ap-detail-manual-input"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeEditor();
+                  }
+                }}
+                placeholder={
+                  isPhotoOnly ? 'Kurzer Grund, z. B. Raum verschlossen …' : 'Antwort eintragen …'
+                }
+                autoComplete="off"
+              />
+            </DictationField>
             <div className="ap-detail-manual-actions">
               <button type="button" className="ap-detail-manual-cancel" onClick={closeEditor}>
                 Abbrechen

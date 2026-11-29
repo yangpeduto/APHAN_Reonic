@@ -25,6 +25,7 @@ import {
   type VisitRecordingPartMeta,
   type VisitRecordingSummary,
 } from './visitRecordingStore.ts';
+import { createDictationFrameGate, publishVisitMicStream } from './dictationSession.ts';
 
 const IDLE_BARS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
 
@@ -1189,6 +1190,8 @@ export function useContinuousVoiceCopilot(params: {
       setElapsedSeconds(Math.floor(sessionStartOffsetSec));
 
       audioResourcesRef.current.stream = stream;
+      // Field dictation listens on this same stream instead of opening a second microphone.
+      publishVisitMicStream(stream);
       audioResourcesRef.current.sessionStartOffsetSec = sessionStartOffsetSec;
       audioResourcesRef.current.sessionStartedAtMs = sessionStartedAtMs;
       audioResourcesRef.current.activeRecordingVisitId = sessionVisitId;
@@ -1453,8 +1456,16 @@ export function useContinuousVoiceCopilot(params: {
         }
       };
 
+      // Field dictation is the consultant filling a form, not a customer statement: while it
+      // runs, no microphone frame reaches the conversation analysis (see dictationSession.ts).
+      const skipFrameForDictation = createDictationFrameGate({
+        sealBefore: () => audioResourcesRef.current.flushCurrentUtterance?.(),
+        discardHeld: resetUtteranceTracking,
+      });
+
       processor.onaudioprocess = (ev) => {
         if (!isListeningRef.current) return;
+        if (skipFrameForDictation()) return;
         const channel = ev.inputBuffer.getChannelData(0);
         let sumSq = 0;
         for (let i = 0; i < channel.length; i++) {

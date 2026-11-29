@@ -728,6 +728,7 @@ import '../visit-case-mapping.test.ts';
 import './visit-recording.test.ts';
 import '../visit-handover.test.ts';
 import './question-card.test.ts';
+import '../dictation.test.ts';
 test('component box_2d guardrail keeps tight component boxes and marks oversized >76% frames as wholeImage', () => {
   const tight = normalizeComponentBox2d([240, 290, 560, 710]);
   assert.deepEqual(tight.box_2d, [240, 290, 560, 710]);
