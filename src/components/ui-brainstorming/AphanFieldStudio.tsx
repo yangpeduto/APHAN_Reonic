@@ -1934,12 +1934,30 @@ export function AphanFieldStudio({
     setDemoPhotoPickerOpen(true);
   }
 
-  function openGuidedCamera(preferredItemId?: string) {
+  // The camera walks one area of the house at a time (Dach, Keller …): the area chosen in the
+  // tabs, or the area of the point it was opened from. Test camera and tour use every point.
+  const [cameraZone, setCameraZone] = useState<ZoneId | 'all'>('all');
+  const cameraZoneByItemId = useMemo(
+    () => new Map(scopedItems.map((it) => [it.id, it.zoneId] as const)),
+    [scopedItems],
+  );
+  const slotsOfZone = (zone: ZoneId | 'all') =>
+    zone === 'all'
+      ? cameraTargetSlots
+      : cameraTargetSlots.filter((s) => cameraZoneByItemId.get(s.id) === zone);
+  const cameraSlotsInView = slotsOfZone(cameraZone);
+  const activeZoneHasPhotoPoints = activeZone !== 'all' && slotsOfZone(activeZone).length > 0;
+
+  function openGuidedCamera(preferredItemId?: string, zoneOverride?: ZoneId | 'all') {
+    const zone: ZoneId | 'all' =
+      zoneOverride ?? (preferredItemId ? (cameraZoneByItemId.get(preferredItemId) ?? 'all') : activeZone);
+    const slots = slotsOfZone(zone).length > 0 ? slotsOfZone(zone) : cameraTargetSlots;
+    setCameraZone(slots === cameraTargetSlots ? 'all' : zone);
     const target =
-      (preferredItemId && cameraTargetSlots.find((s) => s.id === preferredItemId)?.id) ||
-      cameraTargetSlots.find((s) => s.status === 'missing')?.id ||
-      cameraTargetSlots.find((s) => s.id === selectedItem?.id)?.id ||
-      cameraTargetSlots[0]?.id;
+      (preferredItemId && slots.find((s) => s.id === preferredItemId)?.id) ||
+      slots.find((s) => s.status === 'missing')?.id ||
+      slots.find((s) => s.id === selectedItem?.id)?.id ||
+      slots[0]?.id;
     setCameraSlotId(target);
     setCameraTour(false);
     setCameraOpen(true);
@@ -1953,7 +1971,7 @@ export function AphanFieldStudio({
       (feed.part === 'roof_tile' ? cameraTargetSlots.find((s) => partOf(s) === 'roof') : undefined);
     setTestCameraPickerOpen(false);
     setDemoCameraFeed(feed);
-    openGuidedCamera(target?.id);
+    openGuidedCamera(target?.id, 'all');
   }
 
   // Office test: test-case photos run through the viewfinder, each frame is checked live.
@@ -1966,6 +1984,7 @@ export function AphanFieldStudio({
     setCameraSlotId(
       cameraTargetSlots.find((s) => s.status !== 'filled')?.id ?? cameraTargetSlots[0].id,
     );
+    setCameraZone('all');
     setCameraTour(true);
     setCameraOpen(true);
   }
@@ -3481,17 +3500,20 @@ export function AphanFieldStudio({
                   </div>
                 </div>
 
-                {/* Sticky Top Kamera Action Bar (Foto & Video inside viewfinder) */}
-                <div className="ap-sticky-camera-bar">
-                  <button
-                    type="button"
-                    className="ap-camera-cta"
-                    onClick={() => openGuidedCamera()}
-                  >
-                    <Camera size={20} strokeWidth={1.9} />
-                    <span>Kamera</span>
-                  </button>
-                </div>
+                {/* Kamera only inside one area (Dach, Keller …): it then walks exactly the photo
+                    points of that area. With "Alle" the list starts right under the header. */}
+                {activeZoneHasPhotoPoints && (
+                  <div className="ap-sticky-camera-bar">
+                    <button
+                      type="button"
+                      className="ap-camera-cta"
+                      onClick={() => openGuidedCamera(undefined, activeZone)}
+                    >
+                      <Camera size={20} strokeWidth={1.9} />
+                      <span>Kamera</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="ap-list">
                   {videoAnalyzing && !caseLoading && !caseLoadError && (
@@ -4266,7 +4288,7 @@ export function AphanFieldStudio({
         targetLabel={selectedItem?.label}
         isOffline={isOffline}
         tour={cameraTour}
-        targetSlots={cameraTargetSlots}
+        targetSlots={cameraSlotsInView}
         activeSlotId={cameraSlotId}
         onSelectSlot={setCameraSlotId}
         onClose={() => setCameraOpen(false)}
