@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
 import {
+  componentNameFromLabel,
   normalizeLiveFrameAnswer,
   validateLiveFrameBody,
   type LiveFrameTarget,
@@ -322,4 +323,64 @@ test('e-scooter photo decision returns green pass or red reject with clear Germa
   });
   assert.equal(onlineUnavailable.status, 'reject');
   assert.ok(onlineUnavailable.reasons.includes('ai_unavailable'));
+});
+
+test('live frame hints: name the component, stay short, no dashes, no technical words', () => {
+  assert.equal(componentNameFromLabel('Foto vom Hausanschlusskasten (HAK)'), 'Hausanschlusskasten');
+  assert.equal(componentNameFromLabel('Fotos vom Zählerschrank'), 'Zählerschrank');
+  assert.equal(componentNameFromLabel('Fotos der bestehenden Heizungsanlage'), 'Heizungsanlage');
+  assert.equal(
+    componentNameFromLabel('Fotos des geplanten Außen-Aufstellorts'),
+    'Außen-Aufstellort',
+  );
+  assert.equal(componentNameFromLabel('Zählerschrank'), 'Zählerschrank');
+
+  // Real schema labels as the camera sends them.
+  const schemaTargets: LiveFrameTarget[] = [
+    { id: 'hak', label: 'Foto vom Hausanschlusskasten (HAK)' },
+    { id: 'meter', label: 'Fotos vom Zählerschrank' },
+  ];
+  const wrong = normalizeLiveFrameAnswer(
+    {
+      component: 'Zaehlerschrank offen',
+      matchedItemId: 'meter',
+      sharpEnough: true,
+      fullyVisible: true,
+      legible: true,
+      infoSufficient: true,
+      rejectReasons: [],
+      verdict: 'check',
+    },
+    schemaTargets,
+    { mode: 'photo-verify', focusItemId: 'hak' },
+  );
+  assert.equal(wrong.hint, 'Zählerschrank erkannt. Bitte Hausanschlusskasten fotografieren');
+  assert.equal(wrong.component, 'Zählerschrank offen', 'umlauts restored in what the model saw');
+
+  const nothing = normalizeLiveFrameAnswer(
+    { component: 'Mülltonne', matchedItemId: 'none', verdict: 'none', hint: '' },
+    schemaTargets,
+    { mode: 'photo-verify', focusItemId: 'hak' },
+  );
+  assert.equal(nothing.hint, 'Hausanschlusskasten ist nicht zu sehen');
+
+  for (const hint of [wrong.hint, nothing.hint]) {
+    assert.ok(hint.length <= 70, hint);
+    assert.doesNotMatch(hint, /[—–]|KI|HTTP|Infos/);
+  }
+
+  const offline = evaluateCapturedPhotoDecision({
+    slotLabel: 'Zählerschrank',
+    localReport: {
+      status: 'good',
+      issues: [],
+      summary: 'Schärfe und Licht ok',
+      guidance: '',
+      metrics: { width: 1280, height: 960, brightness: 130, sharpness: 240, glareRatio: 0 },
+    },
+    liveResult: null,
+    isOffline: false,
+    liveError: 'HTTP 500',
+  });
+  assert.doesNotMatch(`${offline.headline} ${offline.detail}`, /KI|HTTP|500/);
 });

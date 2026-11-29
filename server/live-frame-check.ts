@@ -1,4 +1,5 @@
 import { getServerConfig } from './env.ts';
+import { cleanGermanModelText } from './german-text.ts';
 import { generateGeminiJson } from './partners/gemini.ts';
 import { InputError } from './security.ts';
 
@@ -141,6 +142,29 @@ function clip(text: string, max: number): string {
   return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
 }
 
+/**
+ * The component a checklist label asks for, for short hints:
+ * "Foto vom Hausanschlusskasten (HAK)" -> "Hausanschlusskasten",
+ * "Fotos des geplanten Außen-Aufstellorts" -> "Außen-Aufstellort".
+ */
+export function componentNameFromLabel(label: string): string {
+  let name = singleLine(label)
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .trim();
+  const prefix = name.match(
+    /^(?:fotos?|bilder?|aufnahmen?|photos?)\s+(vom|von|der|des|dem|zum|zur|einer|eines|einem|of(?: the)?)\s+/i,
+  );
+  if (prefix) {
+    name = name.slice(prefix[0].length);
+    name = name.replace(/^(?:bestehenden|geplanten|aktuellen|vorhandenen)\s+/i, '');
+    if (prefix[1].toLowerCase() === 'des')
+      name = name.replace(/(ort|kessel|schranks?|dach)s$/i, '$1');
+  }
+  name = name.trim();
+  if (!name) return singleLine(label);
+  return name[0].toUpperCase() + name.slice(1);
+}
+
 export function isSealedConnectionBox(target: LiveFrameTarget): boolean {
   const s = `${target.id} ${target.label}`.toLowerCase();
   return /\bhak\b|hak-|hausanschluss|service connection/.test(s);
@@ -174,16 +198,21 @@ function sanitizeRejectReasons(raw: unknown): LiveFrameRejectReason[] {
   return out;
 }
 
-function stripSentenceDashes(value: string): string {
-  return value.replace(/\s+[—–]\s+|—/g, ': ').replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ');
-}
-
 function fallbackHintForReasons(
   reasons: LiveFrameRejectReason[],
   sealed: boolean,
   fullyVisible: unknown,
   focusLabel?: string,
 ): string {
+  // Wrong motif first: "keep it closed" does not help when the box is not in the photo at all.
+  if (reasons.includes('wrong_subject')) {
+    return focusLabel
+      ? clip(
+          `${componentNameFromLabel(focusLabel)} ist nicht zu sehen`,
+          LIVE_FRAME_LIMITS.maxHintChars,
+        )
+      : 'Gesuchtes Bauteil ist nicht zu sehen';
+  }
   if (sealed) return 'Geschlossen lassen, ganz ins Bild nehmen';
   if (reasons.includes('too_dark')) return 'Zu dunkel: Licht einschalten und neu aufnehmen';
   if (reasons.includes('blurry')) return 'Unscharf: ruhig halten und scharf stellen';
@@ -191,14 +220,6 @@ function fallbackHintForReasons(
   if (reasons.includes('obstructed')) return 'Verdeckt: Hindernis oder Finger aus dem Bild';
   if (reasons.includes('cropped') || fullyVisible === false)
     return 'Abgeschnitten: Bauteil komplett ins Bild nehmen';
-  if (reasons.includes('wrong_subject')) {
-    return focusLabel
-      ? clip(
-          `${focusLabel} nicht erkannt: richtiges Bauteil fotografieren`,
-          LIVE_FRAME_LIMITS.maxHintChars,
-        )
-      : 'Falsches Motiv: gefordertes Bauteil fotografieren';
-  }
   if (reasons.includes('unreadable_details'))
     return 'Details unlesbar: näher ran und scharf stellen';
   return 'Näher ran und ruhig halten';
@@ -232,11 +253,11 @@ export function normalizeLiveFrameAnswer(
 
   const component =
     typeof raw.component === 'string'
-      ? clip(stripSentenceDashes(raw.component), LIVE_FRAME_LIMITS.maxComponentChars)
+      ? clip(cleanGermanModelText(raw.component), LIVE_FRAME_LIMITS.maxComponentChars)
       : '';
   const rawHint =
     typeof raw.hint === 'string'
-      ? clip(stripSentenceDashes(raw.hint), LIVE_FRAME_LIMITS.maxHintChars)
+      ? clip(cleanGermanModelText(raw.hint), LIVE_FRAME_LIMITS.maxHintChars)
       : '';
   const matched =
     typeof raw.matchedItemId === 'string'
@@ -288,7 +309,7 @@ export function normalizeLiveFrameAnswer(
       matchedItemId: matched.id,
       component,
       hint: clip(
-        `Zeigt „${matched.label}“ statt „${focusTarget.label}“: richtiges Bauteil fotografieren`,
+        `${componentNameFromLabel(matched.label)} erkannt. Bitte ${componentNameFromLabel(focusTarget.label)} fotografieren`,
         LIVE_FRAME_LIMITS.maxHintChars,
       ),
       sharpEnough,

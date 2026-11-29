@@ -76,8 +76,8 @@ export function evaluateCapturedPhotoDecision(params: {
   if (isOffline) {
     return {
       status: 'pass',
-      headline: `Lokal ok · ${slotLabel}`,
-      detail: 'Schärfe & Licht lokal geprüft · KI-Inhaltscheck folgt online',
+      headline: `Gespeichert · ${slotLabel}`,
+      detail: 'Schärfe und Licht ok · Inhalt wird online geprüft',
       source: 'offline-local',
       reasons: [],
     };
@@ -86,10 +86,10 @@ export function evaluateCapturedPhotoDecision(params: {
   if (!liveResult || liveResult.mode === 'unavailable') {
     return {
       status: 'reject',
-      headline: 'KI-Prüfung nicht erreichbar',
+      headline: 'Prüfung gerade nicht möglich',
       detail: liveError
-        ? `Motiv konnte nicht geprüft werden (${liveError}). Bitte erneut aufnehmen.`
-        : 'Motiv konnte nicht durch die KI geprüft werden. Bitte erneut aufnehmen.',
+        ? 'Keine Verbindung zur Prüfung. Bitte erneut aufnehmen.'
+        : 'Motiv konnte nicht geprüft werden. Bitte erneut aufnehmen.',
       source: 'live-ai',
       reasons: ['ai_unavailable'],
     };
@@ -100,8 +100,8 @@ export function evaluateCapturedPhotoDecision(params: {
       status: 'pass',
       headline: `Passt · ${slotLabel}`,
       detail: liveResult.component
-        ? `${liveResult.component} · scharf & alle Infos vollständig`
-        : 'Scharf & alle Infos für den Planer sichtbar',
+        ? `${liveResult.component} · scharf und vollständig`
+        : 'Scharf und alles Wichtige im Bild',
       source: 'live-ai',
       reasons: [],
       matchedItemId: liveResult.matchedItemId,
@@ -113,7 +113,7 @@ export function evaluateCapturedPhotoDecision(params: {
     liveResult.hint ||
     (reasonTags.length > 0
       ? `${reasonTags.join(' · ')}: bitte neu aufnehmen`
-      : 'Infos reichen noch nicht aus: bitte neu aufnehmen');
+      : 'Wichtige Details fehlen: bitte neu aufnehmen');
 
   return {
     status: 'reject',

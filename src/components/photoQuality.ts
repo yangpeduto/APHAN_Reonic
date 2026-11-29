@@ -24,17 +24,17 @@ const BLUR_LAPLACIAN_THRESHOLD = 90;
 
 const ISSUE_LABELS: Record<QualityIssueCode, string> = {
   too_dark: 'Zu dunkel',
-  blurry: 'Unscharf / verwackelt',
-  glare: 'Spiegelung / Überbelichtung',
-  low_resolution: 'Auflösung zu gering',
+  blurry: 'Unscharf',
+  glare: 'Zu hell oder Spiegelung',
+  low_resolution: 'Foto zu klein',
 };
 
 const ISSUE_GUIDANCE: Record<QualityIssueCode, string> = {
   too_dark:
     'Kellerlicht oder Taschenlampe einschalten, damit Klemmen und Beschriftungen lesbar sind.',
-  blurry: 'Handy ruhig halten und auf Typenschild bzw. Sicherungen fokussieren.',
+  blurry: 'Handy ruhig halten und auf das Bauteil scharf stellen.',
   glare: 'Leicht schräg fotografieren, damit Blitz oder Lampe nicht auf Glas oder Metall spiegeln.',
-  low_resolution: 'Näher herangehen und Originalauflösung statt Vorschaubild verwenden.',
+  low_resolution: 'Näher herangehen und das Foto in voller Größe aufnehmen.',
 };
 
 export function getIssueLabel(code: QualityIssueCode): string {
@@ -53,8 +53,8 @@ export function assessRgbaPixels(
     return {
       status: 'warn',
       issues: ['low_resolution'],
-      summary: 'Bilddaten konnten lokal nicht gelesen werden',
-      guidance: 'Bitte Aufnahme prüfen oder erneut aufnehmen.',
+      summary: 'Foto konnte nicht gelesen werden',
+      guidance: 'Bitte erneut aufnehmen.',
       metrics: {
         width: originalWidth,
         height: originalHeight,
@@ -141,8 +141,8 @@ export function assessRgbaPixels(
     return {
       status: 'good',
       issues: [],
-      summary: 'Technisch gut lesbar (Helligkeit & Schärfe ok)',
-      guidance: 'Lokale Bildprüfung bestanden. Fachliche Auswertung folgt bei Verbindung.',
+      summary: 'Schärfe und Licht ok',
+      guidance: 'Der Inhalt wird online geprüft.',
       metrics,
     };
   }
