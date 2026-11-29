@@ -16,7 +16,7 @@ export const LIMITS = {
   maxTotalPhotoBase64Chars: 24 * 1024 * 1024, // ~18 MB total inline base64
   maxAudioBase64Chars: 6 * 1024 * 1024, // ~4.5 MB audio note
   maxVideoBytes: 96 * 1024 * 1024, // raw upload (Content-Type: video/*), streamed to a temp file
-  maxVideoBase64Chars: 44 * 1024 * 1024, // ~32 MB video inside JSON
+  maxVideoBase64Chars: 4 * 1024 * 1024, // ~3 MB short clip inside JSON (larger clips use raw upload)
   maxTranscriptSegments: 600,
   maxSegmentChars: 4000,
   maxNoteChars: 2000,
@@ -110,6 +110,21 @@ export function allowScopedRequest(
   return true;
 }
 
+/** Read-only check whether either the subject or global rate-limit bucket is already exhausted. */
+export function isScopedRateLimitExhausted(
+  route: string,
+  subjectKey: string,
+  limit: RouteRateLimit,
+  now = Date.now(),
+): boolean {
+  const subjectBucketKey = `${route}|subject:${subjectKey}`;
+  const globalBucketKey = `${route}|global`;
+  return (
+    wouldExceedBucket(subjectBucketKey, limit.perSession, now) ||
+    wouldExceedBucket(globalBucketKey, limit.global, now)
+  );
+}
+
 export function resetRateLimits(): void {
   buckets.clear();
 }
@@ -137,8 +152,10 @@ export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/analyze': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/eval/run': { perSession: 6, global: 18, windowMs: 60 * 60_000 },
   '/api/customer-request': { perSession: 10, global: 20, windowMs: 60 * 60_000 },
-  '/api/customer-request/verify': { perSession: 30, global: 120, windowMs: 10 * 60_000 },
-  '/api/customer-request/upload': { perSession: 20, global: 80, windowMs: 10 * 60_000 },
+  '/api/customer-request/verify': { perSession: 10, global: 120, windowMs: 10 * 60_000 },
+  '/api/customer-request/verify:invalid': { perSession: 10, global: 30, windowMs: 10 * 60_000 },
+  '/api/customer-request/upload': { perSession: 6, global: 80, windowMs: 10 * 60_000 },
+  '/api/customer-request/upload:invalid': { perSession: 8, global: 24, windowMs: 10 * 60_000 },
   '/api/voice-note': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/voice-live-turn': { perSession: 120, global: 360, windowMs: 10 * 60_000 },
   '/api/voice-live-turn-batch': { perSession: 60, global: 180, windowMs: 10 * 60_000 },
@@ -297,10 +314,45 @@ export function isLoopbackHost(hostHeader: string | undefined): boolean {
   return LOOPBACK_HOSTS.has(hostnameOf(hostHeader));
 }
 
+function parseValidPort(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d{1,5}$/.test(trimmed)) return null;
+  const port = Number(trimmed);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
 /**
- * Validates that an `Origin` or `Referer` URL points strictly to an HTTP(S) loopback host.
+ * Returns the exact set of loopback ports allowed for browser `Origin` / `Referer` headers:
+ * `API_PORT` (default 8787), Vite dev (`VITE_PORT`, default 5173), Vite preview (`VITE_PREVIEW_PORT`,
+ * default 4173), optional `ALLOWED_ORIGIN_PORTS` (comma-separated), plus any explicitly bound server ports.
  */
-export function isLoopbackOrigin(rawOrigin: string): boolean {
+export function getAllowedOriginPorts(extraPorts?: Iterable<number>): Set<number> {
+  const ports = new Set<number>([
+    parseValidPort(process.env.API_PORT) ?? 8787,
+    parseValidPort(process.env.VITE_PORT) ?? 5173,
+    parseValidPort(process.env.VITE_PREVIEW_PORT) ?? 4173,
+  ]);
+  const extraEnv = process.env.ALLOWED_ORIGIN_PORTS;
+  if (extraEnv) {
+    for (const part of extraEnv.split(',')) {
+      const p = parseValidPort(part);
+      if (p !== null) ports.add(p);
+    }
+  }
+  if (extraPorts) {
+    for (const p of extraPorts) {
+      if (Number.isInteger(p) && p >= 1 && p <= 65535) ports.add(p);
+    }
+  }
+  return ports;
+}
+
+/**
+ * Validates that an `Origin` or `Referer` URL points strictly to an HTTP(S) loopback host
+ * on one of our own configured application ports (prevents cross-port localhost CSRF).
+ */
+export function isLoopbackOrigin(rawOrigin: string, allowedPorts?: ReadonlySet<number>): boolean {
   const trimmed = rawOrigin.trim();
   if (!trimmed || trimmed === 'null') return false;
   let parsed: URL;
@@ -310,32 +362,38 @@ export function isLoopbackOrigin(rawOrigin: string): boolean {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  return isLoopbackHost(parsed.host);
+  if (!isLoopbackHost(parsed.host)) return false;
+  const effectivePort = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+  const permitted = allowedPorts ?? getAllowedOriginPorts();
+  return permitted.has(effectivePort);
 }
 
 /**
  * Fail-closed origin and Fetch-Metadata guard applied to API requests.
- * Rejects `Sec-Fetch-Site` values other than `same-origin`/`none` and any foreign or `null`
- * `Origin` / `Referer` header.
+ * Rejects `Sec-Fetch-Site` values other than `same-origin`/`none` and any foreign, `null`,
+ * or foreign-port localhost `Origin` / `Referer` header.
  */
-export function checkRequestOrigin(headers: {
-  'sec-fetch-site'?: string | string[];
-  origin?: string | string[];
-  referer?: string | string[];
-}): string | null {
+export function checkRequestOrigin(
+  headers: {
+    'sec-fetch-site'?: string | string[];
+    origin?: string | string[];
+    referer?: string | string[];
+  },
+  allowedPorts?: ReadonlySet<number>,
+): string | null {
   const site = String(headers['sec-fetch-site'] ?? '').toLowerCase();
   if (site && site !== 'same-origin' && site !== 'none') {
     return 'Cross-Site-Anfrage blockiert.';
   }
   if (headers.origin !== undefined) {
     const origin = Array.isArray(headers.origin) ? headers.origin[0] : headers.origin;
-    if (!isLoopbackOrigin(origin)) {
+    if (!isLoopbackOrigin(origin, allowedPorts)) {
       return 'Cross-Site-Anfrage blockiert.';
     }
   }
   if (headers.referer !== undefined) {
     const referer = Array.isArray(headers.referer) ? headers.referer[0] : headers.referer;
-    if (referer && !isLoopbackOrigin(referer)) {
+    if (referer && !isLoopbackOrigin(referer, allowedPorts)) {
       return 'Cross-Site-Anfrage blockiert.';
     }
   }
@@ -343,16 +401,19 @@ export function checkRequestOrigin(headers: {
 }
 
 /**
- * Guard for `GET /api/session`: requires loopback origin/fetch-metadata AND rejects `no-cors`
- * subresource requests (such as cross-site `<img>` or `<script>` tags).
+ * Guard for `GET /api/session`: requires loopback origin on an allowed port / fetch-metadata
+ * AND rejects `no-cors` subresource requests (such as cross-site `<img>` or `<script>` tags).
  */
-export function checkSessionBootstrapRequest(headers: {
-  'sec-fetch-site'?: string | string[];
-  'sec-fetch-mode'?: string | string[];
-  origin?: string | string[];
-  referer?: string | string[];
-}): string | null {
-  const originError = checkRequestOrigin(headers);
+export function checkSessionBootstrapRequest(
+  headers: {
+    'sec-fetch-site'?: string | string[];
+    'sec-fetch-mode'?: string | string[];
+    origin?: string | string[];
+    referer?: string | string[];
+  },
+  allowedPorts?: ReadonlySet<number>,
+): string | null {
+  const originError = checkRequestOrigin(headers, allowedPorts);
   if (originError) return originError;
   const mode = String(headers['sec-fetch-mode'] ?? '').toLowerCase();
   if (mode === 'no-cors') {
@@ -365,17 +426,20 @@ export function checkSessionBootstrapRequest(headers: {
  * Fail-closed CSRF guard for state-changing requests. Returns an error message or null.
  * - Browsers send `Sec-Fetch-Site`: only `same-origin` (our own page via the Vite proxy) and
  *   `none` (user-initiated) are accepted; `cross-site` *and* `same-site` are rejected.
- * - An `Origin` or `Referer` header, when present, must point at a loopback host.
+ * - An `Origin` or `Referer` header, when present, must point at a loopback host on an allowed port.
  * - The body type must be JSON or a raw video upload. Both force a CORS preflight for any
  *   cross-origin caller, which this server never approves (no CORS headers are sent).
  */
-export function checkStateChangingRequest(headers: {
-  'sec-fetch-site'?: string | string[];
-  origin?: string | string[];
-  referer?: string | string[];
-  'content-type'?: string | string[];
-}): string | null {
-  const originError = checkRequestOrigin(headers);
+export function checkStateChangingRequest(
+  headers: {
+    'sec-fetch-site'?: string | string[];
+    origin?: string | string[];
+    referer?: string | string[];
+    'content-type'?: string | string[];
+  },
+  allowedPorts?: ReadonlySet<number>,
+): string | null {
+  const originError = checkRequestOrigin(headers, allowedPorts);
   if (originError) return originError;
   const contentType = baseMimeType(String(headers['content-type'] ?? ''));
   if (contentType !== 'application/json' && !contentType.startsWith('video/')) {
@@ -426,6 +490,101 @@ function requiredString(v: unknown, max: number, name: string): string {
   return v.trim();
 }
 
+export const ALLOWED_QUALITY_ISSUES = new Set([
+  'too_dark',
+  'blurry',
+  'glare',
+  'low_resolution',
+  'obstructed',
+  'closed_cover',
+] as const);
+
+export type ValidatedPhotoQuality = {
+  sharpness: number;
+  brightness: number;
+  status?: 'good' | 'warn';
+  issues?: string[];
+  glareRatio?: number;
+};
+
+/**
+ * Strictly validates client-supplied `photo.quality` metadata and discards unknown fields.
+ * Rejects non-finite numbers, out-of-range metrics, invalid status values, or malformed `issues`.
+ */
+export function validatePhotoQuality(raw: unknown): ValidatedPhotoQuality | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new InputError('photo.quality muss ein Objekt sein.');
+  }
+  const q = raw as Record<string, unknown>;
+  if (
+    typeof q.sharpness !== 'number' ||
+    !Number.isFinite(q.sharpness) ||
+    q.sharpness < 0 ||
+    q.sharpness > 100
+  ) {
+    throw new InputError('photo.quality.sharpness muss eine Zahl zwischen 0 und 100 sein.');
+  }
+  if (
+    typeof q.brightness !== 'number' ||
+    !Number.isFinite(q.brightness) ||
+    q.brightness < 0 ||
+    q.brightness > 255
+  ) {
+    throw new InputError('photo.quality.brightness muss eine Zahl zwischen 0 und 255 sein.');
+  }
+
+  let status: 'good' | 'warn' | undefined;
+  if (q.status !== undefined) {
+    if (q.status !== 'good' && q.status !== 'warn') {
+      throw new InputError('photo.quality.status muss "good" oder "warn" sein.');
+    }
+    status = q.status;
+  }
+
+  let issues: string[] | undefined;
+  if (q.issues !== undefined) {
+    if (!Array.isArray(q.issues) || q.issues.length > 8) {
+      throw new InputError('photo.quality.issues muss eine Liste mit max. 8 Einträgen sein.');
+    }
+    const cleanIssues: string[] = [];
+    for (const item of q.issues) {
+      if (
+        typeof item !== 'string' ||
+        !ALLOWED_QUALITY_ISSUES.has(
+          item as
+            'too_dark' | 'blurry' | 'glare' | 'low_resolution' | 'obstructed' | 'closed_cover',
+        )
+      ) {
+        throw new InputError('photo.quality.issues enthält einen ungültigen Wert.');
+      }
+      if (!cleanIssues.includes(item)) cleanIssues.push(item);
+    }
+    issues = cleanIssues;
+  }
+
+  let glareRatio: number | undefined;
+  if (q.glareRatio !== undefined) {
+    if (
+      typeof q.glareRatio !== 'number' ||
+      !Number.isFinite(q.glareRatio) ||
+      q.glareRatio < 0 ||
+      q.glareRatio > 1
+    ) {
+      throw new InputError('photo.quality.glareRatio muss eine Zahl zwischen 0 und 1 sein.');
+    }
+    glareRatio = q.glareRatio;
+  }
+
+  return {
+    sharpness: q.sharpness,
+    brightness: q.brightness,
+    ...(status !== undefined ? { status } : {}),
+    ...(issues !== undefined ? { issues } : {}),
+    ...(glareRatio !== undefined ? { glareRatio } : {}),
+  };
+}
+
 /** Validates the /api/analyze body. Throws InputError on bad input. */
 export function validateAnalyzeBody(body: Record<string, unknown>): void {
   shortString(body.visitId, LIMITS.maxIdChars, 'visitId');
@@ -450,6 +609,9 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
     requiredString(p.id, LIMITS.maxIdChars, 'photo.id');
     requiredString(p.fileName, LIMITS.maxIdChars, 'photo.fileName');
     shortString(p.visualCaptionHint, LIMITS.maxNoteChars, 'photo.visualCaptionHint');
+    if (p.quality !== undefined) {
+      p.quality = validatePhotoQuality(p.quality);
+    }
     if (typeof p.mimeType !== 'string' || !LIMITS.allowedImageMime.test(p.mimeType)) {
       throw new InputError('Nur JPEG, PNG, WebP oder HEIC erlaubt.');
     }
@@ -592,7 +754,7 @@ export function validateVideoIngestBody(body: Record<string, unknown>): {
     throw new InputError('base64Data ist erforderlich.');
   }
   if (body.base64Data.length > LIMITS.maxVideoBase64Chars) {
-    throw new InputError('Video zu groß (max. ca. 32 MB als base64, sonst Roh-Upload nutzen).');
+    throw new InputError('Video zu groß (max. ca. 3 MB als base64, sonst Roh-Upload nutzen).');
   }
   if (!/^[A-Za-z0-9+/=]+$/.test(body.base64Data.slice(0, 4096))) {
     throw new InputError('base64Data ist kein gültiges base64.');
@@ -778,11 +940,11 @@ export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
 export function validateCustomerRequestBody(body: Record<string, unknown>): {
   visitId: string;
   itemId: string;
-  itemLabel: string;
+  itemLabel?: string;
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-demo';
   const itemId = requiredString(body.itemId, LIMITS.maxIdChars, 'itemId');
-  const itemLabel = requiredString(body.itemLabel, LIMITS.maxLabelChars, 'itemLabel');
+  const itemLabel = shortString(body.itemLabel, LIMITS.maxLabelChars, 'itemLabel');
   return { visitId, itemId, itemLabel };
 }
 

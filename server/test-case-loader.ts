@@ -11,14 +11,22 @@ import {
   readRegularFileSafeAsync,
 } from './safe-cache.ts';
 
+const MIN_JPEG_LONG_EDGE = 640;
+const MIN_JPEG_SHORT_EDGE = 480;
+const MIN_JPEG_SCAN_BYTES_PER_PIXEL = 0.01;
+const MIN_JPEG_SCAN_BYTES_FLOOR = 512;
+
 /**
- * Validates JPEG structure (SOI + valid SOF0..SOF3 dimensions + SOS + EOI) and computes
- * physical bits-per-pixel sharpness. Rejects non-images that merely spoof the 3-byte FF D8 FF header.
+ * Validates JPEG structure (SOI + valid SOF0..SOF3 dimensions >= 640x480 + valid SOS header +
+ * sufficient entropy-coded scan data relative to pixel count + EOI) and computes physical
+ * bits-per-pixel sharpness strictly from the entropy-coded scan bytes (ignoring EXIF/COM padding).
+ * Rejects non-images, 1x1 stubs, and headers with empty/minimal scan payloads.
  */
 export function inspectJpegBuffer(buf: Buffer): {
   decodable: boolean;
   width: number;
   height: number;
+  scanBytes: number;
   sharpness: number;
   brightness: number;
 } {
@@ -26,58 +34,112 @@ export function inspectJpegBuffer(buf: Buffer): {
   let height = 0;
   let hasSos = false;
   let hasEoi = false;
+  let scanBytes = 0;
 
   if (buf.length > 12 && buf[0] === 0xff && buf[1] === 0xd8) {
     let offset = 2;
-    while (offset + 4 <= buf.length) {
+    while (offset + 2 <= buf.length) {
       if (buf[offset] !== 0xff) {
-        offset++;
-        continue;
+        break;
       }
+      // Skip fill 0xFF bytes before marker code
+      while (offset + 1 < buf.length && buf[offset + 1] === 0xff) {
+        offset++;
+      }
+      if (offset + 1 >= buf.length) break;
       const marker = buf[offset + 1];
-      if (marker === 0xff) {
-        offset++;
-        continue;
-      }
+
+      // EOI
       if (marker === 0xd9) {
         hasEoi = true;
         break;
       }
-      if (marker === 0xda) {
-        hasSos = true;
-        // Scan remainder for EOI (FF D9)
-        for (let i = offset + 2; i + 1 < buf.length; i++) {
-          if (buf[i] === 0xff && buf[i + 1] === 0xd9) {
-            hasEoi = true;
-            break;
-          }
-        }
-        break;
+      // Standalone markers without length payload (TEM=0x01, RST0..RST7=0xD0..0xD7, SOI=0xD8)
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        offset += 2;
+        continue;
       }
       if (offset + 4 > buf.length) break;
       const segLen = buf.readUInt16BE(offset + 2);
       if (segLen < 2 || offset + 2 + segLen > buf.length) break;
 
+      // SOS (Start of Scan): validate header, then walk entropy-coded scan data until next real marker
+      if (marker === 0xda) {
+        if (segLen < 6) break;
+        const numScanComponents = buf[offset + 4];
+        if (numScanComponents < 1 || segLen !== 6 + 2 * numScanComponents) break;
+        hasSos = true;
+        let i = offset + 2 + segLen;
+        let nextMarkerOffset = -1;
+        while (i < buf.length) {
+          if (buf[i] === 0xff) {
+            let j = i + 1;
+            while (j < buf.length && buf[j] === 0xff) j++;
+            if (j >= buf.length) break;
+            const m = buf[j];
+            if (m === 0x00) {
+              // Byte-stuffed 0xFF data byte inside entropy-coded stream
+              scanBytes += 1;
+              i = j + 1;
+              continue;
+            }
+            if (m >= 0xd0 && m <= 0xd7) {
+              // Restart marker inside entropy-coded stream
+              i = j + 1;
+              continue;
+            }
+            nextMarkerOffset = j - 1;
+            break;
+          }
+          scanBytes += 1;
+          i++;
+        }
+        if (nextMarkerOffset === -1) break;
+        offset = nextMarkerOffset;
+        continue;
+      }
+
       // SOF0 (baseline), SOF1 (extended), SOF2 (progressive), SOF3 (lossless)
       if (
         (marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) &&
-        segLen >= 7
+        segLen >= 8
       ) {
-        height = buf.readUInt16BE(offset + 5);
-        width = buf.readUInt16BE(offset + 7);
+        const precision = buf[offset + 4];
+        const h = buf.readUInt16BE(offset + 5);
+        const w = buf.readUInt16BE(offset + 7);
+        const numComponents = buf[offset + 9];
+        if (
+          (precision === 8 || precision === 12 || precision === 16) &&
+          numComponents >= 1 &&
+          segLen >= 8 + 3 * numComponents &&
+          w > 0 &&
+          h > 0
+        ) {
+          height = h;
+          width = w;
+        }
       }
       offset += 2 + segLen;
     }
   }
 
-  const decodable = width > 0 && height > 0 && hasSos && hasEoi;
+  const longEdge = Math.max(width, height);
+  const shortEdge = Math.min(width, height);
+  const meetsMinResolution = longEdge >= MIN_JPEG_LONG_EDGE && shortEdge >= MIN_JPEG_SHORT_EDGE;
+  const pixels = width * height;
+  const minScanBytes = Math.max(
+    MIN_JPEG_SCAN_BYTES_FLOOR,
+    Math.floor(pixels * MIN_JPEG_SCAN_BYTES_PER_PIXEL),
+  );
+  const decodable = meetsMinResolution && hasSos && hasEoi && scanBytes >= minScanBytes;
+
   if (decodable) {
-    const bpp = (buf.length * 8) / (width * height);
+    const bpp = (scanBytes * 8) / pixels;
     const sharpness = Math.max(8, Math.min(98, Math.round(bpp * 68)));
-    return { decodable: true, width, height, sharpness, brightness: 115 };
+    return { decodable: true, width, height, scanBytes, sharpness, brightness: 115 };
   }
 
-  return { decodable: false, width: 0, height: 0, sharpness: 0, brightness: 0 };
+  return { decodable: false, width, height, scanBytes, sharpness: 0, brightness: 0 };
 }
 
 /**

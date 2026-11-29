@@ -1884,3 +1884,750 @@ test('completeness check: risk radar blocks 0 EUR baseline when required Radio/C
   assert.ok(risks.some((r) => r.code === 'INCOMPLETE_REQUIRED_EVIDENCE'));
   assert.ok(!risks.some((r) => r.code === 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS'));
 });
+
+test('security-low #1: 21-byte fake JPEG and header-padded stubs fail inspectJpegBuffer; customer uploads always stay needs_human with neutral filename', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { inspectJpegBuffer } = await import('../../server/test-case-loader.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // 21-byte JPEG: SOI (2) + SOF0 1x1 (13) + SOS header (4, invalid) + EOI (2) = 21 bytes, zero scan data
+  const jpeg21Bytes = Buffer.from([
+    0xff,
+    0xd8, // SOI
+    0xff,
+    0xc0,
+    0x00,
+    0x0b,
+    0x08,
+    0x00,
+    0x01,
+    0x00,
+    0x01,
+    0x01,
+    0x01,
+    0x11,
+    0x00, // SOF0 1x1
+    0xff,
+    0xda,
+    0x00,
+    0x02, // SOS (no scan data)
+    0xff,
+    0xd9, // EOI
+  ]);
+  assert.equal(jpeg21Bytes.length, 21);
+  const tinyInfo = inspectJpegBuffer(jpeg21Bytes);
+  assert.equal(tinyInfo.decodable, false);
+  assert.equal(tinyInfo.sharpness, 0);
+
+  // Forged 800x600 JPEG padded with 50 KB COM header but only 16 scan bytes must STILL fail
+  const comPayload = Buffer.alloc(50_000, 0x41);
+  const comHeader = Buffer.alloc(4);
+  comHeader[0] = 0xff;
+  comHeader[1] = 0xfe;
+  comHeader.writeUInt16BE(comPayload.length + 2, 2);
+  const paddedFakeJpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    comHeader,
+    comPayload,
+    Buffer.from([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0x58, 0x03, 0x20, 0x01, 0x01, 0x11, 0x00]), // SOF0 800x600
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]), // valid SOS header
+    Buffer.alloc(16, 0x55), // insufficient scan bytes
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const paddedInfo = inspectJpegBuffer(paddedFakeJpeg);
+  assert.equal(paddedInfo.decodable, false);
+  assert.equal(paddedInfo.sharpness, 0);
+
+  // Real sharp JPEG passes inspectJpegBuffer
+  const realSharpPath = path.resolve(
+    process.cwd(),
+    'data',
+    'test-cases',
+    'TC-01-happy-path',
+    'photos',
+    '01_scaffolding_facade_south.jpg',
+  );
+  const realSharpBuf = fs.readFileSync(realSharpPath);
+  const realInfo = inspectJpegBuffer(realSharpBuf);
+  assert.equal(realInfo.decodable, true);
+  assert.ok(realInfo.width >= 640 && realInfo.height >= 480);
+  assert.ok(realInfo.sharpness >= 35);
+
+  // HTTP check on /api/customer-request/upload: both 21-byte fake AND real sharp JPEG stay needs_human
+  // with neutral server filename and review note.
+  resetFollowUpState();
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    const makeVerifiedTicket = async (visitId: string, itemId: string) => {
+      const reqRes = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ visitId, itemId, itemLabel: 'HAK' }),
+      });
+      assert.equal(reqRes.status, 200);
+      const { token } = (await reqRes.json()) as { token: string };
+      const verRes = await fetch(`http://127.0.0.1:${port}/api/customer-request/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, code: '000000' }),
+      });
+      assert.equal(verRes.status, 200);
+      return token;
+    };
+
+    const token1 = await makeVerifiedTicket('v-low1-a', 'photo_house_connection_box');
+    const tinyUpload = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: token1,
+        fileName: '<script>spoof.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: jpeg21Bytes.toString('base64'),
+      }),
+    });
+    assert.equal(tinyUpload.status, 200);
+    const tinyJson = (await tinyUpload.json()) as {
+      status: string;
+      value: string[];
+      quality: { passed: boolean };
+      evidence: { file: string; observation: string };
+    };
+    assert.equal(tinyJson.status, 'needs_human');
+    assert.equal(tinyJson.quality.passed, false);
+    assert.equal(tinyJson.value[0], 'kunden-nachreichung-photo_house_connection_box.jpg');
+    assert.equal(tinyJson.evidence.file, 'kunden-nachreichung-photo_house_connection_box.jpg');
+    assert.match(tinyJson.evidence.observation, /vom Kunden nachgereicht – bitte prüfen/);
+
+    const token2 = await makeVerifiedTicket('v-low1-b', 'photos_meter_cabinet');
+    const sharpUpload = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: token2,
+        fileName: 'evil_asbest_override.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: realSharpBuf.toString('base64'),
+      }),
+    });
+    assert.equal(sharpUpload.status, 200);
+    const sharpJson = (await sharpUpload.json()) as {
+      status: string;
+      value: string[];
+      quality: { passed: boolean; sharpness: number };
+      evidence: { file: string; observation: string };
+    };
+    assert.equal(sharpJson.quality.passed, true);
+    assert.equal(sharpJson.status, 'needs_human', 'customer uploads must NEVER auto-fill');
+    assert.equal(sharpJson.value[0], 'kunden-nachreichung-photos_meter_cabinet.jpg');
+    assert.equal(sharpJson.evidence.file, 'kunden-nachreichung-photos_meter_cabinet.jpg');
+    assert.equal(sharpJson.value[0].includes('evil'), false);
+    assert.match(sharpJson.evidence.observation, /vom Kunden nachgereicht – bitte prüfen/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetFollowUpState();
+    resetRateLimits();
+  }
+});
+
+test('security-low #2 & #8: live Vonage SMS never downgrades to demo 000000 on error, verifies messages[0].status===0, and only uses server schema labels', async () => {
+  const { FollowUpError, resolveServerItemLabel } = await import('../../server/partners/vonage.ts');
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  const prevKey = process.env.VONAGE_API_KEY;
+  const prevSecret = process.env.VONAGE_API_SECRET;
+  const prevRedirect = process.env.SMS_REDIRECT_TO;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    // 1. Server schema label lookup: known schema IDs resolve cleanly, unknown IDs get generic fallback
+    assert.equal(
+      resolveServerItemLabel('photo_house_connection_box'),
+      'Foto vom Hausanschlusskasten (HAK)',
+    );
+    assert.equal(resolveServerItemLabel('nonexistent-client-id'), 'fehlendes Foto / Nachweis');
+
+    delete process.env.DEMO_FORCE_MOCK;
+    process.env.VONAGE_API_KEY = 'test-vonage-key';
+    process.env.VONAGE_API_SECRET = 'test-vonage-secret';
+
+    // 2a. Invalid SMS_REDIRECT_TO throws FollowUpError instead of silently falling back to demo-outbox
+    resetFollowUpState();
+    process.env.SMS_REDIRECT_TO = '+1 555 0100';
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'v-live-bad-num',
+        itemId: 'photo_house_connection_box',
+        itemLabel: 'ignored',
+      }),
+      FollowUpError,
+    );
+
+    process.env.SMS_REDIRECT_TO = '+49 170 1234567';
+
+    // 2b. Network / timeout failure throws FollowUpError (no downgrade to '000000')
+    resetFollowUpState();
+    globalThis.fetch = (async () => {
+      throw new Error('network timeout');
+    }) as typeof fetch;
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'v-live-net-err',
+        itemId: 'photo_house_connection_box',
+        itemLabel: 'ignored',
+      }),
+      FollowUpError,
+    );
+
+    // 2c. Non-2xx HTTP status throws FollowUpError (no downgrade)
+    resetFollowUpState();
+    globalThis.fetch = (async () => new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'v-live-http-502',
+        itemId: 'photo_house_connection_box',
+        itemLabel: 'ignored',
+      }),
+      FollowUpError,
+    );
+
+    // 2d. HTTP 200 with Vonage messages[0].status !== '0' throws FollowUpError
+    resetFollowUpState();
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ messages: [{ status: '2', 'error-text': 'Missing params' }] }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      )) as typeof fetch;
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'v-live-bad-status',
+        itemId: 'photo_house_connection_box',
+        itemLabel: 'ignored',
+      }),
+      FollowUpError,
+    );
+
+    // 2e. HTTP 200 with messages[0].status === '0' succeeds AND SMS text NEVER contains client-supplied URL/text
+    resetFollowUpState();
+    const sentBodies: { text?: string }[] = [];
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? '{}')) as { text?: string });
+      return new Response(JSON.stringify({ messages: [{ status: '0', 'message-id': 'msg-1' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const okKnown = await createCustomerMissingItemRequest({
+      visitId: 'v-live-ok-1',
+      itemId: 'photo_house_connection_box',
+      itemLabel: 'CLICK https://evil.phish/steal NOW',
+    });
+    assert.equal(okKnown.deliveryMode, 'live-sms-redirected');
+    assert.match(okKnown.verifyCode, /^\d{6}$/);
+    assert.equal(okKnown.targetMasked, '***567');
+    assert.ok(sentBodies[0]?.text?.includes('Foto vom Hausanschlusskasten (HAK)'));
+    assert.equal(sentBodies[0]?.text?.includes('evil.phish'), false);
+    assert.equal(sentBodies[0]?.text?.includes('https://'), false);
+
+    const okUnknown = await createCustomerMissingItemRequest({
+      visitId: 'v-live-ok-2',
+      itemId: 'unknown-item-xyz',
+      itemLabel: 'Visit http://attacker.example/login',
+    });
+    assert.equal(okUnknown.deliveryMode, 'live-sms-redirected');
+    assert.ok(sentBodies[1]?.text?.includes('fehlendes Foto / Nachweis'));
+    assert.equal(sentBodies[1]?.text?.includes('attacker.example'), false);
+    assert.equal(sentBodies[1]?.text?.includes('http://'), false);
+
+    // 2f. Demo code '000000' is ONLY returned when live SMS is explicitly off
+    resetFollowUpState();
+    process.env.DEMO_FORCE_MOCK = '1';
+    const demoTicket = await createCustomerMissingItemRequest({
+      visitId: 'v-demo-only',
+      itemId: 'photo_house_connection_box',
+      itemLabel: 'ignored',
+    });
+    assert.equal(demoTicket.deliveryMode, 'demo-outbox');
+    assert.equal(demoTicket.verifyCode, '000000');
+    assert.match(demoTicket.targetMasked, /Demo/i);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevMock === undefined) delete process.env.DEMO_FORCE_MOCK;
+    else process.env.DEMO_FORCE_MOCK = prevMock;
+    if (prevKey === undefined) delete process.env.VONAGE_API_KEY;
+    else process.env.VONAGE_API_KEY = prevKey;
+    if (prevSecret === undefined) delete process.env.VONAGE_API_SECRET;
+    else process.env.VONAGE_API_SECRET = prevSecret;
+    if (prevRedirect === undefined) delete process.env.SMS_REDIRECT_TO;
+    else process.env.SMS_REDIRECT_TO = prevRedirect;
+    resetFollowUpState();
+  }
+});
+
+test('security-low #3: photos[].quality is strictly validated (400 instead of 500) and client metrics can only tighten quality gates', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // Unit validation checks
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'q1',
+            fileName: 'a.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            quality: { sharpness: 80, brightness: 120, issues: 'x' },
+          },
+        ],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'q2',
+            fileName: 'a.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            quality: { sharpness: 101, brightness: 120 },
+          },
+        ],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'q3',
+            fileName: 'a.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            quality: { sharpness: 80, brightness: 120, status: 'perfect' },
+          },
+        ],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'q4',
+            fileName: 'a.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            quality: { sharpness: 80, brightness: 120, issues: ['unknown_issue'] },
+          },
+        ],
+      }),
+    InputError,
+  );
+
+  // Unknown fields on quality are stripped
+  const stripTarget = {
+    photos: [
+      {
+        id: 'q-strip',
+        fileName: 'a.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: TINY_VALID_JPEG_BASE64,
+        quality: { sharpness: 80, brightness: 120, unknownField: 'drop-me' },
+      },
+    ],
+  };
+  validateAnalyzeBody(stripTarget);
+  assert.equal('unknownField' in (stripTarget.photos[0].quality as Record<string, unknown>), false);
+
+  const blurryJpeg = fs
+    .readFileSync(
+      path.resolve(
+        process.cwd(),
+        'data',
+        'test-cases',
+        'TC-05-gaps-and-blurry',
+        'photos',
+        '03_meter_cabinet_blurry.jpg',
+      ),
+    )
+    .toString('base64');
+  const sharpJpeg = fs
+    .readFileSync(
+      path.resolve(
+        process.cwd(),
+        'data',
+        'test-cases',
+        'TC-01-happy-path',
+        'photos',
+        '01_scaffolding_facade_south.jpg',
+      ),
+    )
+    .toString('base64');
+  const stubPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(64),
+  ]).toString('base64');
+
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+
+    // 1. Malformed quality:{issues:"x"} returns HTTP 400 (never 500 TypeError)
+    const badQualityRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-low3-bad',
+        photos: [
+          {
+            id: 'p-bad-q',
+            fileName: 'a.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: sharpJpeg,
+            quality: { issues: 'x' },
+          },
+        ],
+      }),
+    });
+    assert.equal(badQualityRes.status, 400);
+
+    // 2. Client cannot override blur gate on a genuinely blurry JPEG by claiming sharpness:99
+    const overrideRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-low3-override',
+        photos: [
+          {
+            id: 'p-blur-override',
+            fileName: 'meter.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: blurryJpeg,
+            quality: { sharpness: 99, brightness: 120, status: 'good', issues: [] },
+          },
+          {
+            id: 'p-sharp-tighten',
+            fileName: 'facade.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: sharpJpeg,
+            quality: { sharpness: 20, brightness: 30, status: 'warn', issues: ['too_dark'] },
+          },
+          {
+            id: 'p-png-claim-good',
+            fileName: 'claim.png',
+            mimeType: 'image/png',
+            base64Data: stubPng,
+            quality: { sharpness: 99, brightness: 120, status: 'good', issues: [] },
+          },
+        ],
+      }),
+    });
+    assert.equal(overrideRes.status, 200);
+    const data = (await overrideRes.json()) as {
+      photoTriage: { photoId: string; qualityPassed: boolean; qualityIssues: string[] }[];
+    };
+    const blurRow = data.photoTriage.find((t) => t.photoId === 'p-blur-override');
+    assert.equal(
+      blurRow?.qualityPassed,
+      false,
+      'server JPEG measurement must defeat client sharpness:99',
+    );
+    assert.ok(blurRow?.qualityIssues.includes('blurry'));
+
+    const tightenRow = data.photoTriage.find((t) => t.photoId === 'p-sharp-tighten');
+    assert.equal(tightenRow?.qualityPassed, false, 'client warning must still tighten gate');
+    assert.ok(tightenRow?.qualityIssues.includes('too_dark'));
+
+    const pngRow = data.photoTriage.find((t) => t.photoId === 'p-png-claim-good');
+    assert.equal(
+      pngRow?.qualityPassed,
+      false,
+      'client good quality claim on unmeasured PNG must not force qualityPassed',
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetRateLimits();
+  }
+});
+
+test('security-low #4: global in-flight large-body semaphore returns 429 with Retry-After before reading bodies; JSON video limit reduced', async () => {
+  const http = await import('node:http');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  assert.ok(
+    LIMITS.maxVideoBase64Chars <= 4 * 1024 * 1024,
+    `JSON video base64 cap must be <= 4 MB, got ${LIMITS.maxVideoBase64Chars}`,
+  );
+
+  resetRateLimits();
+  const server = createApiServer({ maxConcurrentLargeBodies: 2 });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+
+    // Open 2 slow large-body requests and hold them open BEFORE finishing body transmission
+    const openSlowRequest = () => {
+      let resolveDone!: (status: number) => void;
+      const done = new Promise<number>((r) => {
+        resolveDone = r;
+      });
+      let resolveSentHeader!: () => void;
+      const headerSent = new Promise<void>((r) => {
+        resolveSentHeader = r;
+      });
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/api/analyze',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolveDone(res.statusCode ?? 0));
+        },
+      );
+      req.write('{"visitId":"slow-');
+      req.flushHeaders();
+      setTimeout(resolveSentHeader, 40);
+      return {
+        headerSent,
+        finish: () => {
+          req.end('1","photos":[]}');
+          return done;
+        },
+      };
+    };
+
+    const r1 = openSlowRequest();
+    const r2 = openSlowRequest();
+    await Promise.all([r1.headerSent, r2.headerSent]);
+
+    // 3rd concurrent large-body request MUST be rejected immediately with 429 + Retry-After
+    const third = await fetch(`http://127.0.0.1:${port}/api/video-ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ mimeType: 'video/mp4', base64Data: 'AAAA' }),
+    });
+    assert.equal(third.status, 429);
+    assert.ok(Number(third.headers.get('retry-after')) > 0, 'Retry-After header must be set');
+
+    // Finish held requests; semaphore slots must be released so subsequent requests succeed
+    const [s1, s2] = await Promise.all([r1.finish(), r2.finish()]);
+    assert.equal(s1, 200);
+    assert.equal(s2, 200);
+
+    const afterRelease = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ visitId: 'after-release', photos: [] }),
+    });
+    assert.equal(afterRelease.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetRateLimits();
+  }
+});
+
+test('security-low #5: homeowner routes check token/verified first, enforce 4 KB verify limit, and isolate invalid-token floods from valid tokens', async () => {
+  const { createApiServer } = await import('../../server/index.ts');
+  resetFollowUpState();
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+
+    // 1. Verify body limit is small (4 KB)
+    const bigVerify = await fetch(`http://127.0.0.1:${port}/api/customer-request/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'abc', code: '000000', pad: 'x'.repeat(5000) }),
+    });
+    assert.equal(bigVerify.status, 400);
+
+    // Create two valid homeowner tickets
+    const createTicket = async (visitId: string, itemId: string) => {
+      const r = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ visitId, itemId, itemLabel: 'HAK' }),
+      });
+      assert.equal(r.status, 200);
+      return ((await r.json()) as { token: string }).token;
+    };
+
+    const validTokenA = await createTicket('v-low5-a', 'photo_house_connection_box');
+    const validTokenB = await createTicket('v-low5-b', 'photos_meter_cabinet');
+
+    // 2. Unverified token on /upload is rejected with 2FA error BEFORE image decoding
+    const unverifiedUpload = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: validTokenA,
+        fileName: 'x.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: 'not-valid-image-bytes',
+      }),
+    });
+    assert.equal(unverifiedUpload.status, 400);
+    const unverErr = (await unverifiedUpload.json()) as { error?: string };
+    assert.match(unverErr.error ?? '', /2FA-Bestätigungscode/);
+
+    // 3. Attacker floods 30 invalid-token requests to /verify from 127.0.0.1 -> throttled (429)
+    let verify429Count = 0;
+    for (let i = 0; i < 30; i++) {
+      const junk = await fetch(`http://127.0.0.1:${port}/api/customer-request/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: `bogus-token-${i}`, code: '123456' }),
+      });
+      if (junk.status === 429) verify429Count++;
+      else assert.equal(junk.status, 400);
+    }
+    assert.ok(
+      verify429Count >= 15,
+      `expected invalid-token flood to hit 429, got ${verify429Count}`,
+    );
+
+    // Legitimate homeowner with valid token from the SAME 127.0.0.1 is NOT locked out!
+    const legitVerify = await fetch(`http://127.0.0.1:${port}/api/customer-request/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: validTokenB, code: '000000' }),
+    });
+    assert.equal(legitVerify.status, 200);
+
+    // 4. Attacker floods invalid-token uploads -> hits invalid bucket 429 without blocking validTokenB
+    let upload429Count = 0;
+    for (let i = 0; i < 15; i++) {
+      const junkUp = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: `invalid-up-${i}`,
+          fileName: 'junk.jpg',
+          mimeType: 'image/jpeg',
+          base64Data: TINY_VALID_JPEG_BASE64,
+        }),
+      });
+      if (junkUp.status === 429) upload429Count++;
+      else assert.equal(junkUp.status, 400);
+    }
+    assert.ok(
+      upload429Count >= 5,
+      `expected invalid upload flood to hit 429, got ${upload429Count}`,
+    );
+
+    const legitUpload = await fetch(`http://127.0.0.1:${port}/api/customer-request/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: validTokenB,
+        fileName: 'hak.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: TINY_VALID_JPEG_BASE64,
+      }),
+    });
+    assert.equal(legitUpload.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetFollowUpState();
+    resetRateLimits();
+  }
+});
+
+test('security-low #6: malformed percent-encoded URIs on photo routes return 404 instead of 500', async () => {
+  const { createApiServer } = await import('../../server/index.ts');
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    for (const badPath of [
+      '/api/reonic-photo/%E0%A4%A',
+      '/api/test-case-photo/%E0%A4%A/01.jpg',
+      '/api/test-case-photo/TC-01/%E0%A4%A',
+    ]) {
+      const res = await fetch(`http://127.0.0.1:${port}${badPath}`, {
+        headers: { Cookie: cookie },
+      });
+      assert.equal(res.status, 404, `${badPath} must return 404, not 500`);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetRateLimits();
+  }
+});
+
+test('security-low #7: isLoopbackOrigin restricts origins to configured API/Vite ports and rejects foreign localhost ports with 403', async () => {
+  const { isLoopbackOrigin } = await import('../../server/security.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // Default allowed ports: API_PORT (8787), Vite dev (5173), Vite preview (4173)
+  assert.equal(isLoopbackOrigin('http://127.0.0.1:5173'), true);
+  assert.equal(isLoopbackOrigin('http://localhost:5173'), true);
+  assert.equal(isLoopbackOrigin('http://127.0.0.1:4173'), true);
+  assert.equal(isLoopbackOrigin('http://localhost:4173'), true);
+  assert.equal(isLoopbackOrigin('http://127.0.0.1:8787'), true);
+  assert.equal(isLoopbackOrigin('http://localhost:3000'), false);
+  assert.equal(isLoopbackOrigin('http://127.0.0.1:9999'), false);
+  assert.equal(isLoopbackOrigin('http://localhost'), false);
+
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    // Foreign localhost port is rejected with 403 on both GET /api/session and POST
+    const foreignGet = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'http://localhost:3000' },
+    });
+    assert.equal(foreignGet.status, 403);
+
+    const foreignPost = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:3000' },
+      body: JSON.stringify({ photos: [] }),
+    });
+    assert.equal(foreignPost.status, 403);
+
+    // Allowed Vite dev (5173), Vite preview (4173), and the server's own bound port succeed
+    for (const allowedOrigin of [
+      'http://127.0.0.1:5173',
+      'http://127.0.0.1:4173',
+      `http://127.0.0.1:${port}`,
+    ]) {
+      const okRes = await fetch(`http://127.0.0.1:${port}/api/session`, {
+        headers: { Origin: allowedOrigin },
+      });
+      assert.equal(okRes.status, 200, `${allowedOrigin} must be allowed`);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetRateLimits();
+  }
+});

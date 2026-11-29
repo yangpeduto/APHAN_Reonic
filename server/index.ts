@@ -22,8 +22,11 @@ import {
 } from './partners/clickhouse.ts';
 import { synthesizeBasementWarning, transcribeSoloVoiceNote } from './partners/gradium.ts';
 import {
+  FollowUpError,
   completeCustomerPhotoUpload,
   createCustomerMissingItemRequest,
+  hashFollowUpToken,
+  inspectCustomerFollowUpToken,
   verifyCustomerFollowUp2FA,
 } from './partners/vonage.ts';
 import {
@@ -47,9 +50,12 @@ import {
   checkRequestOrigin,
   checkSessionBootstrapRequest,
   checkStateChangingRequest,
+  clientKey,
   createSessionManager,
   dropEmptyTranscriptSegments,
+  getAllowedOriginPorts,
   isLoopbackHost,
+  isScopedRateLimitExhausted,
   rateLimitSubjectKey,
   redactSecrets,
   sniffImageMime,
@@ -65,6 +71,7 @@ import {
   validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
   validateVoiceWarningBody,
+  type ValidatedPhotoQuality,
 } from './security.ts';
 import {
   findGroundTruthTestCaseMetadata,
@@ -78,23 +85,53 @@ import { BusyError, ingestVideo } from './video-ingest.ts';
 
 const PORT = Number(process.env.API_PORT || 8787);
 
-async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = 64 * 1024): Promise<T> {
+class RateLimitError extends Error {
+  retryAfterSec?: number;
+  constructor(message: string, retryAfterSec?: number) {
+    super(message);
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+function safeDecodeURIComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function readJsonBody<T>(
+  req: http.IncomingMessage,
+  maxBytes = 64 * 1024,
+  earlyInspector?: (prefixUtf8: string, totalBytes: number) => boolean,
+): Promise<T> {
   const declaredLen = Number(req.headers['content-length'] ?? 0);
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    req.destroy();
     throw new InputError(`Anfrage zu groß (max. ${Math.round(maxBytes / 1024)} KB).`);
   }
 
   const chunks: Buffer[] = [];
   let total = 0;
+  let earlyDone = !earlyInspector;
+  let prefixBytes = 0;
+  const prefixChunks: Buffer[] = [];
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
-      req.destroy();
       throw new InputError(`Anfrage zu groß (max. ${Math.round(maxBytes / 1024)} KB).`);
     }
     chunks.push(buf);
+    if (!earlyDone && earlyInspector) {
+      if (prefixBytes < 4096) {
+        const take = buf.subarray(0, Math.min(buf.length, 4096 - prefixBytes));
+        prefixChunks.push(take);
+        prefixBytes += take.length;
+      }
+      const prefixText = Buffer.concat(prefixChunks).toString('utf8');
+      earlyDone = earlyInspector(prefixText, total);
+    }
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw.trim()) return {} as T;
@@ -179,6 +216,109 @@ function sendOpenedImageFile(
 }
 
 /**
+ * Combines server-side image measurements with validated client quality hints so client metrics
+ * can ONLY tighten (never loosen) blur/darkness/quality gates.
+ * - For JPEGs: server-measured resolution, scan-data size and bpp sharpness always apply.
+ * - For non-JPEGs (where server cannot measure JPEG bpp): client warnings still tighten the gate,
+ *   while a client "good" claim can never force `qualityPassed` on its own.
+ */
+function mergeServerAndClientPhotoQuality(
+  buf: Buffer,
+  sniffed: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic',
+  clientQuality: ValidatedPhotoQuality | undefined,
+  hasLiveVision: boolean,
+): InputPhoto['quality'] {
+  const clientIssues = clientQuality?.issues ?? [];
+  const clientGlare =
+    clientQuality?.glareRatio !== undefined && clientQuality.glareRatio > 0.18
+      ? clientQuality.glareRatio
+      : undefined;
+  const clientWarn = Boolean(
+    clientQuality &&
+    (clientQuality.status === 'warn' ||
+      clientQuality.sharpness < 35 ||
+      clientQuality.brightness < 45 ||
+      clientIssues.length > 0 ||
+      clientGlare !== undefined),
+  );
+
+  if (sniffed === 'image/jpeg') {
+    const jpegInfo = inspectJpegBuffer(buf);
+    const issues = new Set<string>(clientIssues);
+    if (!jpegInfo.decodable) {
+      issues.add('low_resolution');
+      issues.add('blurry');
+      return {
+        sharpness: 0,
+        brightness: 0,
+        status: 'warn',
+        issues: Array.from(issues),
+        ...(clientGlare !== undefined ? { glareRatio: clientGlare } : {}),
+      };
+    }
+    const sharpness = clientQuality
+      ? Math.min(jpegInfo.sharpness, clientQuality.sharpness)
+      : jpegInfo.sharpness;
+    const brightness = clientQuality
+      ? Math.min(jpegInfo.brightness, clientQuality.brightness)
+      : jpegInfo.brightness;
+    if (sharpness < 35) issues.add('blurry');
+    if (brightness < 45) issues.add('too_dark');
+    const warn = clientWarn || sharpness < 35 || brightness < 45 || issues.size > 0;
+    return {
+      sharpness,
+      brightness,
+      ...(warn ? { status: 'warn' as const } : {}),
+      ...(issues.size > 0 ? { issues: Array.from(issues) } : {}),
+      ...(clientGlare !== undefined ? { glareRatio: clientGlare } : {}),
+    };
+  }
+
+  if (clientWarn) {
+    const issues = new Set<string>(clientIssues);
+    if (clientQuality && clientQuality.sharpness < 35) issues.add('blurry');
+    if (clientQuality && clientQuality.brightness < 45) issues.add('too_dark');
+    return {
+      sharpness: clientQuality ? Math.min(clientQuality.sharpness, 34) : 0,
+      brightness: clientQuality ? Math.min(clientQuality.brightness, 115) : 0,
+      status: 'warn',
+      issues: Array.from(issues),
+      ...(clientGlare !== undefined ? { glareRatio: clientGlare } : {}),
+    };
+  }
+  if (!hasLiveVision) {
+    return {
+      sharpness: 0,
+      brightness: 0,
+      status: 'warn',
+      issues: ['obstructed'],
+    };
+  }
+  return undefined;
+}
+
+function neutralCustomerUploadFileName(
+  itemId: string,
+  sniffedMime: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic',
+): string {
+  const safeId =
+    itemId
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'foto';
+  const ext =
+    sniffedMime === 'image/png'
+      ? '.png'
+      : sniffedMime === 'image/webp'
+        ? '.webp'
+        : sniffedMime === 'image/heic'
+          ? '.heic'
+          : '.jpg';
+  return `kunden-nachreichung-${safeId}${ext}`;
+}
+
+/**
  * Homeowner follow-up endpoints invoked via a shared follow-up link. They do not require a
  * consultant session cookie because they enforce their own 128-bit single-use ticket token
  * and timing-safe 6-digit 2FA verification in `server/partners/vonage.ts`.
@@ -188,11 +328,22 @@ const HOMEOWNER_TOKEN_AUTH_POST_ROUTES = new Set([
   '/api/customer-request/upload',
 ]);
 
-export function createApiServer(): http.Server {
+/** Routes accepting multi-megabyte request bodies, guarded by a global in-flight semaphore BEFORE body reading. */
+const LARGE_BODY_POST_ROUTES = new Set([
+  '/api/analyze',
+  '/api/video-ingest',
+  '/api/voice-live-turn-batch',
+  '/api/customer-request/upload',
+]);
+
+export function createApiServer(options?: { maxConcurrentLargeBodies?: number }): http.Server {
   // Fresh 256-bit random session signing secret generated per server instance.
   const sessionManager = createSessionManager();
+  const maxConcurrentLargeBodies = Math.max(1, options?.maxConcurrentLargeBodies ?? 3);
+  let inFlightLargeBodies = 0;
 
   const server = http.createServer(async (req, res) => {
+    let acquiredLargeBodySlot = false;
     try {
       const rawUrl = req.url || '/';
       if (!rawUrl.startsWith('/')) {
@@ -212,15 +363,19 @@ export function createApiServer(): http.Server {
         return;
       }
 
+      const addr = server.address();
+      const boundPort = addr && typeof addr === 'object' && addr.port > 0 ? addr.port : undefined;
+      const allowedPorts = getAllowedOriginPorts(boundPort ? [boundPort] : undefined);
+
       // Fail-closed origin / CSRF checks on all requests before authentication or routing.
       if (req.method === 'POST') {
-        const csrfError = checkStateChangingRequest(req.headers);
+        const csrfError = checkStateChangingRequest(req.headers, allowedPorts);
         if (csrfError) {
           sendJson(res, 403, { error: csrfError });
           return;
         }
       } else {
-        const originError = checkRequestOrigin(req.headers);
+        const originError = checkRequestOrigin(req.headers, allowedPorts);
         if (originError) {
           sendJson(res, 403, { error: originError });
           return;
@@ -250,7 +405,7 @@ export function createApiServer(): http.Server {
       // Same-origin session bootstrap: issues an HttpOnly, SameSite=Strict cookie signed with
       // the server's random startup secret (verified with crypto.timingSafeEqual).
       if (req.method === 'GET' && url.pathname === '/api/session') {
-        const bootstrapError = checkSessionBootstrapRequest(req.headers);
+        const bootstrapError = checkSessionBootstrapRequest(req.headers, allowedPorts);
         if (bootstrapError) {
           sendJson(res, 403, { error: bootstrapError });
           return;
@@ -303,8 +458,9 @@ export function createApiServer(): http.Server {
 
       // Rate-limit per authenticated session (preventing shared-proxy bucket collapse) PLUS a
       // global ceiling across all callers. X-Forwarded-For is never trusted.
+      // Homeowner token routes enforce their own token-hash + separate invalid-token buckets below.
       const subjectKey = rateLimitSubjectKey(req, session?.sessionId);
-      if (req.method === 'POST') {
+      if (req.method === 'POST' && !isHomeownerTokenRoute) {
         const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
           ? ROUTE_LIMITS[url.pathname]
           : undefined;
@@ -318,6 +474,18 @@ export function createApiServer(): http.Server {
           sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
           return;
         }
+      }
+
+      // Global in-flight concurrency gate BEFORE reading large JSON or raw media bodies into RAM.
+      if (req.method === 'POST' && LARGE_BODY_POST_ROUTES.has(url.pathname)) {
+        if (inFlightLargeBodies >= maxConcurrentLargeBodies) {
+          throw new RateLimitError(
+            'Server verarbeitet bereits mehrere große Uploads gleichzeitig. Bitte kurz warten.',
+            5,
+          );
+        }
+        inFlightLargeBodies += 1;
+        acquiredLargeBodySlot = true;
       }
 
       if (req.method === 'GET' && url.pathname === '/api/schemas') {
@@ -364,10 +532,13 @@ export function createApiServer(): http.Server {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
           return;
         }
-        const opened = openSafeTestCasePhoto(
-          decodeURIComponent(parts[0]),
-          decodeURIComponent(parts[1]),
-        );
+        const decodedCaseId = safeDecodeURIComponent(parts[0]);
+        const decodedFile = safeDecodeURIComponent(parts[1]);
+        if (decodedCaseId === null || decodedFile === null) {
+          sendJson(res, 404, { error: 'Foto nicht gefunden.' });
+          return;
+        }
+        const opened = openSafeTestCasePhoto(decodedCaseId, decodedFile);
         if (!opened) {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
           return;
@@ -377,7 +548,11 @@ export function createApiServer(): http.Server {
       }
 
       if (req.method === 'GET' && url.pathname.startsWith('/api/reonic-photo/')) {
-        const rawFile = decodeURIComponent(url.pathname.slice('/api/reonic-photo/'.length));
+        const rawFile = safeDecodeURIComponent(url.pathname.slice('/api/reonic-photo/'.length));
+        if (rawFile === null) {
+          sendJson(res, 404, { error: 'Foto nicht gefunden.' });
+          return;
+        }
         const opened = openSafeOfficialReonicPhoto(rawFile);
         if (!opened) {
           sendJson(res, 404, { error: 'Foto nicht gefunden.' });
@@ -476,11 +651,20 @@ export function createApiServer(): http.Server {
             : Promise.resolve<InputPhoto[]>([]),
         ]);
 
-        // Strip caller-supplied visualCaptionHint and neutralize client fileName during analysis
-        // so attacker-controlled filenames/captions can NEVER serve as evidence for values or risks.
+        // Strip caller-supplied visualCaptionHint, neutralize client fileName during analysis,
+        // and enforce server-measured / tighten-only photo quality so clients can never bypass gates.
+        const hooks = createLiveServerHooks({ useCache: body.useCache });
+        const hasLiveVision = Boolean(
+          hooks.analyzePhotosWithGemini || hooks.triagePhotosWithGemini,
+        );
         const neutralToOriginalFileName = new Map<string, string>();
         const clientPhotos: InputPhoto[] = rawClientPhotos.map((p, idx) => {
-          const mimeLower = p.mimeType.toLowerCase();
+          const cleanBase64 = (p.base64Data ?? '')
+            .replace(/^data:[^;]+;base64,/, '')
+            .replace(/\s+/g, '');
+          const buf = Buffer.from(cleanBase64, 'base64');
+          const sniffed = sniffImageMime(buf);
+          const mimeLower = (sniffed ?? p.mimeType).toLowerCase();
           const ext =
             mimeLower === 'image/png'
               ? '.png'
@@ -491,12 +675,20 @@ export function createApiServer(): http.Server {
                   : '.jpg';
           const neutralName = `client-upload-${idx + 1}${ext}`;
           neutralToOriginalFileName.set(neutralName, p.fileName);
+          const effectiveQuality = sniffed
+            ? mergeServerAndClientPhotoQuality(
+                buf,
+                sniffed,
+                p.quality as ValidatedPhotoQuality | undefined,
+                hasLiveVision,
+              )
+            : { sharpness: 0, brightness: 0, status: 'warn' as const, issues: ['obstructed'] };
           return {
             id: p.id,
             fileName: neutralName,
             mimeType: p.mimeType,
-            base64Data: (p.base64Data ?? '').replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, ''),
-            ...(p.quality ? { quality: p.quality } : {}),
+            base64Data: cleanBase64,
+            ...(effectiveQuality ? { quality: effectiveQuality } : {}),
             ...(p.capturedAt ? { capturedAt: p.capturedAt } : {}),
             ...(p.videoSource ? { videoSource: p.videoSource } : {}),
           };
@@ -510,7 +702,7 @@ export function createApiServer(): http.Server {
           schema,
           photos: combinedPhotos,
           transcript,
-          hooks: createLiveServerHooks({ useCache: body.useCache }),
+          hooks,
         });
 
         // Restore original client display filenames ONLY after triage, extraction, verification,
@@ -652,16 +844,143 @@ export function createApiServer(): http.Server {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/customer-request/verify') {
-        const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 4 * 1024);
         const body = validateCustomerVerifyBody(rawBody);
+        const tokenState = inspectCustomerFollowUpToken(body.token);
+        if (!tokenState.exists || tokenState.expired) {
+          const invalidLimit = ROUTE_LIMITS['/api/customer-request/verify:invalid'];
+          if (
+            invalidLimit &&
+            !allowScopedRequest(
+              '/api/customer-request/verify:invalid',
+              `addr:${clientKey(req)}`,
+              invalidLimit,
+            )
+          ) {
+            throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
+          }
+          throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
+        }
+        const validLimit = ROUTE_LIMITS['/api/customer-request/verify'];
+        if (
+          validLimit &&
+          !allowScopedRequest(
+            '/api/customer-request/verify',
+            `token:${hashFollowUpToken(body.token)}`,
+            validLimit,
+          )
+        ) {
+          throw new RateLimitError('Zu viele Anfragen für dieses Token. Bitte kurz warten.', 60);
+        }
         const verified = verifyCustomerFollowUp2FA(body.token, body.code);
         sendJson(res, 200, { ok: true, itemId: verified.itemId, verified: verified.verified });
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/customer-request/upload') {
-        const rawBody = await readJsonBody<Record<string, unknown>>(req, 10 * 1024 * 1024);
+        const addrBucketKey = `addr:${clientKey(req)}`;
+        const invalidUploadLimit = ROUTE_LIMITS['/api/customer-request/upload:invalid'];
+        const validUploadLimit = ROUTE_LIMITS['/api/customer-request/upload'];
+        let uploadRateLimitCharged = false;
+
+        // Cheaply check token existence & 2FA verified state BEFORE buffering 10 MB or decoding images.
+        const rawBody = await readJsonBody<Record<string, unknown>>(
+          req,
+          10 * 1024 * 1024,
+          (prefixText, totalBytes) => {
+            const match = prefixText.match(/"token"\s*:\s*"([^"\\]{1,160})"/);
+            if (match) {
+              const candidateToken = match[1].trim();
+              const state = inspectCustomerFollowUpToken(candidateToken);
+              if (!state.exists || state.expired) {
+                if (
+                  invalidUploadLimit &&
+                  !allowScopedRequest(
+                    '/api/customer-request/upload:invalid',
+                    addrBucketKey,
+                    invalidUploadLimit,
+                  )
+                ) {
+                  throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
+                }
+                throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
+              }
+              if (
+                validUploadLimit &&
+                !allowScopedRequest(
+                  '/api/customer-request/upload',
+                  `token:${hashFollowUpToken(candidateToken)}`,
+                  validUploadLimit,
+                )
+              ) {
+                throw new RateLimitError(
+                  'Zu viele Upload-Versuche für dieses Token. Bitte kurz warten.',
+                  60,
+                );
+              }
+              uploadRateLimitCharged = true;
+              if (!state.verified) {
+                throw new FollowUpError('Bitte zuerst den 2FA-Bestätigungscode verifizieren.');
+              }
+              if (state.completed) {
+                throw new FollowUpError('Nachreichung wurde bereits abgeschlossen.');
+              }
+              return true;
+            }
+            if (totalBytes >= 4096) {
+              if (
+                invalidUploadLimit &&
+                isScopedRateLimitExhausted(
+                  '/api/customer-request/upload:invalid',
+                  addrBucketKey,
+                  invalidUploadLimit,
+                )
+              ) {
+                throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
+              }
+              return true;
+            }
+            return false;
+          },
+        );
+
         const body = validateCustomerUploadBody(rawBody);
+        const tokenState = inspectCustomerFollowUpToken(body.token);
+        if (!tokenState.exists || tokenState.expired) {
+          if (
+            !uploadRateLimitCharged &&
+            invalidUploadLimit &&
+            !allowScopedRequest(
+              '/api/customer-request/upload:invalid',
+              addrBucketKey,
+              invalidUploadLimit,
+            )
+          ) {
+            throw new RateLimitError('Zu viele ungültige Anfragen. Bitte kurz warten.', 60);
+          }
+          throw new FollowUpError('Ungültiges oder abgelaufenes Anfrage-Token.');
+        }
+        if (
+          !uploadRateLimitCharged &&
+          validUploadLimit &&
+          !allowScopedRequest(
+            '/api/customer-request/upload',
+            `token:${hashFollowUpToken(body.token)}`,
+            validUploadLimit,
+          )
+        ) {
+          throw new RateLimitError(
+            'Zu viele Upload-Versuche für dieses Token. Bitte kurz warten.',
+            60,
+          );
+        }
+        if (!tokenState.verified) {
+          throw new FollowUpError('Bitte zuerst den 2FA-Bestätigungscode verifizieren.');
+        }
+        if (tokenState.completed) {
+          throw new FollowUpError('Nachreichung wurde bereits abgeschlossen.');
+        }
+
         const cleanBase64 = body.base64Data.replace(/^data:[^;]+;base64,/, '');
         const buf = Buffer.from(cleanBase64, 'base64');
         if (buf.length < 16) {
@@ -673,8 +992,8 @@ export function createApiServer(): http.Server {
         if (!sniffed || sniffed !== declared) {
           throw new InputError('Datei ist kein gültiges Bild des angegebenen Typs.');
         }
-        // Only structurally decodable JPEGs (SOF dimensions + SOS + EOI) can be sharpness-measured
-        // server-side. Spoofed headers or other formats never auto-verify and land as needs_human.
+        // Only structurally decodable JPEGs (min resolution >= 640x480 + real entropy scan bytes + EOI)
+        // can be sharpness-measured server-side. Customer uploads NEVER auto-fill (`needs_human` always).
         const isJpeg = sniffed === 'image/jpeg';
         const jpegInfo = isJpeg ? inspectJpegBuffer(buf) : undefined;
         const quality = jpegInfo?.decodable
@@ -682,12 +1001,13 @@ export function createApiServer(): http.Server {
           : undefined;
         const qualityPassed = Boolean(quality && quality.sharpness >= 35);
         const completed = completeCustomerPhotoUpload(body.token);
+        const neutralFileName = neutralCustomerUploadFileName(completed.itemId, sniffed);
         sendJson(res, 200, {
           ok: true,
           visitId: completed.visitId,
           itemId: completed.itemId,
-          status: qualityPassed ? 'filled' : 'needs_human',
-          value: [body.fileName],
+          status: 'needs_human',
+          value: [neutralFileName],
           bytes: buf.length,
           quality: quality
             ? { ...quality, passed: qualityPassed }
@@ -696,12 +1016,12 @@ export function createApiServer(): http.Server {
             type: 'photo',
             id: `ev-customer-${completed.itemId}`,
             photoId: `customer-${Date.now()}`,
-            file: body.fileName,
+            file: neutralFileName,
             observation: qualityPassed
-              ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht (Qualität geprüft).'
+              ? 'vom Kunden nachgereicht – bitte prüfen (2FA bestätigt, technische Bildprüfung bestanden).'
               : quality
-                ? 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht, aber Aufnahme wirkt unscharf — manuelle Prüfung nötig.'
-                : 'Durch Hausbesitzer nach 2FA-Freigabe nachgereicht; Bildqualität serverseitig nicht messbar — manuelle Prüfung nötig.',
+                ? 'vom Kunden nachgereicht – bitte prüfen (2FA bestätigt, Aufnahme wirkt unscharf).'
+                : 'vom Kunden nachgereicht – bitte prüfen (2FA bestätigt, Bildqualität serverseitig nicht messbar oder Auflösung zu gering).',
           },
         });
         return;
@@ -749,40 +1069,74 @@ export function createApiServer(): http.Server {
 
       sendJson(res, 404, { error: 'Route nicht gefunden.' });
     } catch (e) {
+      const earlyCloseHeaders: http.OutgoingHttpHeaders = !req.complete
+        ? { Connection: 'close' }
+        : {};
+      if (!req.complete) {
+        res.once('finish', () => {
+          if (!req.destroyed) req.destroy();
+        });
+      }
+      if (e instanceof RateLimitError) {
+        sendJson(
+          res,
+          429,
+          { error: e.message },
+          {
+            ...earlyCloseHeaders,
+            ...(e.retryAfterSec !== undefined ? { 'Retry-After': String(e.retryAfterSec) } : {}),
+          },
+        );
+        return;
+      }
       if (e instanceof InputError) {
-        sendJson(res, 400, { error: e.message });
+        sendJson(res, 400, { error: e.message }, earlyCloseHeaders);
         return;
       }
       if (e instanceof BusyError) {
-        sendJson(res, 429, { error: e.message });
+        sendJson(res, 429, { error: e.message }, { ...earlyCloseHeaders, 'Retry-After': '5' });
         return;
       }
       if (e instanceof MediaToolError) {
         if (e.code === 'FFMPEG_MISSING') {
-          sendJson(res, 501, {
-            error:
-              'Video- und Audio-Umwandlung nicht verfügbar: ffmpeg ist auf diesem Rechner nicht installiert.',
-            code: e.code,
-          });
+          sendJson(
+            res,
+            501,
+            {
+              error:
+                'Video- und Audio-Umwandlung nicht verfügbar: ffmpeg ist auf diesem Rechner nicht installiert.',
+              code: e.code,
+            },
+            earlyCloseHeaders,
+          );
         } else {
           console.error(`[api] ${req.method} media failed: ${redactSecrets(e.message)}`);
-          sendJson(res, 422, {
-            error:
-              e.code === 'MEDIA_TIMEOUT'
-                ? 'Verarbeitung der Mediendatei hat zu lange gedauert.'
-                : 'Mediendatei konnte nicht verarbeitet werden.',
-            code: e.code,
-          });
+          sendJson(
+            res,
+            422,
+            {
+              error:
+                e.code === 'MEDIA_TIMEOUT'
+                  ? 'Verarbeitung der Mediendatei hat zu lange gedauert.'
+                  : 'Mediendatei konnte nicht verarbeitet werden.',
+              code: e.code,
+            },
+            earlyCloseHeaders,
+          );
         }
         return;
       }
       if ((e as Error).name === 'FollowUpError') {
-        sendJson(res, 400, { error: (e as Error).message });
+        sendJson(res, 400, { error: (e as Error).message }, earlyCloseHeaders);
         return;
       }
       const safeMsg = redactSecrets(e instanceof Error ? e.message : String(e));
       console.error(`[api] ${req.method} request failed: ${safeMsg}`);
-      sendJson(res, 500, { error: 'Interner Fehler. Details im Server-Log.' });
+      sendJson(res, 500, { error: 'Interner Fehler. Details im Server-Log.' }, earlyCloseHeaders);
+    } finally {
+      if (acquiredLargeBodySlot) {
+        inFlightLargeBodies = Math.max(0, inFlightLargeBodies - 1);
+      }
     }
   });
 

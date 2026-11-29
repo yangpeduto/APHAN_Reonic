@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { flattenChecklistItems } from '../../src/pipeline/schema.ts';
 import { getServerConfig } from '../env.ts';
+import { loadAllServerSchemas } from '../reonic-loader.ts';
 
 export type CustomerFollowUpTicket = {
   token: string;
@@ -36,11 +38,14 @@ export const MAX_LIVE_SMS_PER_HOUR = 10;
 type QuotaCounter = { count: number; resetAt: number };
 
 const recipientHashSecret = crypto.randomBytes(32);
+const tokenHashSecret = crypto.randomBytes(32);
 const requestsPerVisit = new Map<string, QuotaCounter>();
 const requestsPerRecipient = new Map<string, QuotaCounter>();
 const requestsPerSession = new Map<string, QuotaCounter>();
 const tickets = new Map<string, CustomerFollowUpTicket>();
 let liveSmsWindow: QuotaCounter = { count: 0, resetAt: 0 };
+
+const GENERIC_FOLLOW_UP_ITEM_LABEL = 'fehlendes Foto / Nachweis';
 
 /** Privacy-preserving HMAC-SHA-256 hash of a normalized recipient target (never stored in plaintext). */
 export function hashRecipientTarget(target: string): string {
@@ -48,6 +53,72 @@ export function hashRecipientTarget(target: string): string {
     .createHmac('sha256', recipientHashSecret)
     .update(target.trim().toLowerCase())
     .digest('hex');
+}
+
+/** Per-process HMAC-SHA-256 hash of a follow-up ticket token for rate-limit bucketing. */
+export function hashFollowUpToken(token: string): string {
+  return crypto.createHmac('sha256', tokenHashSecret).update(token.trim()).digest('hex');
+}
+
+/**
+ * Resolves a safe SMS label strictly from server-side checklist schemas by `itemId`.
+ * Client-supplied free text (and any URLs/links) is NEVER placed in outbound SMS messages.
+ */
+export function resolveServerItemLabel(itemId: string): string {
+  const cleanId = itemId.trim();
+  if (!cleanId) return GENERIC_FOLLOW_UP_ITEM_LABEL;
+  const schemas = loadAllServerSchemas();
+  for (const schema of schemas) {
+    for (const item of flattenChecklistItems(schema)) {
+      if (item.id === cleanId) {
+        const sanitized = sanitizeServerLabel(item.label);
+        if (sanitized) return sanitized;
+      }
+      const part = item.optionParts?.find((p) => p.id === cleanId);
+      if (part) {
+        const sanitized = sanitizeServerLabel(part.text || item.label);
+        if (sanitized) return sanitized;
+      }
+    }
+  }
+  return GENERIC_FOLLOW_UP_ITEM_LABEL;
+}
+
+function sanitizeServerLabel(raw: string): string {
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\bwww\.\S+/gi, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100);
+  return cleaned;
+}
+
+/** Cheap read-only inspection of a follow-up ticket before reading/decoding large uploads. */
+export function inspectCustomerFollowUpToken(
+  token: string,
+  now = Date.now(),
+): {
+  exists: boolean;
+  verified: boolean;
+  completed: boolean;
+  expired: boolean;
+} {
+  const ticket = tickets.get(token);
+  if (!ticket) {
+    return { exists: false, verified: false, completed: false, expired: false };
+  }
+  if (now - Date.parse(ticket.createdAt) > TICKET_TTL_MS) {
+    tickets.delete(token);
+    return { exists: false, verified: false, completed: false, expired: true };
+  }
+  return {
+    exists: true,
+    verified: Boolean(ticket.verified),
+    completed: Boolean(ticket.completed),
+    expired: false,
+  };
 }
 
 function pruneCounterMap(map: Map<string, QuotaCounter>, now: number): void {
@@ -98,7 +169,7 @@ function sweepState(now = Date.now()): void {
 export async function createCustomerMissingItemRequest(params: {
   visitId: string;
   itemId: string;
-  itemLabel: string;
+  itemLabel?: string;
   sessionId?: string;
 }): Promise<CustomerFollowUpTicket> {
   const now = Date.now();
@@ -112,10 +183,8 @@ export async function createCustomerMissingItemRequest(params: {
   const cfg = getServerConfig();
   const safeVisitId = params.visitId.trim().slice(0, 120) || 'visit-demo';
   const safeItemId = params.itemId.trim().slice(0, 120);
-  const safeLabel = params.itemLabel
-    .replace(/[\r\n\t]+/g, ' ')
-    .trim()
-    .slice(0, 120);
+  // Never trust client-supplied free text in SMS: always resolve from server-side checklist schema.
+  const safeLabel = resolveServerItemLabel(safeItemId);
   const safeSessionId = params.sessionId?.trim().slice(0, 120) || 'default-session';
 
   const cleanPhone = cfg.smsRedirectTo ? cfg.smsRedirectTo.replace(/[^\d]/g, '') : '';
@@ -145,22 +214,28 @@ export async function createCustomerMissingItemRequest(params: {
       'SMS-Kontingent für diese Stunde erschöpft. Bitte später erneut senden.',
     );
   }
+  if (liveSmsConfigured && !/^(49|43|41)\d{6,14}$/.test(cleanPhone)) {
+    throw new FollowUpError(
+      'Live-SMS fehlkonfiguriert: SMS_REDIRECT_TO muss eine gültige DACH-Telefonnummer sein (kein Demo-Downgrade).',
+    );
+  }
 
   incrementCounter(requestsPerVisit, safeVisitId, now);
   incrementCounter(requestsPerRecipient, recipientHash, now);
   incrementCounter(requestsPerSession, safeSessionId, now);
 
   const token = crypto.randomBytes(16).toString('hex');
-  let verifyCode = '000000';
-  let deliveryMode: CustomerFollowUpTicket['deliveryMode'] = 'demo-outbox';
-  let targetMasked = 'demo-outbox (Code 000000)';
+  let verifyCode: string;
+  let deliveryMode: CustomerFollowUpTicket['deliveryMode'];
+  let targetMasked: string;
 
-  if (liveSmsConfigured && cleanPhone) {
-    if (/^(49|43|41)\d{6,14}$/.test(cleanPhone)) {
-      liveSmsWindow.count += 1;
-      const candidateCode = String(crypto.randomInt(100000, 1_000_000));
-      const text = `[APHAN Reonic Demo] Bitte Foto nachreichen (${safeLabel}). 2FA-Code: ${candidateCode}`;
-      const res = await fetch('https://rest.nexmo.com/sms/json', {
+  if (liveSmsConfigured) {
+    liveSmsWindow.count += 1;
+    const candidateCode = String(crypto.randomInt(100000, 1_000_000));
+    const text = `[APHAN Reonic Demo] Bitte Foto nachreichen (${safeLabel}). 2FA-Code: ${candidateCode}`;
+    let res: Response;
+    try {
+      res = await fetch('https://rest.nexmo.com/sms/json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         redirect: 'error',
@@ -172,14 +247,33 @@ export async function createCustomerMissingItemRequest(params: {
           to: cleanPhone,
           text,
         }),
-      }).catch(() => null);
-
-      if (res?.ok) {
-        verifyCode = candidateCode;
-        deliveryMode = 'live-sms-redirected';
-        targetMasked = `***${cleanPhone.slice(-3)}`;
-      }
+      });
+    } catch {
+      throw new FollowUpError(
+        'Live-SMS-Versand über Vonage fehlgeschlagen (Netzwerk oder Zeitüberschreitung).',
+      );
     }
+
+    if (!res.ok) {
+      throw new FollowUpError(`Live-SMS-Versand über Vonage fehlgeschlagen (HTTP ${res.status}).`);
+    }
+
+    const payload = (await res.json().catch(() => null)) as {
+      messages?: { status?: string | number }[];
+    } | null;
+    const firstStatus = payload?.messages?.[0]?.status;
+    if (String(firstStatus ?? '') !== '0') {
+      throw new FollowUpError('Live-SMS-Versand wurde von Vonage abgelehnt.');
+    }
+
+    verifyCode = candidateCode;
+    deliveryMode = 'live-sms-redirected';
+    targetMasked = `***${cleanPhone.slice(-3)}`;
+  } else {
+    // Demo mode ONLY when live SMS is explicitly off (DEMO_FORCE_MOCK=1 or credentials/redirect unset).
+    verifyCode = '000000';
+    deliveryMode = 'demo-outbox';
+    targetMasked = 'demo-outbox (Demo-Code 000000, keine echte SMS)';
   }
 
   const ticket: CustomerFollowUpTicket = {

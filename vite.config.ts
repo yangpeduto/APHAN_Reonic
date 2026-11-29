@@ -63,13 +63,23 @@ function autoStartLocalApiPlugin(): Plugin {
   };
 }
 
+// The API server only accepts browser Origins on these exact ports (server/security.ts
+// getAllowedOriginPorts). strictPort makes Vite fail loudly instead of silently moving to
+// 5174+ when the port is busy, which would otherwise turn every API call into a 403.
+const VITE_PORT = Number(process.env.VITE_PORT || 5173);
+const VITE_PREVIEW_PORT = Number(process.env.VITE_PREVIEW_PORT || 4173);
+
 export default defineConfig({
   plugins: [autoStartLocalApiPlugin()],
   server: {
+    port: VITE_PORT,
+    strictPort: true,
     headers: FRONTEND_HEADERS,
     proxy: API_PROXY,
   },
   preview: {
+    port: VITE_PREVIEW_PORT,
+    strictPort: true,
     headers: FRONTEND_HEADERS,
     proxy: API_PROXY,
   },
