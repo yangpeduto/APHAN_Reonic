@@ -148,6 +148,27 @@ export function getSignatureCopy(item: Pick<BrainstormChecklistItem, 'id' | 'lab
   };
 }
 
+/**
+ * Display labels for a whole checklist. Reonic's checklists ask for one signature per protocol
+ * part (e.g. four consultant signatures), so repeated signature titles get "1 von 4".
+ */
+export function buildItemDisplayLabels(items: BrainstormChecklistItem[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const signatureGroups = new Map<string, string[]>();
+  for (const item of items) {
+    const label = getItemDisplayLabel(item);
+    labels.set(item.id, label);
+    if (isSignatureItem(item)) {
+      signatureGroups.set(label, [...(signatureGroups.get(label) ?? []), item.id]);
+    }
+  }
+  for (const [label, ids] of signatureGroups) {
+    if (ids.length < 2) continue;
+    ids.forEach((id, index) => labels.set(id, `${label} · ${index + 1} von ${ids.length}`));
+  }
+  return labels;
+}
+
 /** Label shown in lists and cards: signatures get their German who-signs title. */
 export function getItemDisplayLabel(item: BrainstormChecklistItem): string {
   return isSignatureItem(item) ? getSignatureCopy(item).title : getGermanDisplayLabel(item);
@@ -228,8 +249,10 @@ export function getChecklistRowSubtitle(
   }
   if (risk) {
     const val = cleanVal || 'Belegt';
-    // Say what the amount is: without the word it reads like a second, unexplained value.
-    return `${val} · Risiko ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
+    // Proven answer with extra cost: say what to do with the amount, or that it is settled.
+    return item.humanEdited
+      ? `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)} eingeplant`
+      : `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)} einplanen`;
   }
   return cleanVal || 'Belegt';
 }

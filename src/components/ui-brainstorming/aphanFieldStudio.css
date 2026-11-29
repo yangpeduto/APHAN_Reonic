@@ -3716,3 +3716,26 @@
   width: 100%;
   margin-top: 12px;
 }
+
+/* Proven answer with an undecided cost risk: check stays, a small euro mark asks to plan it. */
+.ap-check.has-cost {
+  position: relative;
+}
+
+.ap-check-cost {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 750;
+  line-height: 1;
+  background: #ffffff;
+  color: #09090b;
+  border: 1.5px solid #09090b;
+  box-sizing: border-box;
+}
