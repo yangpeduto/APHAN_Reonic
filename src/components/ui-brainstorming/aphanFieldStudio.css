@@ -1780,6 +1780,12 @@
   background: #141311;
 }
 
+/* Sits exactly on the drawn photo (measured in PhotoSceneSvg), not on the letterboxed stage. */
+.ap-bbox-frame {
+  position: absolute;
+  pointer-events: none;
+}
+
 .ap-bbox-svg {
   position: absolute;
   inset: 0;
