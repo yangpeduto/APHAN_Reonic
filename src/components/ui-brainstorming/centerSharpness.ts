@@ -132,6 +132,12 @@ export async function addCenterSharpnessCheck(
     const decoded = await decodeLuma(blob);
     if (!decoded) return report;
     const m = measureCenterSharpness(decoded.luma, decoded.width, decoded.height);
+    // Last measurement for diagnosis in the browser console (no image data, numbers only).
+    (window as unknown as { __aphanLastCenterSharpness?: unknown }).__aphanLastCenterSharpness = {
+      ...m,
+      generalSharpness: report.metrics.sharpness,
+      blurry: isCenterBlurry(m),
+    };
     return isCenterBlurry(m) ? withCenterBlurWarning(report) : report;
   } catch {
     return report;
