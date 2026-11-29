@@ -631,3 +631,32 @@ test('photo-verify: a finger on the lens is named before what it hides (F-42 run
   );
   assert.equal(out.hint, 'Verdeckt: Finger oder Hindernis aus dem Bild');
 });
+
+test('photo-verify: the separate rotation question blocks a sideways photo the main check passed', () => {
+  const answer = {
+    component: 'Hausanschlusskasten',
+    matchedItemId: 'hak-photo',
+    sharpEnough: true,
+    fullyVisible: true,
+    legible: true,
+    infoSufficient: true,
+    rejectReasons: [],
+    verdict: 'check',
+    hint: '',
+    elements: [],
+    textOrientation: 'normal',
+    upright: true,
+  };
+  const opts = { mode: 'photo-verify' as const, focusItemId: 'hak-photo' };
+  // F-63: main check said "check" in 1 of 3 runs, the rotation question said "90" every time.
+  const sideways = normalizeLiveFrameAnswer({ ...answer, rotationProbe: '90' }, TARGETS, opts);
+  assert.equal(sideways.verdict, 'retry');
+  assert.ok(sideways.rejectReasons.includes('tilted'));
+  // No answer in time or "unklar": the main check decides.
+  for (const rotationProbe of [null, 'unklar', '0']) {
+    assert.equal(
+      normalizeLiveFrameAnswer({ ...answer, rotationProbe }, TARGETS, opts).verdict,
+      'check',
+    );
+  }
+});
