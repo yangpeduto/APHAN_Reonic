@@ -11,6 +11,7 @@ import type {
 } from '../src/pipeline/types.ts';
 import { normalizeComponentBox2d } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
+import { cleanGermanModelText } from './german-text.ts';
 import { generateGeminiJson, type GeminiInlinePart } from './partners/gemini.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
 
@@ -218,6 +219,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           '   - TIGHT COMPONENT `box` (`[ymin,xmin,ymax,xmax]` 0..1000): Frame ONLY the exact physical component that proves the answer (e.g. ONLY the fuse/breaker row or Diazed screw-fuse block inside the meter cabinet, ONLY the cylindrical hot-water storage tank, ONLY the HAK housing/35A label, ONLY the conservatory blocking the eaves, ONLY the solar thermal collector array, or a 3 to 5 tile patch). NEVER return full-image boxes covering >75% of the photo (such as `[50,50,950,950]`); omit `box` if the entire scene applies uniformly.',
           '   - Include <=10-word `obs`, and optional `haz` from `["corrugated_fibre_cement_asbestos","old_meter_cabinet_screw_fuses","main_fuse_35a_bottleneck","scaffolding_blocked_conservatory","beaver_tail_tiles","narrow_access_stairs","hp_distance_under_5m","solar_thermal_present","existing_pv_present","sealed_hak_unreadable"]`.',
           '   - Keine Gedankenstriche (— oder –) in Sätzen verwenden; stattdessen Doppelpunkt, Komma oder Punkt nutzen (no em-dashes or spaced en-dashes in `sum` or `obs`).',
+          '   - Write `sum` and `obs` in plain German with real umlauts (ä, ö, ü, ß), e.g. "Zählerschrank", "Außenfläche", never "Zaehlerschrank" or "Aussenflaeche". Start `obs` with the component name (e.g. "Hausanschlusskasten mit 63 A Aufdruck"), it is shown as the tag on the photo.',
           'Return JSON: {"triage":[{"p":"P1","s":["SLOT1"],"ok":true,"iss":[],"sum":"...","box":[240,280,620,710]}],"facts":[{"i":"F1","p":"P1","v":["..."],"c":0.92,"box":[260,310,540,680],"obs":"...","closed":false,"haz":[]}]}',
         ].join('\n'),
         parts,
@@ -286,9 +288,9 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
           assignedSlotItemIds: mappedSlots,
           qualityPassed,
           qualityIssues: Array.from(issues),
-          summary: String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`)
-            .replace(/\s+[—–]\s+|—/g, ': ')
-            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', '),
+          summary: cleanGermanModelText(
+            String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+          ),
           ...(focusBox2d ? { focusBox2d } : {}),
         };
       });
@@ -323,9 +325,7 @@ export function createLiveServerHooks(opts?: { useCache?: boolean }): LlmProvide
         const box = sanitizeBox2d(r.box ?? r.box_2d);
         const haz = sanitizeHazardTags(r.haz ?? r.hazardTags);
         const conf = clampConfidence(r.c ?? r.confidence, 0.88);
-        const obs = String(r.obs ?? r.observation ?? '')
-          .replace(/\s+[—–]\s+|—/g, ': ')
-          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ');
+        const obs = cleanGermanModelText(String(r.obs ?? r.observation ?? ''));
         const closed = Boolean(r.closed ?? r.closedOrUnreadable);
 
         for (const itemObj of matchedItems) {
