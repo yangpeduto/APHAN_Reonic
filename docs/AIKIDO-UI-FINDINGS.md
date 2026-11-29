@@ -1,11 +1,20 @@
-# Aikido-UI-Findings — Übergabe an Sascha (`@saschaalexanderwirth`)
+# Aikido-UI-Findings — Status & Übergabe
 
-Stand: **So 29.11.2026** · Basis: Aikido-Rescan auf `team` `b05afe4` (`0 Critical / 0 High / 10 Medium / 1 Low`).  
-Diese drei Findings liegen strikt in **Saschas UI-Zone** (`src/components/`) und wurden in `pipeline/aikido-logic` bewusst **nicht** geändert. Pro Finding sind Datei, Zeilen, Ursache und ein konkreter Fix-Vorschlag enthalten.
+Stand: **So 29.11.2026** · Basis: Aikido-Rescan auf `team` `b05afe4` / `beca91b`.  
+Alle vier UI-Findings in dieser Datei wurden auf dem Branch **`ui/aikido-ui-fixes`** chirurgisch behoben und mit Regressionstests in `tests/ui-security.test.ts` (über `tests/domain.test.ts` in `npm run check` eingebunden) abgesichert.
+
+| #   | Datei                                                       | Finding                                                            | Status                                                                                                                                     |
+| --- | ----------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `src/components/ui-brainstorming/CameraViewfinderModal.tsx` | Abgebrochene Videoaufnahmen werden hochgeladen/transkribiert       | **Behoben in diesem PR** (`videoAbortedRef`, Session-Prüfung, zentrales `handleCloseModal`)                                                |
+| 2   | `src/components/ui-brainstorming/AphanFieldStudio.tsx`      | Fotos/Videos werden vor explizitem „Analysieren“-Klick hochgeladen | **Behoben in diesem PR** (lokale Vormerkung inkl. Entfernen-Button + expliziter „Analysieren“-Button)                                      |
+| 3   | `src/components/photoQuality.ts`                            | Fehlendes Größen-/Pixel-Limit vor Bilddekodierung                  | **Behoben in diesem PR** (15 MB / 12.000 px / 40 MP inkl. Header-Prüfung PNG/JPEG/GIF/WebP/BMP vor `createImageBitmap`/Canvas)             |
+| 4   | `src/components/ui-brainstorming/studioPipelineBridge.ts`   | Bedingte Re-Analyse verwirft `humanEdited: true` im Studio-Pfad    | **Behoben in diesem PR** (`existingItems` + `localPhotoUrlsByPhotoId` an `mapPipelineResultToStudioView` + Erhalt bei `hiddenByCondition`) |
 
 ---
 
 ## 1. Abgebrochene Videoaufnahmen werden hochgeladen und transkribiert
+
+- **Status:** **Behoben in diesem PR (`ui/aikido-ui-fixes`)** — `videoAbortedRef`, Session-Prüfung (`isRecordingSessionActive` / `shouldDeliverRecordedVideo`) in `startVideoRecording`, `rec.ondataavailable` und `rec.onstop`, zentrales `handleCloseModal` für Escape, X-Button und Thumbnail-Schließen sowie vollständiges Cleanup bei Unmount.
 
 - **Datei & Zeilen:** `src/components/ui-brainstorming/CameraViewfinderModal.tsx` — Zeilen `747–759`, `1038–1057`, `1078–1125`, `1307`, `1463–1465`, `1741`
 - **Problem:**
@@ -76,6 +85,8 @@ rec.onstop = () => {
 
 ## 2. Fotos (und Videos) werden schon bei der Auswahl hochgeladen — vor dem Analyse-Klick
 
+- **Status:** **Behoben in diesem PR (`ui/aikido-ui-fixes`)** — `handleFiles()` merkt Fotos und Videos nur noch lokal vor (`pendingUploadCaptureIds`, `pendingVideos`, 0 KB Upload), zeigt sie sichtbar mit Entfernen-Button (`×`) in der Checklisten-Kopfzeile und sendet sie erst beim ausdrücklichen Klick auf „Analysieren“ an `/api/video-ingest` bzw. `/api/analyze`. Automatische Uploads beim Schließen der Kamera oder bei Reconnect wurden entfernt.
+
 - **Datei & Zeilen:** `src/components/ui-brainstorming/AphanFieldStudio.tsx` — Zeilen `1141–1201`, `1276`, `1281`
 - **Problem:**
   - Sobald der Nutzer im Dateidialog oder in der Kamera eine Datei auswählt, ruft `handleFiles()` bei scharfen Fotos direkt `void runAutoPipelineSync(mergedCaptures, voiceNotes, ...)` (Zeilen `1276` und `1281`) auf und schickt die Bilder sofort per `POST /api/analyze` an den Server (und ggf. an Gemini).
@@ -113,6 +124,8 @@ notify(
 ---
 
 ## 3. Fehlendes Größen- und Pixel-Limit vor der lokalen Bildauswertung
+
+- **Status:** **Behoben in diesem PR (`ui/aikido-ui-fixes`)** — `analyzeImageBlob()` prüft jetzt vorab die Dateigröße (max. 15 MB) sowie die Bildabmessungen direkt aus dem Binär-Header (PNG `IHDR`, JPEG `SOF`, GIF, WebP, BMP; max. 12.000 px Kantenlänge / 40 MP), bevor `createImageBitmap` oder `new Image()`/`Canvas` aufgerufen werden; zusätzlich prüft `decodeImageDimensionsAndDraw()` die dekodierten Maße vor jeder Canvas-Allokation.
 
 - **Datei & Zeilen:** `src/components/photoQuality.ts` — Zeilen `19–24`, `159–220`
 - **Problem:** `analyzeImageBlob()` / `decodeImageDimensionsAndDraw()` übergeben jeden beliebigen `Blob` ungeprüft an `createImageBitmap(blob)` (Zeile `170`) bzw. `new Image()` (Zeile `196`) und zeichnen ihn auf einen Canvas. Sehr große Dateien (z. B. 50-MB-PNG/RAW) oder komprimierte Pixel-Bomben (z. B. `20000 × 20000 px`) können den Browser-Tab einfrieren oder wegen Speicherüberlauf abstürzen, bevor `assessRgbaPixels` überhaupt läuft.
@@ -170,6 +183,8 @@ In `src/pipeline/client.ts` unterstützt `mapPipelineResultToStudioView` jetzt o
 ---
 
 ## 4. Bedingte Re-Analyse verwirft geschützte menschliche Korrekturen (`humanEdited: true`) im Studio-Pfad
+
+- **Status:** **Behoben in diesem PR (`ui/aikido-ui-fixes`)** — `adaptPipelineResultForUi()` übergibt geschützte `humanEdited: true`-Items als `existingItems` (inkl. Alias-Auflösung) sowie `localPhotoUrlsByPhotoId` an `mapPipelineResultToStudioView()` und sichert am Ende der Mapping-Schleife sowie über `mergeStudioItemsPreservingHumanEdits()`, dass menschliche Korrekturen auch bei `hiddenByCondition: true` erhalten bleiben.
 
 - **Datei & Zeilen:** `src/components/ui-brainstorming/studioPipelineBridge.ts` — Zeilen `315–365` (`adaptPipelineResultForUi`)
 - **Problem:** `mapPipelineResultToStudioView(result)` filtert Items mit `hiddenByCondition: true` heraus. `adaptPipelineResultForUi()` iteriert anschließend nur über `studio.items.map(...)` und ruft `findPreservedHumanEdit(it.id, currentList)` nur für noch sichtbare Items auf. Wenn eine Re-Analyse ein bereits manuell korrigiertes Feld (`humanEdited: true`) per `conditionalAction` ausblendet, geht diese menschliche Korrektur im Studio-State verloren.
