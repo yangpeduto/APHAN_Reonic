@@ -1,4 +1,5 @@
-import type { Status } from '../../domain';
+import type { ConflictingProposal, Status } from '../../domain';
+import type { ConflictKind } from '../../pipeline/types';
 
 export type BoundingBox2D = [ymin: number, xmin: number, ymax: number, xmax: number]; // 0..1000
 
@@ -54,6 +55,9 @@ export type BrainstormChecklistItem = {
   evidenceIds: string[];
   photoProposal?: string;
   transcriptProposal?: string;
+  conflictKind?: ConflictKind;
+  conflictOptions?: string[];
+  conflictingProposal?: ConflictingProposal;
   note: string;
   humanEdited: boolean;
   auditReason?: string;

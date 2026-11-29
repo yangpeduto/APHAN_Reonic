@@ -424,8 +424,9 @@ export function toDomainAnswers(
 /**
  * Merges fresh pipeline items with existing answers while guaranteeing that EVERY
  * `humanEdited: true` answer survives re-analysis without silent overwrites — even if a
- * `conditionalAction` hides or omits the item — while surfacing later conflicts from new
- * unknown `evidenceIds` via `mergeProposals`.
+ * `conditionalAction` hides or omits the item — while surfacing any conflicting proposal
+ * (different normalized value or `status === 'conflict'`) via `mergeProposals`, regardless
+ * of whether new `evidenceIds` arrived.
  */
 export function mergePipelineAnswersPreservingEdits(
   currentAnswers: readonly Answer[],
