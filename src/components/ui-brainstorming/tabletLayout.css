@@ -520,18 +520,24 @@
 
 /* Points without a stage (signature, loading): one calm column. */
 .ap-app[data-layout][data-screen='visit']
-  .ap-detail-panel:not(:has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage)) {
+  .ap-detail-panel:not(
+    :has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage, > .ap-example-stage)
+  ) {
   grid-template-columns: minmax(0, 1fr);
 }
 
 .ap-app[data-layout][data-screen='visit']
-  .ap-detail-panel:not(:has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage))
+  .ap-detail-panel:not(
+    :has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage, > .ap-example-stage)
+  )
   > .ap-detail-card {
   grid-column: 1;
 }
 
 .ap-app[data-layout='landscape'][data-screen='visit']
-  .ap-detail-panel:not(:has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage))
+  .ap-detail-panel:not(
+    :has(> .ap-stage-shell, > .ap-quote-stage, > .ap-empty-stage, > .ap-example-stage)
+  )
   > .ap-detail-card {
   width: 100%;
   max-width: 760px;
@@ -601,10 +607,25 @@
   font-size: 21px;
 }
 
-/* No evidence yet: the placeholder owns the whole evidence column. */
-.ap-app[data-layout][data-screen='visit'] .ap-detail-panel > .ap-empty-stage {
+/* No evidence yet: the placeholder or the example photo owns the whole evidence column. */
+.ap-app[data-layout][data-screen='visit'] .ap-detail-panel > .ap-empty-stage,
+.ap-app[data-layout][data-screen='visit'] .ap-detail-panel > .ap-example-stage {
   grid-row: 1 / -1;
   min-height: 0;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-example-stage img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+.ap-app[data-layout] .ap-example-stage figcaption strong {
+  font-size: 15.5px;
+}
+
+.ap-app[data-layout] .ap-example-stage figcaption span {
+  font-size: 14px;
 }
 
 .ap-app[data-layout] .ap-source-pills {
