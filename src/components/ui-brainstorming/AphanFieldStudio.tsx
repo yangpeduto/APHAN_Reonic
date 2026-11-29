@@ -51,6 +51,14 @@ import {
   type LiveTurnServerResponse,
   type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
+import { useVoiceReview } from './useVoiceReview';
+import {
+  applyVoiceReviewChanges,
+  buildVoiceReviewRequest,
+  voiceAnswerFingerprint,
+  type VoiceReviewRequest,
+  type VoiceReviewResponse,
+} from './voiceReview.ts';
 import {
   tryInstantMatchActiveQuestion,
   type ActiveQuestionTarget,
@@ -1288,6 +1296,90 @@ export function AphanFieldStudio({
       retractRecentSpokenTick(targetVisitId);
     },
     onNotify: notify,
+  });
+
+  // Background re-check of the whole conversation ("Gegenprüfung", `voiceReview.ts`): every 45 s
+  // while recording if a new answer arrived, and once after the recording stops. Calm: no toast,
+  // no hint line; senseless ticks go back to open, corrections and missed answers become proposals.
+  const reviewConfirmedRef = useRef<Set<string>>(new Set());
+  function applyVoiceReviewResult(
+    targetVisitId: string,
+    result: VoiceReviewResponse,
+    request: VoiceReviewRequest,
+  ) {
+    if (targetVisitId !== activeAppointmentIdRef.current || result.changes.length === 0) return;
+    const applied = applyVoiceReviewChanges({
+      visitId: targetVisitId,
+      reviewId: Date.now().toString(36),
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      pendingAnswers: pendingAnswersRef.current,
+      changes: result.changes,
+      snapshot: request.snapshot,
+      questionFor: formatConciseQuestion,
+    });
+    // Confirmed answers are only marked internally; nothing changes on screen.
+    for (const id of applied.confirmedItemIds) {
+      reviewConfirmedRef.current.add(`${targetVisitId}::${id}`);
+    }
+    if (Object.keys(applied.evidence).length > 0) {
+      evidenceMapRef.current = { ...evidenceMapRef.current, ...applied.evidence };
+      setEvidenceMap((prev) => ({ ...prev, ...applied.evidence }));
+    }
+    if (applied.items !== itemsRef.current) {
+      itemsRef.current = applied.items;
+      setItems(applied.items);
+    }
+    if (applied.reopened.length > 0) {
+      const atMs = Date.now();
+      const reopenedIds = new Set(applied.reopened.map((r) => r.itemId));
+      for (const r of applied.reopened) {
+        provisionalVoiceTicksRef.current.delete(r.itemId);
+        // A late verification of the same statement must not tick the point again.
+        undoneVoiceTicksRef.current.set(r.itemId, { atMs, value: r.value.trim().toLowerCase() });
+      }
+      if (lastSpokenTickRef.current?.undo.some((u) => reopenedIds.has(u.itemId))) {
+        lastSpokenTickRef.current = null;
+      }
+      // The "✓ … · Rückgängig" line of a tick that is gone would be stale.
+      setInstantTickFeedback((f) =>
+        f && f.visitId === targetVisitId && reopenedIds.has(f.itemId) ? null : f,
+      );
+    }
+    if (applied.dropProposalItemIds.length > 0) {
+      const drop = new Set(applied.dropProposalItemIds);
+      const keep = (x: PendingAnswer) => !(x.visitId === targetVisitId && drop.has(x.itemId));
+      pendingAnswersRef.current = pendingAnswersRef.current.filter(keep);
+      setPendingAnswers((prev) => prev.filter(keep));
+    }
+    queueSpokenProposals(targetVisitId, applied.proposals);
+  }
+
+  useVoiceReview({
+    visitId: activeAppointment.id,
+    isListening: voiceCopilot.isListening,
+    isBusy: voiceCopilot.isProcessingChunk || voiceCopilot.queuedOfflineCount > 0,
+    isOffline,
+    buildRequest: () => {
+      const visitId = activeAppointmentIdRef.current;
+      // Own notes only: there is no conversation to re-check.
+      if (recordingConsentsRef.current[visitId]?.mode === 'solo_notes') return null;
+      return buildVoiceReviewRequest({
+        visitId,
+        items: itemsRef.current,
+        evidenceMap: evidenceMapRef.current,
+        pendingAnswers: pendingAnswersRef.current,
+        transcript: voiceNotesRef.current,
+      });
+    },
+    currentAnswerFingerprint: () =>
+      voiceAnswerFingerprint(
+        itemsRef.current,
+        evidenceMapRef.current,
+        pendingAnswersRef.current,
+        activeAppointmentIdRef.current,
+      ),
+    onResult: applyVoiceReviewResult,
   });
 
   const recordingPlayer = useVisitRecordingPlayer(activeAppointment.id, voiceCopilot.recording);
