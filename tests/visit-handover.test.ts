@@ -273,3 +273,41 @@ test('visitHandover preserves humanEdited, carries photo & transcript evidence, 
 
   assert.equal(buildHandoverFileName(doc), 'aphan-uebergabe-herr-mueller-2026-11-28.json');
 });
+
+test('visitHandover never exports pre-checked pending audio items without transcript proof as filled', () => {
+  const doc = buildVisitHandover({
+    visit: {
+      id: 'appt-pending-1',
+      customerName: 'Frau Berger',
+      address: 'Lindenstraße 12',
+      visitReason: 'PV & Wärmepumpe',
+      scopes: ['solar', 'heatpump'],
+    },
+    sourceLabel: 'Live-Sprachanalyse',
+    generatedAt: '2026-11-29T00:40:00.000Z',
+    items: [
+      {
+        id: 'heat-distribution',
+        zoneId: 'wohnraum',
+        scopes: ['heatpump'],
+        label: 'Wärmeverteilung',
+        shortValue: 'Beleg im Ton fehlt',
+        value: [],
+        status: 'missing',
+        evidenceIds: [],
+        pendingAudioEvidenceAtSeconds: 42,
+        pendingAudioEvidenceState: 'missing_in_audio',
+        note: 'Vorab abgehakt, aber im Ton wurde keine passende Antwort erkannt.',
+        humanEdited: false,
+      },
+    ],
+    evidenceMap: {},
+    risks: [],
+  });
+
+  assert.equal(doc.counts.filled, 0);
+  assert.equal(doc.counts.missing, 1);
+  assert.equal(doc.openItems[0]?.id, 'heat-distribution');
+  assert.equal(doc.openItems[0]?.shortValue, 'Beleg im Ton fehlt');
+  assert.deepEqual(doc.items[0]?.value, []);
+});

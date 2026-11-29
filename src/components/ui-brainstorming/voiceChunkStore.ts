@@ -15,6 +15,11 @@ export type QueuedVoiceChunk = {
   wavBlob: Blob;
   recordingPartId?: string;
   offsetInPartSec?: number;
+  /**
+   * Recording mode at capture time (`solo_notes` = only the consultant's own notes). Kept with the
+   * buffered chunk so a later offline-to-online sync still resolves the speaker as `Berater`.
+   */
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
 };
 
 const DB_NAME = 'aphan-voice-queue-v1';

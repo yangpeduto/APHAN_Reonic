@@ -233,6 +233,31 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
       };
     }
 
+    // Pre-checked items without verified audio transcript evidence MUST NOT count as filled (CONTRACT.md).
+    if (
+      (item.pendingAudioEvidenceState === 'pending' ||
+        item.pendingAudioEvidenceState === 'missing_in_audio') &&
+      !item.humanEdited &&
+      evidence.length === 0
+    ) {
+      return {
+        id: item.id,
+        label: stripBinaryAndBlobStrings(item.label),
+        zoneId: item.zoneId,
+        status: 'missing',
+        value: [],
+        shortValue:
+          item.pendingAudioEvidenceState === 'missing_in_audio'
+            ? 'Beleg im Ton fehlt'
+            : stripBinaryAndBlobStrings(item.shortValue) || 'Beleg im Ton fehlt',
+        humanEdited: false,
+        note:
+          stripBinaryAndBlobStrings(item.note) ||
+          'Vorab abgehakt, aber im Ton liegt kein verifizierter Beleg vor.',
+        evidence: [],
+      };
+    }
+
     // Missing items remain strictly open with empty value (never auto-filled).
     if (item.status === 'missing') {
       return {

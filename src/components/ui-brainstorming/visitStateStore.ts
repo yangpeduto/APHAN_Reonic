@@ -82,6 +82,8 @@ export type StudioVisitSnapshot = {
   visitStates: Record<string, PerAppointmentVisitSnapshot>;
   /** How the consultant chose to record, per appointment id (stored as an extra plain field). */
   recordingConsents?: Record<string, { mode: 'conversation' | 'solo_notes'; decidedAt: string }>;
+  /** Test case loaded into an appointment from the demo tests, per appointment id. */
+  testCaseOverrides?: Record<string, string>;
 };
 
 export type StoredPhotoBlob = {
@@ -196,7 +198,14 @@ function isValidChecklistItem(value: unknown): value is BrainstormChecklistItem 
     VALID_STATUSES.has(value.status as Status) &&
     isStringArray(value.evidenceIds) &&
     typeof value.note === 'string' &&
-    typeof value.humanEdited === 'boolean'
+    typeof value.humanEdited === 'boolean' &&
+    (value.pendingAudioEvidenceAtSeconds === undefined ||
+      (typeof value.pendingAudioEvidenceAtSeconds === 'number' &&
+        Number.isFinite(value.pendingAudioEvidenceAtSeconds) &&
+        value.pendingAudioEvidenceAtSeconds >= 0)) &&
+    (value.pendingAudioEvidenceState === undefined ||
+      value.pendingAudioEvidenceState === 'pending' ||
+      value.pendingAudioEvidenceState === 'missing_in_audio')
   );
 }
 

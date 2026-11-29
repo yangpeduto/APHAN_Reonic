@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Status } from '../../domain.ts';
+import type { ResolvedSpeakerLabel, VoiceRecordingMode } from './voiceSpeakerSplit.ts';
 import {
   enqueueVoiceChunk,
   listPendingVoiceChunks,
@@ -24,6 +25,7 @@ import {
   type VisitRecordingPartMeta,
   type VisitRecordingSummary,
 } from './visitRecordingStore.ts';
+import { createDictationFrameGate, publishVisitMicStream } from './dictationSession.ts';
 
 const IDLE_BARS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
 
@@ -66,6 +68,8 @@ export type LiveVoiceChecklistSnapshot = {
   requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
+  /** Recording second of a `✓` pre-check whose spoken answer is still being matched. */
+  pendingAudioEvidenceAtSeconds?: number;
 };
 
 export type LiveTranscriptEntry = {
@@ -73,7 +77,7 @@ export type LiveTranscriptEntry = {
   visitId: string;
   timestamp: string;
   startSeconds: number;
-  speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+  speakerLabel: ResolvedSpeakerLabel;
   text: string;
   appliedLabels: string[];
   mode: string;
@@ -94,7 +98,7 @@ export type LiveTurnServerResponse = {
     timestamp: string;
     startSeconds: number;
     speaker: 'homeowner' | 'consultant' | 'voice_note';
-    speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerLabel: ResolvedSpeakerLabel;
     text: string;
   };
   patches: {
@@ -103,7 +107,7 @@ export type LiveTurnServerResponse = {
     proposedValue: string;
     shortValue: string;
     verbatimQuote: string;
-    speakerRole: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerRole: ResolvedSpeakerLabel;
     note: string;
     transcriptProposal?: string;
     protectedHumanEdit?: boolean;
@@ -380,6 +384,8 @@ export function useContinuousVoiceCopilot(params: {
   isOffline: boolean;
   getChecklistSnapshot: () => LiveVoiceChecklistSnapshot[];
   getActiveQuestion?: () => ActiveQuestionContext | null;
+  /** Consent mode of a visit; `solo_notes` makes every turn a consultant note. */
+  getRecordingMode?: (visitId: string) => VoiceRecordingMode | undefined;
   onTurnEvaluated: (visitId: string, turn: LiveTurnServerResponse) => string[];
   onNotify?: (message: string) => void;
 }) {
@@ -597,6 +603,7 @@ export function useContinuousVoiceCopilot(params: {
       overrideChecklist?: LiveVoiceChecklistSnapshot[];
       overrideRecent?: { timestamp: string; speaker: string; text: string }[];
       overrideActiveQuestion?: ActiveQuestionContext | null;
+      recordingMode?: VoiceRecordingMode;
       signal?: AbortSignal;
     }): Promise<LiveTurnServerResponse | null> => {
       const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
@@ -625,6 +632,8 @@ export function useContinuousVoiceCopilot(params: {
           mimeType: payload.mimeType,
           segmentText: payload.segmentText,
           startSeconds: payload.startSeconds,
+          recordingMode:
+            payload.recordingMode ?? paramsRef.current.getRecordingMode?.(payload.targetVisitId),
           checklistItems,
           recentSegments,
           activeQuestion: activeQuestion ?? undefined,
@@ -682,6 +691,9 @@ export function useContinuousVoiceCopilot(params: {
         body: JSON.stringify({
           visitId: payload.targetVisitId,
           chunks: encodedChunks,
+          recordingMode:
+            payload.chunks.find((c) => c.recordingMode)?.recordingMode ??
+            paramsRef.current.getRecordingMode?.(payload.targetVisitId),
           checklistItems: payload.checklistItems,
           recentSegments: payload.recentSegments,
           activeQuestion: payload.activeQuestion ?? undefined,
@@ -812,6 +824,7 @@ export function useContinuousVoiceCopilot(params: {
               startSeconds: nextChunk.startSeconds,
               recordingPartId: nextChunk.recordingPartId,
               offsetInPartSec: nextChunk.offsetInPartSec,
+              recordingMode: nextChunk.recordingMode,
               overrideChecklist: workingChecklist,
               overrideRecent: workingRecent,
               overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
@@ -973,6 +986,7 @@ export function useContinuousVoiceCopilot(params: {
         wavBlob,
         recordingPartId: recordingMeta?.partId ?? undefined,
         offsetInPartSec: recordingMeta?.offsetInPartSec,
+        recordingMode: paramsRef.current.getRecordingMode?.(capturedVisitId),
       };
 
       await enqueueVoiceChunk(chunk);
@@ -1176,6 +1190,8 @@ export function useContinuousVoiceCopilot(params: {
       setElapsedSeconds(Math.floor(sessionStartOffsetSec));
 
       audioResourcesRef.current.stream = stream;
+      // Field dictation listens on this same stream instead of opening a second microphone.
+      publishVisitMicStream(stream);
       audioResourcesRef.current.sessionStartOffsetSec = sessionStartOffsetSec;
       audioResourcesRef.current.sessionStartedAtMs = sessionStartedAtMs;
       audioResourcesRef.current.activeRecordingVisitId = sessionVisitId;
@@ -1440,8 +1456,16 @@ export function useContinuousVoiceCopilot(params: {
         }
       };
 
+      // Field dictation is the consultant filling a form, not a customer statement: while it
+      // runs, no microphone frame reaches the conversation analysis (see dictationSession.ts).
+      const skipFrameForDictation = createDictationFrameGate({
+        sealBefore: () => audioResourcesRef.current.flushCurrentUtterance?.(),
+        discardHeld: resetUtteranceTracking,
+      });
+
       processor.onaudioprocess = (ev) => {
         if (!isListeningRef.current) return;
+        if (skipFrameForDictation()) return;
         const channel = ev.inputBuffer.getChannelData(0);
         let sumSq = 0;
         for (let i = 0; i < channel.length; i++) {
@@ -1725,6 +1749,23 @@ export function useContinuousVoiceCopilot(params: {
     ],
   );
 
+  /**
+   * Final sync before the visit summary: seals an utterance waiting in a pause, then waits (bounded)
+   * until every locally buffered chunk has been evaluated, so pre-checked questions get their quote.
+   */
+  const flushAndSyncPendingAudio = useCallback(async (): Promise<void> => {
+    if (paramsRef.current.isOffline) return;
+    audioResourcesRef.current.flushReadyPauseUtterance?.();
+    await drainQueue();
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && !paramsRef.current.isOffline) {
+      const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
+      if (pending.length === 0 && !drainingRef.current) break;
+      if (!drainingRef.current) await drainQueue();
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
+    }
+  }, [drainQueue]);
+
   const visitTranscriptHistory = allTranscriptHistory.filter((h) => h.visitId === params.visitId);
   const lastStatusBadge = statusBadgeByVisit[params.visitId] ?? '';
 
@@ -1742,6 +1783,9 @@ export function useContinuousVoiceCopilot(params: {
     startListening,
     stopListening,
     injectSimulatedUtterance,
+    /** Current position on the visit recording timeline in seconds. */
+    getCurrentTimelineSeconds: getCurrentTimelineSec,
+    flushAndSyncPendingAudio,
   };
 }
 

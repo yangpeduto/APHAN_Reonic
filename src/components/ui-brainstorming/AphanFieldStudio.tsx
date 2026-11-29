@@ -12,7 +12,6 @@ import {
   PenLine,
   RectangleHorizontal,
   RectangleVertical,
-  Send,
   Smartphone,
   Sun,
   Tablet,
@@ -49,6 +48,7 @@ import {
   useContinuousVoiceCopilot,
   type ActiveQuestionContext,
   type LiveTurnServerResponse,
+  type LiveVoiceChecklistSnapshot,
 } from './useContinuousVoiceCopilot';
 import {
   AppointmentsHome,
@@ -66,9 +66,14 @@ import {
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
 import {
+  canPreCheckQuestion,
+  finalizeUnresolvedPendingAudioEvidence,
   formatConciseQuestion,
   getOrderedOpenQuestions,
   getQuestionCardState,
+  markQuestionAnsweredPendingEvidence,
+  NextQuestionCheckButton,
+  settlePendingAudioEvidence,
 } from './NextQuestionCard';
 import {
   AnswerProposalPanel,
@@ -76,7 +81,7 @@ import {
   type PendingAnswer,
 } from './AnswerProposal';
 import { shouldHoldSpokenPatchForConfirmation } from './spokenAnswerPolicy';
-import { DetailItemManualAndExample, ExamplePhotoGuide } from './DetailItemManualAndExample';
+import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
 import { removePendingAnswersForItem, shouldShowExamplePhoto } from './detailManualAndExampleLogic';
 import { ConflictCard } from './ConflictCard';
 import {
@@ -87,11 +92,18 @@ import {
 } from './RecordingConsentSheet';
 import {
   CONNECTED_CASE_PRESETS,
-  analyzeLocalCapturesForUi,
   analyzeUploadedPayloadsForUi,
   checkBackendHealth,
   loadPipelineCaseForUi,
 } from './studioPipelineBridge';
+import {
+  DEMO_SOURCE_LABEL,
+  createLatestRequestGate,
+  isDemoSourceLabel,
+  mergeSyncedChecklist,
+  pickPhotosWithinBudget,
+  sourceLabelAfterSync,
+} from './checklistSyncMerge';
 import { useVisitPersistence } from './useVisitPersistence';
 import { deleteVisitRecording } from './visitRecordingStore';
 import {
@@ -169,6 +181,16 @@ function isStrictPhotoOnlySlot(item: BrainstormChecklistItem): boolean {
   );
 }
 
+/** Restored from browser storage, so only plain `appointmentId -> caseId` strings are kept. */
+function sanitizeTestCaseOverrides(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
+    ),
+  );
+}
+
 function buildInitialDemoItems(): BrainstormChecklistItem[] {
   return [
     INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
@@ -218,6 +240,7 @@ export function AphanFieldStudio({
   const [listFilter, setListFilter] = useState<'all' | 'open'>('all');
   const [evalOpen, setEvalOpen] = useState(false);
   const [finishWarningOpen, setFinishWarningOpen] = useState(false);
+  const [isReconcilingFinish, setIsReconcilingFinish] = useState(false);
   const [completedAppointmentIds, setCompletedAppointmentIds] = useState<string[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string>('');
   const [activeEvidenceId, setActiveEvidenceId] = useState<string>('');
@@ -233,6 +256,17 @@ export function AphanFieldStudio({
   itemsRef.current = items;
   const evidenceMapRef = useRef<Record<string, BrainstormEvidence>>(evidenceMap);
   evidenceMapRef.current = evidenceMap;
+  const risksRef = useRef<BrainstormRisk[]>(risks);
+  risksRef.current = risks;
+  const voiceNotesRef = useRef<InputTranscriptSegment[]>(voiceNotes);
+  voiceNotesRef.current = voiceNotes;
+  const recordingConsentsRef = useRef<Record<string, RecordingConsent>>(recordingConsents);
+  recordingConsentsRef.current = recordingConsents;
+  const activeReconcileRef = useRef<Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> | null>(null);
   const activeAppointmentIdRef = useRef<string>(activeAppointment.id);
   activeAppointmentIdRef.current = activeAppointment.id;
   const activeZoneRef = useRef<ZoneId | 'all'>(activeZone);
@@ -260,7 +294,25 @@ export function AphanFieldStudio({
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
   const [ingestedVideoPhotos, setIngestedVideoPhotos] = useState<InputPhoto[]>([]);
   const [ingestedVideoUrls, setIngestedVideoUrls] = useState<Record<string, string>>({});
-  const pendingOfflineVideosRef = useRef<File[]>([]);
+  // Videos waiting for the server, each tied to the visit it was recorded in.
+  const pendingOfflineVideosRef = useRef<{ file: File; appointmentId: string }[]>([]);
+  const localCapturesRef = useRef<LocalCaptureItem[]>(localCaptures);
+  localCapturesRef.current = localCaptures;
+  const ingestedVideoPhotosRef = useRef<InputPhoto[]>(ingestedVideoPhotos);
+  ingestedVideoPhotosRef.current = ingestedVideoPhotos;
+  const ingestedVideoUrlsRef = useRef<Record<string, string>>(ingestedVideoUrls);
+  ingestedVideoUrlsRef.current = ingestedVideoUrls;
+  // Photo sync and video import share one `/api/analyze` lane: one request at a time, a request
+  // asked for meanwhile runs right after, and only the newest answer may change the checklist.
+  const analyzeGateRef = useRef(createLatestRequestGate());
+  const analyzeInFlightRef = useRef(false);
+  const analyzeQueuedRef = useRef<{ sourceLabel?: string } | null>(null);
+  // Test case loaded into an appointment from the demo tests (replaces the appointment's own case).
+  const [testCaseOverrides, setTestCaseOverrides] = useState<Record<string, string>>({});
+  const activeCaseIdRef = useRef<string | undefined>(undefined);
+  activeCaseIdRef.current = testCaseOverrides[activeAppointment.id] ?? activeAppointment.caseId;
+  const dataSourceLabelRef = useRef<string>(dataSourceLabel);
+  dataSourceLabelRef.current = dataSourceLabel;
   const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
   const [pendingSmsTicket, setPendingSmsTicket] = useState<PendingSmsTicket | null>(null);
   // Suffix for customer-request visit ids (see `requestCustomerViaServer`).
@@ -308,6 +360,8 @@ export function AphanFieldStudio({
   }
 
   const isOffline = !online || simulatedOffline;
+  const isOfflineRef = useRef(isOffline);
+  isOfflineRef.current = isOffline;
 
   function computeLiveActiveQuestion(): ActiveQuestionContext | null {
     const baseScopes: VisitScopeTag[] =
@@ -338,9 +392,16 @@ export function AphanFieldStudio({
     };
   }
 
-  function applyEvaluatedVoiceTurn(targetVisitId: string, turn: LiveTurnServerResponse): string[] {
+  function applyEvaluatedVoiceTurn(
+    targetVisitId: string,
+    turn: LiveTurnServerResponse,
+    options?: { replay?: boolean },
+  ): string[] {
     if (!turn.segment || targetVisitId !== activeAppointmentIdRef.current) return [];
     const seg = turn.segment;
+    // `replay`: an already transcribed segment is re-checked against `✓` pre-checked questions.
+    // It is not a new statement, so it adds no transcript line and does not move the selection.
+    const isReplay = Boolean(options?.replay);
 
     // Open points (`missing`) and explicitly re-asked questions (`askAgainItemId`) tick off
     // immediately when a verified answer arrives so the conversation flows briskly.
@@ -381,19 +442,23 @@ export function AphanFieldStudio({
       );
     }
 
-    setVoiceNotes((prev) => [
-      ...prev,
-      {
-        id: seg.id,
-        speaker: seg.speaker,
-        startSeconds: seg.startSeconds,
-        timestamp: seg.timestamp,
-        text: seg.text,
-      },
-    ]);
+    if (!isReplay) {
+      setVoiceNotes((prev) => [
+        ...prev,
+        {
+          id: seg.id,
+          speaker: seg.speaker,
+          startSeconds: seg.startSeconds,
+          timestamp: seg.timestamp,
+          text: seg.text,
+        },
+      ]);
+    }
 
-    setEvidenceMap((prev) => {
-      const next = { ...prev };
+    // Built eagerly so a following replay turn or the final handover sees the new evidence at once.
+    const newEvidence: Record<string, BrainstormEvidence> = {};
+    {
+      const next = newEvidence;
       if (turn.patches.length === 0) {
         const fallbackEvId = `ev-${seg.id}`;
         next[fallbackEvId] = {
@@ -421,6 +486,10 @@ export function AphanFieldStudio({
           };
         }
       }
+    }
+    evidenceMapRef.current = { ...evidenceMapRef.current, ...newEvidence };
+    setEvidenceMap((prev) => {
+      const next = { ...prev, ...newEvidence };
       evidenceMapRef.current = next;
       return next;
     });
@@ -517,8 +586,16 @@ export function AphanFieldStudio({
         };
       });
 
-      itemsRef.current = nextItems;
-      setItems(nextItems);
+      // A verified quote arrived for a `✓` pre-checked question: it is now judged by real evidence.
+      const answeredItemIds = new Set(
+        turn.patches
+          .filter((p) => !p.protectedHumanEdit && !proposalItemIds.has(p.itemId))
+          .map((p) => p.itemId),
+      );
+      const settledItems = settlePendingAudioEvidence(nextItems, answeredItemIds);
+
+      itemsRef.current = settledItems;
+      setItems(settledItems);
 
       if (autoTickedItemIds.size > 0) {
         setPendingAnswers((prev) =>
@@ -560,7 +637,7 @@ export function AphanFieldStudio({
       }
 
       const firstPatchedId = turn.patches[0]?.itemId;
-      if (firstPatchedId && !mobileDrawerOpenRef.current) {
+      if (firstPatchedId && !isReplay && !mobileDrawerOpenRef.current) {
         setSelectedItemId(firstPatchedId);
         setActiveEvidenceId(`ev-${seg.id}-${firstPatchedId}`);
       }
@@ -579,27 +656,35 @@ export function AphanFieldStudio({
     return appliedBadges;
   }
 
+  function buildVoiceChecklistSnapshot(): LiveVoiceChecklistSnapshot[] {
+    return itemsRef.current.map((it) => {
+      const photoEv = it.evidenceIds
+        .map((id) => evidenceMapRef.current[id])
+        .find((e) => e?.type === 'photo');
+      return {
+        id: it.id,
+        label: it.label,
+        zoneId: it.zoneId,
+        status: it.status,
+        value: it.value,
+        hasPhotoEvidence: Boolean(photoEv),
+        requiresPhoto: isStrictPhotoOnlySlot(it),
+        photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
+        humanEdited: it.humanEdited,
+        ...(it.pendingAudioEvidenceState === 'pending' &&
+        typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
+      };
+    });
+  }
+
   const voiceCopilot = useContinuousVoiceCopilot({
     visitId: activeAppointment.id,
     isOffline,
-    getChecklistSnapshot: () =>
-      itemsRef.current.map((it) => {
-        const photoEv = it.evidenceIds
-          .map((id) => evidenceMapRef.current[id])
-          .find((e) => e?.type === 'photo');
-        return {
-          id: it.id,
-          label: it.label,
-          zoneId: it.zoneId,
-          status: it.status,
-          value: it.value,
-          hasPhotoEvidence: Boolean(photoEv),
-          requiresPhoto: isStrictPhotoOnlySlot(it),
-          photoProposal: it.photoProposal || (photoEv ? it.value.join(', ') : undefined),
-          humanEdited: it.humanEdited,
-        };
-      }),
+    getChecklistSnapshot: buildVoiceChecklistSnapshot,
     getActiveQuestion: computeLiveActiveQuestion,
+    getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
     onTurnEvaluated: applyEvaluatedVoiceTurn,
     onNotify: notify,
   });
@@ -626,6 +711,7 @@ export function AphanFieldStudio({
       activeEvidenceId,
       visitStates: visitStatesRef.current,
       recordingConsents,
+      testCaseOverrides,
     },
     apply: (restored) => {
       visitStatesRef.current = restored.visitStates;
@@ -650,6 +736,7 @@ export function AphanFieldStudio({
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
       setRecordingConsents(restored.recordingConsents ?? {});
+      setTestCaseOverrides(sanitizeTestCaseOverrides(restored.testCaseOverrides));
     },
     onStorageError: notify,
   });
@@ -738,12 +825,160 @@ export function AphanFieldStudio({
   );
   const currentProposal = visitPendingAnswers[0];
 
+  /**
+   * Re-checks already transcribed segments against `✓` pre-checked questions (only those): a
+   * matching verbatim answer near the tap time is attached as transcript evidence. With
+   * `finalizeMissing`, pre-checked points still without a quote become "Beleg im Ton fehlt".
+   */
+  async function reconcilePendingAudioEvidence(
+    segmentsToCheck: InputTranscriptSegment[],
+    options?: { finalizeMissing?: boolean },
+  ): Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> {
+    const targetVisitId = activeAppointmentIdRef.current;
+    const ordered = [...segmentsToCheck].sort((a, b) => a.startSeconds - b.startSeconds);
+
+    for (let i = 0; i < ordered.length && !isOffline; i++) {
+      const seg = ordered[i]!;
+      const pendingNearby = itemsRef.current.filter(
+        (it) =>
+          it.pendingAudioEvidenceState === 'pending' &&
+          typeof it.pendingAudioEvidenceAtSeconds === 'number' &&
+          Math.abs(seg.startSeconds - it.pendingAudioEvidenceAtSeconds) <= 45,
+      );
+      if (pendingNearby.length === 0) continue;
+      const pendingIds = new Set(pendingNearby.map((it) => it.id));
+      const recentSegments = ordered.slice(Math.max(0, i - 4), i).map((prev) => ({
+        timestamp: prev.timestamp ?? '00:00',
+        speaker:
+          prev.speaker === 'homeowner'
+            ? 'Kunde'
+            : prev.speaker === 'consultant'
+              ? 'Berater (Solo-Notiz)'
+              : 'Gespräch',
+        text: prev.text,
+      }));
+
+      try {
+        const res = await fetch('/api/voice-live-turn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitId: targetVisitId,
+            segmentText: seg.text,
+            startSeconds: seg.startSeconds,
+            recordingMode: recordingConsentsRef.current[targetVisitId]?.mode,
+            checklistItems: buildVoiceChecklistSnapshot(),
+            recentSegments,
+          }),
+        });
+        if (!res.ok) continue;
+        const turnData = (await res.json()) as LiveTurnServerResponse;
+        if (targetVisitId !== activeAppointmentIdRef.current) break;
+        const pendingPatches = turnData.patches.filter((p) => pendingIds.has(p.itemId));
+        if (turnData.skipped || !turnData.segment || pendingPatches.length === 0) continue;
+        // Keep the original segment id and time so quote playback stays linked to the recording.
+        applyEvaluatedVoiceTurn(
+          targetVisitId,
+          {
+            ...turnData,
+            patches: pendingPatches,
+            risks: turnData.risks.filter((r) => pendingIds.has(r.relatedItemId)),
+            segment: {
+              ...turnData.segment,
+              id: seg.id || turnData.segment.id,
+              startSeconds: seg.startSeconds,
+              timestamp: seg.timestamp || turnData.segment.timestamp,
+            },
+          },
+          { replay: true },
+        );
+      } catch {
+        // Backend not reachable: the point stays "Beleg folgt" and is checked again later.
+      }
+    }
+
+    if (
+      options?.finalizeMissing &&
+      targetVisitId === activeAppointmentIdRef.current &&
+      !isOffline &&
+      voiceCopilot.queuedOfflineCount === 0
+    ) {
+      const finalized = finalizeUnresolvedPendingAudioEvidence(itemsRef.current);
+      if (finalized.items !== itemsRef.current) {
+        itemsRef.current = finalized.items;
+        setItems(finalized.items);
+      }
+    }
+
+    return {
+      items: itemsRef.current,
+      evidenceMap: evidenceMapRef.current,
+      risks: risksRef.current,
+    };
+  }
+
+  function handleMarkQuestionPendingEvidence(itemId: string) {
+    const atSeconds = voiceCopilot.getCurrentTimelineSeconds();
+    const nextItems = markQuestionAnsweredPendingEvidence(itemsRef.current, itemId, atSeconds);
+    if (nextItems === itemsRef.current) return;
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    if (askAgainItemIdRef.current === itemId) {
+      askAgainItemIdRef.current = null;
+      setAskAgainItemId(null);
+    }
+    // The answer may already be transcribed from just before the tap: attach its quote right away.
+    if (!isOffline) {
+      const nearby = voiceNotesRef.current.filter(
+        (seg) => Math.abs(seg.startSeconds - atSeconds) <= 45,
+      );
+      if (nearby.length > 0) void reconcilePendingAudioEvidence(nearby);
+    }
+  }
+
+  /** Final end check when the summary opens or is sent: sync buffered audio, match, then be honest. */
+  function reconcileVoiceEvidenceBeforeFinish(): Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  }> {
+    if (activeReconcileRef.current) return activeReconcileRef.current;
+    const run = (async () => {
+      setIsReconcilingFinish(true);
+      try {
+        await voiceCopilot.flushAndSyncPendingAudio();
+        return await reconcilePendingAudioEvidence(voiceNotesRef.current.slice(-24), {
+          finalizeMissing: true,
+        });
+      } finally {
+        setIsReconcilingFinish(false);
+        activeReconcileRef.current = null;
+      }
+    })();
+    activeReconcileRef.current = run;
+    return run;
+  }
+
   // The card looks "live" while the microphone runs and during the demo conversation.
   const cardIsLive = voiceCopilot.isListening || simulatingVoice;
 
   const selectedPendingAnswer = selectedItem
     ? visitPendingAnswers.find((p) => p.itemId === selectedItem.id)
     : undefined;
+
+  /** The answer is proven; the consultant confirms that the cost risk is planned into the offer. */
+  function acknowledgeRisk(item: BrainstormChecklistItem) {
+    const nextItems = itemsRef.current.map((it) =>
+      it.id === item.id ? { ...it, humanEdited: true } : it,
+    );
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    notify(`Kostenrisiko für „${item.label}“ eingeplant`);
+  }
 
   function confirmPendingAnswer(proposal: PendingAnswer) {
     const nextItems = itemsRef.current.map((it) =>
@@ -901,51 +1136,80 @@ export function AphanFieldStudio({
   useEffect(() => {
     if (cameraOpen || !pipelineSyncPendingRef.current) return;
     pipelineSyncPendingRef.current = false;
-    void runAutoPipelineSync(localCaptures, voiceNotes, items);
+    void runAutoPipelineSync();
   }, [cameraOpen]);
 
   // Back online: automatically ingest any videos recorded while offline in the cellar.
+  // A video only ever goes into the visit it was recorded in.
   useEffect(() => {
-    if (isOffline || pipelineBusy || pendingOfflineVideosRef.current.length === 0) return;
-    const nextVideo = pendingOfflineVideosRef.current.shift();
-    if (nextVideo) {
-      void handleFiles([nextVideo]);
-    }
-  }, [isOffline, pipelineBusy]);
-
-  async function runAutoPipelineSync(
-    nextCaptures: LocalCaptureItem[],
-    nextNotes: InputTranscriptSegment[],
-    _currentChecklist: BrainstormChecklistItem[],
-  ) {
     if (isOffline || pipelineBusy) return;
+    const queue = pendingOfflineVideosRef.current;
+    const idx = queue.findIndex((v) => v.appointmentId === activeAppointment.id);
+    if (idx < 0) return;
+    const [nextVideo] = queue.splice(idx, 1);
+    void handleFiles([nextVideo.file]);
+  }, [isOffline, pipelineBusy, activeAppointment.id]);
+
+  /**
+   * Sends every good local photo, the video frames and the voice notes to `/api/analyze` and
+   * merges the answer into the checklist (`mergeSyncedChecklist`): nothing that is already
+   * proven falls back to "missing", the consultant's photo assignment and human corrections stay.
+   * For a test visit the case id goes along, so the server also sees the case photos and the
+   * recorded conversation instead of only the new photo.
+   */
+  async function runAutoPipelineSync(options?: { sourceLabel?: string }) {
+    if (isOfflineRef.current) return;
     if (cameraOpenRef.current) {
       pipelineSyncPendingRef.current = true;
       return;
     }
-    const reqAppointmentId = activeAppointmentIdRef.current;
-    const goodCaptures = nextCaptures.filter((c) => c.report.status === 'good');
-    const files = goodCaptures.map((c) => c.file);
-    if (!files.length) return;
+    if (analyzeInFlightRef.current) {
+      analyzeQueuedRef.current = {
+        sourceLabel: options?.sourceLabel ?? analyzeQueuedRef.current?.sourceLabel,
+      };
+      return;
+    }
+    const captures = localCapturesRef.current;
+    const goodCaptures = captures.filter((c) => c.report.status === 'good');
+    const videoPhotos = ingestedVideoPhotosRef.current;
+    if (!goodCaptures.length && !videoPhotos.length) return;
 
+    const reqAppointmentId = activeAppointmentIdRef.current;
+    const reqLoadSeq = loadRequestSeqRef.current;
+    const testCaseId = isDemoSourceLabel(dataSourceLabelRef.current)
+      ? undefined
+      : activeCaseIdRef.current;
+    const request = analyzeGateRef.current.begin();
+    analyzeInFlightRef.current = true;
     setPipelineBusy(true);
     try {
-      const localUrlsByFileName = Object.fromEntries(nextCaptures.map((c) => [c.name, c.url]));
-
-      const mapped = await analyzeLocalCapturesForUi({
-        files,
+      const localPhotos = goodCaptures.length
+        ? await filesToInputPhotos(goodCaptures.map((c) => c.file))
+        : [];
+      const localUrlsByFileName: Record<string, string> = {
+        ...ingestedVideoUrlsRef.current,
+        ...Object.fromEntries(captures.map((c) => [c.name, c.url])),
+      };
+      const mapped = await analyzeUploadedPayloadsForUi({
+        photos: pickPhotosWithinBudget([...localPhotos, ...[...videoPhotos].reverse()]),
         localUrlsByFileName,
-        transcriptNotes: nextNotes,
+        transcriptNotes: voiceNotesRef.current,
         visitId: reqAppointmentId,
-        currentItems: itemsRef.current,
+        testCaseId,
+        sourceLabel: options?.sourceLabel,
       });
 
-      if (activeAppointmentIdRef.current !== reqAppointmentId) return;
+      if (
+        !request.isLatest() ||
+        activeAppointmentIdRef.current !== reqAppointmentId ||
+        loadRequestSeqRef.current !== reqLoadSeq
+      ) {
+        return;
+      }
 
-      setItems((prev) => {
-        const liveEdited = new Map(prev.filter((i) => i.humanEdited).map((i) => [i.id, i]));
-        return mapped.items.map((m) => liveEdited.get(m.id) ?? m);
-      });
+      const mergedItems = mergeSyncedChecklist(itemsRef.current, mapped.items);
+      itemsRef.current = mergedItems;
+      setItems(mergedItems);
       setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
       setRisks((prev) => {
         const merged = [...mapped.risks];
@@ -956,12 +1220,21 @@ export function AphanFieldStudio({
         }
         return merged;
       });
-      setDataSourceLabel(mapped.sourceLabel);
+      setDataSourceLabel((prev) => sourceLabelAfterSync(prev, mapped.sourceLabel));
       setBackendConnected(true);
     } catch {
-      // Quietly keep local checklist state if backend is unreachable
+      // The local checklist stays exactly as it is; only say that the server check did not run.
+      if (request.isLatest() && activeAppointmentIdRef.current === reqAppointmentId) {
+        notify(
+          'Lokal gespeichert. Server-Abgleich gerade nicht möglich, die Checkliste bleibt unverändert.',
+        );
+      }
     } finally {
+      analyzeInFlightRef.current = false;
       setPipelineBusy(false);
+      const queued = analyzeQueuedRef.current;
+      analyzeQueuedRef.current = null;
+      if (queued) void runAutoPipelineSync(queued);
     }
   }
 
@@ -1000,6 +1273,7 @@ export function AphanFieldStudio({
       setEvidenceMap(mapped.evidenceMap);
       setRisks(mapped.risks);
       setDataSourceLabel(mapped.sourceLabel);
+      setTestCaseOverrides((prev) => ({ ...prev, [activeAppointment.id]: caseId }));
       setActiveZone('all');
       setListFilter('all');
       setActiveCaptureId(null);
@@ -1098,6 +1372,11 @@ export function AphanFieldStudio({
     setEvidenceMap(next.evidenceMap);
     setRisks(next.risks);
     setDataSourceLabel(next.sourceLabel);
+    setTestCaseOverrides((prev) => {
+      if (!(appointment.id in prev)) return prev;
+      const { [appointment.id]: _dropped, ...rest } = prev;
+      return rest;
+    });
     setCaseLoading(false);
     setCaseLoadError(null);
     visitLoadedRef.current = true;
@@ -1178,7 +1457,7 @@ export function AphanFieldStudio({
       items: buildInitialDemoItems(),
       evidenceMap: INITIAL_EVIDENCE,
       risks: INITIAL_RISKS,
-      sourceLabel: 'Beispielfall · Demo (Fallback)',
+      sourceLabel: DEMO_SOURCE_LABEL,
     });
     notify('Lokaler Beispielfall geladen (Demo, keine echte Analyse)');
   }
@@ -1190,6 +1469,13 @@ export function AphanFieldStudio({
       saveCurrentAppointmentSnapshot();
     }
 
+    if (appointment.id !== activeAppointmentIdRef.current) {
+      // Video frames belong to the visit they were recorded in.
+      ingestedVideoPhotosRef.current = [];
+      ingestedVideoUrlsRef.current = {};
+      setIngestedVideoPhotos([]);
+      setIngestedVideoUrls({});
+    }
     setActiveAppointment(appointment);
     activeAppointmentIdRef.current = appointment.id;
     setActiveZone('all');
@@ -1250,56 +1536,61 @@ export function AphanFieldStudio({
 
     if (videos.length > 0) {
       if (isOffline) {
-        pendingOfflineVideosRef.current.push(...videos);
-        const queued = pendingOfflineVideosRef.current.length;
+        pendingOfflineVideosRef.current.push(
+          ...videos.map((file) => ({ file, appointmentId: activeAppointment.id })),
+        );
+        const queued = pendingOfflineVideosRef.current.filter(
+          (v) => v.appointmentId === activeAppointment.id,
+        ).length;
         notify(`Video lokal gesichert (${queued}): wird bei Verbindung automatisch ausgewertet`);
         return;
       }
+      // Several videos at once: the first runs now, the others follow one after another.
+      if (videos.length > 1) {
+        pendingOfflineVideosRef.current.push(
+          ...videos.slice(1).map((file) => ({ file, appointmentId: activeAppointment.id })),
+        );
+      }
       setPipelineBusy(true);
       notify(`Video „${videos[0].name}“ wird zerlegt (scharfe Frames + Gradium STT) …`);
+      const videoAppointmentId = activeAppointmentIdRef.current;
       try {
         const ingested = await ingestVideoViaServer(videos[0], { language: 'de' });
-        const frameUrls: Record<string, string> = { ...ingestedVideoUrls };
+        if (activeAppointmentIdRef.current !== videoAppointmentId) {
+          // The visit changed meanwhile: keep the video for its own visit instead of mixing.
+          pendingOfflineVideosRef.current.push({
+            file: videos[0],
+            appointmentId: videoAppointmentId,
+          });
+          return;
+        }
+        const frameUrls: Record<string, string> = { ...ingestedVideoUrlsRef.current };
         for (const p of ingested.photos) {
           if (p.base64Data) {
             frameUrls[p.fileName] = `data:${p.mimeType};base64,${p.base64Data}`;
           }
         }
-        const mergedVideoPhotos = [...ingestedVideoPhotos, ...ingested.photos].slice(-16);
-        const mergedNotes = [...voiceNotes, ...ingested.transcript];
+        const mergedVideoPhotos = [...ingestedVideoPhotosRef.current, ...ingested.photos].slice(
+          -16,
+        );
+        const mergedNotes = [...voiceNotesRef.current, ...ingested.transcript];
+        ingestedVideoPhotosRef.current = mergedVideoPhotos;
+        ingestedVideoUrlsRef.current = frameUrls;
+        voiceNotesRef.current = mergedNotes;
         setIngestedVideoPhotos(mergedVideoPhotos);
         setIngestedVideoUrls(frameUrls);
         setVoiceNotes(mergedNotes);
-
-        const goodCaptures = localCaptures.filter((c) => c.report.status === 'good');
-        const localUrlsByFileName: Record<string, string> = {
-          ...frameUrls,
-          ...Object.fromEntries(localCaptures.map((c) => [c.name, c.url])),
-        };
-        const extraLocalPhotos =
-          goodCaptures.length > 0 ? await filesToInputPhotos(goodCaptures.map((c) => c.file)) : [];
-
-        const mapped = await analyzeUploadedPayloadsForUi({
-          photos: [...extraLocalPhotos, ...mergedVideoPhotos].slice(-18),
-          localUrlsByFileName,
-          transcriptNotes: mergedNotes,
-          visitId: activeAppointment.id,
-          currentItems: items,
+        notify(
+          `Video zerlegt: ${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}, Checkliste wird abgeglichen`,
+        );
+        // Same lane as the photo sync, so the two never overwrite each other's answer.
+        void runAutoPipelineSync({
           sourceLabel: `Video (${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
         });
-
-        setItems(mapped.items);
-        setEvidenceMap((prev) => ({ ...prev, ...mapped.evidenceMap }));
-        setRisks(mapped.risks);
-        setDataSourceLabel(mapped.sourceLabel);
-        setBackendConnected(true);
-        notify(
-          `Video ausgewertet: ${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}`,
-        );
       } catch (e) {
         notify(`Video-Import fehlgeschlagen: ${(e as Error).message}`);
       } finally {
-        setPipelineBusy(false);
+        if (!analyzeInFlightRef.current) setPipelineBusy(false);
       }
       return;
     }
@@ -1317,7 +1608,8 @@ export function AphanFieldStudio({
       });
     }
     if (!next.length) return;
-    const mergedCaptures = [...next, ...localCaptures];
+    const mergedCaptures = [...next, ...localCapturesRef.current];
+    localCapturesRef.current = mergedCaptures;
     setLocalCaptures(mergedCaptures);
 
     const first = next[0];
@@ -1332,7 +1624,7 @@ export function AphanFieldStudio({
     const linkedItemId = first.targetItemId || selectedItem?.id;
     if (linkedItemId) {
       const evId = `ev-local-${first.id}`;
-      const targetItem = items.find((it) => it.id === linkedItemId);
+      const targetItem = itemsRef.current.find((it) => it.id === linkedItemId);
       // Frames from the test tour or the no-camera demo image are never shown as site photos.
       const isDemoImage = first.name.startsWith('demo-');
       setEvidenceMap((prev) => ({
@@ -1348,7 +1640,7 @@ export function AphanFieldStudio({
         },
       }));
 
-      const nextChecklist = items.map((it) => {
+      const nextChecklist = itemsRef.current.map((it) => {
         if (it.id !== linkedItemId) return it;
         const updatedEvidenceIds = [evId, ...it.evidenceIds];
         if (it.status === 'missing') {
@@ -1377,12 +1669,13 @@ export function AphanFieldStudio({
       notify(
         `${isDemoImage ? 'Demo-Testbild' : 'Foto'} für „${targetItem?.label ?? 'Punkt'}“ gespeichert (scharf & hell · 0 KB offline geprüft)`,
       );
-      void runAutoPipelineSync(mergedCaptures, voiceNotes, nextChecklist);
+      itemsRef.current = nextChecklist;
+      void runAutoPipelineSync();
     } else {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
       notify('Aufnahme lokal geprüft: scharf & gut ausgeleuchtet');
-      void runAutoPipelineSync(mergedCaptures, voiceNotes, items);
+      void runAutoPipelineSync();
     }
   }
 
@@ -1516,7 +1809,7 @@ export function AphanFieldStudio({
     // There is no customer upload page yet, so no real photo arrives here. In the local example
     // visit the drawn sample scene stands in. On a real / test visit the step is shown as what
     // it is, a simulation: no sample picture as "customer photo", no invented value.
-    const isExampleVisit = dataSourceLabel === 'Beispielfall';
+    const isExampleVisit = isDemoSourceLabel(dataSourceLabel);
     if (!isExampleVisit) {
       setItems((prev) =>
         prev.map((x) =>
@@ -1526,7 +1819,7 @@ export function AphanFieldStudio({
                 status: 'needs_human',
                 shortValue: 'Demo: Kundenfoto simuliert',
                 value: [],
-                note: 'Demo-Simulation: Der Code wurde bestätigt, aber es wurde kein echtes Kundenfoto übertragen. Im echten Ablauf lädt der Hausbesitzer hier sein Foto hoch.',
+                note: 'Demo: Code bestätigt, kein echtes Kundenfoto.',
               }
             : x,
         ),
@@ -1559,21 +1852,18 @@ export function AphanFieldStudio({
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
+    notify(`Demo: nachgereichtes Kundenfoto für „${item.label}“ übernommen (Beispielfall)`);
   }
 
   const conflictSources = selectedItem
     ? resolveConflictSources(selectedItem, evidenceMap)
     : undefined;
-  // A missing photo shows its example right above the camera button (not below the actions).
+  // Any open point without a photo shows its example in the top stage, in place of the
+  // empty camera placeholder. The example never sits inside the card below.
   const selectedExamplePhotoKey =
-    selectedItem &&
-    selectedItem.status === 'missing' &&
-    !isSignatureItem(selectedItem) &&
-    isPhotoChecklistItem(selectedItem)
+    selectedItem && !isSignatureItem(selectedItem)
       ? shouldShowExamplePhoto(selectedItem, evidenceMap)
       : null;
-  const exampleShownAboveCamera = selectedExamplePhotoKey !== null;
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -1603,6 +1893,10 @@ export function AphanFieldStudio({
 
   function handleFinishVisitClick() {
     setFinishWarningOpen(true);
+    const hasPendingAudio = itemsRef.current.some((i) => i.pendingAudioEvidenceState === 'pending');
+    if (hasPendingAudio || voiceCopilot.queuedOfflineCount > 0) {
+      void reconcileVoiceEvidenceBeforeFinish();
+    }
   }
 
   if (!visitPersistence.ready) {
@@ -1950,24 +2244,43 @@ export function AphanFieldStudio({
                       )}
                     </span>
                     {currentProposal ? null : askAgainQuestion ? (
-                      <button
-                        type="button"
-                        className="ap-answer-skip"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setAskAgainItemId(null);
-                        }}
-                      >
-                        Weiter
-                      </button>
+                      <div className="ap-question-top-actions">
+                        {canPreCheckQuestion(askAgainQuestion) && (
+                          <NextQuestionCheckButton
+                            onCheck={() => handleMarkQuestionPendingEvidence(askAgainQuestion.id)}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          className="ap-answer-skip"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAskAgainItemId(null);
+                          }}
+                        >
+                          Weiter
+                        </button>
+                      </div>
                     ) : (
-                      <span className="ap-question-action-hint">
-                        {voiceCopilot.isListening
-                          ? 'Tippen zum Stoppen'
-                          : isOffline
-                            ? 'Offline · speichert lokal'
-                            : 'Aufnahme starten'}
-                      </span>
+                      <div className="ap-question-top-actions">
+                        <span className="ap-question-action-hint">
+                          {voiceCopilot.isListening
+                            ? 'Tippen zum Stoppen'
+                            : isOffline
+                              ? 'Offline · speichert lokal'
+                              : 'Aufnahme starten'}
+                        </span>
+                        {questionCard.kind === 'question' &&
+                          questionCard.item &&
+                          !caseLoading &&
+                          canPreCheckQuestion(questionCard.item) && (
+                            <NextQuestionCheckButton
+                              onCheck={() =>
+                                handleMarkQuestionPendingEvidence(questionCard.item!.id)
+                              }
+                            />
+                          )}
+                      </div>
                     )}
                   </div>
                   {currentProposal ? (
@@ -2152,14 +2465,28 @@ export function AphanFieldStudio({
                         >
                           {/* A filled point with an undecided cost risk still needs attention. */}
                           <span
-                            className={`ap-check ${riskOpen && item.status === 'filled' ? 'needs_human' : item.status}`}
+                            className={`ap-check ${
+                              riskOpen && item.status === 'filled'
+                                ? 'needs_human'
+                                : item.status !== 'filled' &&
+                                    item.pendingAudioEvidenceState === 'pending'
+                                  ? 'pending_evidence'
+                                  : item.status !== 'filled' &&
+                                      item.pendingAudioEvidenceState === 'missing_in_audio'
+                                    ? 'needs_human'
+                                    : item.status
+                            }`}
                             aria-hidden="true"
                           >
                             {item.status === 'filled' && !riskOpen ? (
                               <Check size={15} strokeWidth={2.5} />
+                            ) : item.status !== 'filled' &&
+                              item.pendingAudioEvidenceState === 'pending' ? (
+                              <Check size={13} strokeWidth={2.3} />
                             ) : riskOpen ||
                               item.status === 'conflict' ||
-                              item.status === 'needs_human' ? (
+                              item.status === 'needs_human' ||
+                              item.pendingAudioEvidenceState === 'missing_in_audio' ? (
                               <span className="ap-bang">!</span>
                             ) : null}
                           </span>
@@ -2396,6 +2723,8 @@ export function AphanFieldStudio({
                       player={recordingPlayer}
                     />
                   </div>
+                ) : selectedExamplePhotoKey ? (
+                  <ExamplePhotoStage item={selectedItem} exampleKey={selectedExamplePhotoKey} />
                 ) : (
                   (() => {
                     const emptyCopy = getEmptyStageCopy(selectedItem);
@@ -2442,10 +2771,14 @@ export function AphanFieldStudio({
                 <div className="ap-detail-card">
                   <div className="ap-detail-meta">
                     <span className="ap-eyebrow">
-                      {getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
+                      {selectedItem.status === 'filled' &&
+                      hasOpenRisk(selectedItem) &&
+                      !selectedPendingAnswer
+                        ? 'Belegt · Kostenrisiko offen'
+                        : getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
                     </span>
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
-                    {dataSourceLabel === 'Beispielfall' && !isSignatureItem(selectedItem) && (
+                    {isDemoSourceLabel(dataSourceLabel) && !isSignatureItem(selectedItem) && (
                       <span className="ap-demo-tag">Demo</span>
                     )}
                   </div>
@@ -2535,63 +2868,44 @@ export function AphanFieldStudio({
                     ))}
 
                   {/* Missing Item Follow-Up: Photo slot -> Camera/SMS; Text/Radio slot -> Manual entry/SMS */}
-                  {selectedItem.status === 'missing' && !isSignatureItem(selectedItem) && (
-                    <div className="ap-action-stack">
-                      {/* Points without a photo slot are filled by hand further down
+                  {(selectedItem.status === 'missing' ||
+                    (selectedItem.status === 'needs_human' &&
+                      selectedExamplePhotoKey !== null &&
+                      isPhotoChecklistItem(selectedItem))) &&
+                    !isSignatureItem(selectedItem) && (
+                      <div className="ap-action-stack">
+                        {/* Points without a photo slot are filled by hand further down
                           (DetailItemManualAndExample). */}
-                      {selectedExamplePhotoKey && (
-                        <ExamplePhotoGuide
-                          item={selectedItem}
-                          exampleKey={selectedExamplePhotoKey}
-                        />
-                      )}
-                      {isPhotoChecklistItem(selectedItem) && (
-                        <button
-                          type="button"
-                          className="ap-dark-action"
-                          onClick={() => openGuidedCamera(selectedItem.id)}
-                        >
-                          <Camera size={16} />
-                          <span>Foto aufnehmen</span>
-                        </button>
-                      )}
-                      {pendingSmsTicket?.itemId === selectedItem.id ? (
-                        <button
-                          type="button"
-                          className="ap-light-action"
-                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
-                        >
-                          <Check size={16} />
-                          <span>Code bestätigen & Foto übernehmen</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ap-light-action"
-                          onClick={() => void requestCustomerViaServer(selectedItem)}
-                        >
-                          <Send size={15} />
-                          <span>Kunde per SMS fragen</span>
-                        </button>
-                      )}
-                      {isPhotoChecklistItem(selectedItem) &&
-                        pendingSmsTicket?.itemId !== selectedItem.id && (
+                        {isPhotoChecklistItem(selectedItem) && (
                           <button
                             type="button"
-                            className="ap-text-btn ap-demo-link"
-                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                            className="ap-dark-action"
+                            onClick={() => openGuidedCamera(selectedItem.id)}
                           >
-                            Demo: nachgereichtes Foto testen
+                            <Camera size={16} />
+                            <span>Foto aufnehmen</span>
                           </button>
                         )}
-                    </div>
-                  )}
+                        {/* The SMS request is only offered in the finish sheet. Here the card
+                            just completes a request that is already running. */}
+                        {pendingSmsTicket?.itemId === selectedItem.id && (
+                          <button
+                            type="button"
+                            className="ap-light-action"
+                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                          >
+                            <Check size={16} />
+                            <span>Code bestätigen & Foto übernehmen</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                   <DetailItemManualAndExample
                     item={selectedItem}
                     evidenceMap={evidenceMap}
                     strictPhotoOnlyHint={isStrictPhotoOnlySlot(selectedItem)}
-                    hideExamplePhoto={exampleShownAboveCamera}
+                    hideExamplePhoto
                     onSaveItem={applyManualItemUpdate}
                     onOpenCamera={openGuidedCamera}
                   />
@@ -2601,7 +2915,11 @@ export function AphanFieldStudio({
                     <div className="ap-risk-box">
                       <div className="ap-risk-top">
                         <div>
-                          <span className="ap-eyebrow">Kalkulationsrisiko</span>
+                          <span className="ap-eyebrow">
+                            {selectedItem.status === 'filled' && selectedItem.humanEdited
+                              ? 'Kalkulationsrisiko · eingeplant'
+                              : 'Kalkulationsrisiko'}
+                          </span>
                           <strong>{relatedRisk.title}</strong>
                         </div>
                         <span className="ap-eur-pill">
@@ -2628,6 +2946,17 @@ export function AphanFieldStudio({
                           ) : null}
                         </small>
                       </details>
+                      {/* The answer is proven, only the cost decision is open: one tap settles it. */}
+                      {selectedItem.status === 'filled' && hasOpenRisk(selectedItem) && (
+                        <button
+                          type="button"
+                          className="ap-dark-action ap-risk-ack"
+                          onClick={() => acknowledgeRisk(selectedItem)}
+                        >
+                          <Check size={16} />
+                          <span>Im Angebot eingeplant</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2749,6 +3078,25 @@ export function AphanFieldStudio({
         evidenceMap={evidenceMap}
         risks={scopedRisks}
         localFileNamesByUrl={localFileNamesByUrl}
+        isReconciling={isReconcilingFinish}
+        canRequestFromCustomer={(item) =>
+          isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
+        }
+        onRequestFromCustomer={(item) => void requestCustomerViaServer(item)}
+        onBeforeCompleteVisit={async () => {
+          const reconciled = await reconcileVoiceEvidenceBeforeFinish();
+          const relevant = reconciled.items.filter((it) =>
+            it.scopes.some((s) => activeScopes.includes(s)),
+          );
+          const nextScopedItems = relevant.length > 0 ? relevant : reconciled.items;
+          return {
+            items: nextScopedItems,
+            evidenceMap: reconciled.evidenceMap,
+            risks: reconciled.risks.filter(
+              (r) => !r.relatedItemId || nextScopedItems.some((i) => i.id === r.relatedItemId),
+            ),
+          };
+        }}
         onClose={() => setFinishWarningOpen(false)}
         onSelectOpenItem={(item) => {
           setFinishWarningOpen(false);

@@ -23,7 +23,7 @@ export type BrainstormEvidence = {
   boxLabel?: string;
   boxTone?: 'ok' | 'warn' | 'conflict';
   timestamp?: string;
-  speaker?: 'Kunde' | 'Berater (Solo-Notiz)';
+  speaker?: 'Kunde' | 'Berater (Solo-Notiz)' | 'Berater' | 'Gespräch';
   excerpt?: string;
   highlightPhrase?: string;
 };
@@ -56,6 +56,16 @@ export type BrainstormChecklistItem = {
   transcriptProposal?: string;
   note: string;
   humanEdited: boolean;
+  /**
+   * Recording second at which the consultant ticked this question off on the card (`✓`)
+   * before the spoken answer was processed ("Im Gespräch geklärt · Beleg folgt").
+   */
+  pendingAudioEvidenceAtSeconds?: number;
+  /**
+   * `pending`: waiting for the matching quote from the recording.
+   * `missing_in_audio`: final check found no answer in the audio, so the point stays open.
+   */
+  pendingAudioEvidenceState?: 'pending' | 'missing_in_audio';
   auditReason?: string;
   required?: boolean;
   /**

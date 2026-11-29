@@ -1314,6 +1314,13 @@
   border-color: #254d60;
 }
 
+.ap-check.pending_evidence {
+  border-style: dashed;
+  border-color: rgba(9, 9, 11, 0.45);
+  background: transparent;
+  color: var(--ap-ink-soft);
+}
+
 .ap-check.conflict,
 .ap-check.needs_human {
   border-color: var(--ap-warn);
@@ -3601,4 +3608,10 @@
 .ap-list-empty span {
   font-size: 13px;
   line-height: 1.4;
+}
+
+/* Settles an open cost risk on a proven answer (detail card). */
+.ap-risk-ack {
+  width: 100%;
+  margin-top: 12px;
 }

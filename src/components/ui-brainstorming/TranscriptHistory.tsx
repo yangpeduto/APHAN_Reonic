@@ -4,7 +4,9 @@ import type { LiveTranscriptEntry } from './useContinuousVoiceCopilot';
 import './transcriptHistory.css';
 
 function shortSpeaker(label: string): string {
-  return label.startsWith('Kunde') ? 'Kunde' : 'Berater';
+  if (label.startsWith('Kunde')) return 'Kunde';
+  if (label.startsWith('Gespräch')) return 'Gespräch';
+  return 'Berater';
 }
 
 /**
