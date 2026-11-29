@@ -10,12 +10,13 @@ Alle Ansichten (`Heutige Termine`, `Hausbesuch`, `Beleg-Viewer`, `Eval`, `Kamera
   - Feste Breite & schlanke iPhone-Höhe: **`375px`** (`width: 375px; max-width: calc(100vw - 16px); margin: 0 auto;`)
   - Einspaltig (`grid-template-columns: minmax(0, 1fr)`), `.ap-left-pane` mit `display: flex; flex-direction: column; min-height: 790px; border-radius: 46px; overflow: hidden;` und `.ap-sheet { flex: 1; }`
   - Detailansicht immer als Bottom-Sheet-Drawer (`max-width: 375px`).
-- **Tablet (`data-device="tablet"`):**
-  - Feste Breite: **`834px`** (`width: 834px; max-width: calc(100vw - 24px); margin: 0 auto;`)
-  - Immer zweispaltig: `grid-template-columns: 360px minmax(0, 1fr); gap: 20px;`
-- **PC (`data-device="pc"`):**
-  - Feste Maximalbreite: **`1280px`** (`width: 100%; max-width: 1280px; margin: 0 auto;`)
-  - Immer zweispaltig: `grid-template-columns: 450px minmax(0, 1fr); gap: 32px;`
+- **Tablet und PC (`data-layout="landscape" | "portrait"`, gesetzt von `useDeviceLayout.ts`, Stile in `tabletLayout.css`):**
+  - Ein Konzept, zwei Anordnungen. Keine zwei Handy-Spalten nebeneinander: die linke Handy-Spalte löst sich auf (`display: contents`), ihre Teile werden Bereiche einer festen Fläche (`100dvh`), die Bereiche scrollen in sich.
+  - **Quer (ab `1024px` Breite, Breite größer als Höhe):** Checklisten-Leiste links (`clamp(320px, 31%, 420px)`) mit Kamera am unteren Rand, daneben Beleg und Entscheidungskarte nebeneinander, darunter die Gesprächsleiste (nächste Frage, Aufnahme, Antwort mit OK).
+  - **Hoch:** Checkliste über die volle Breite, Gesprächsleiste am unteren Rand, Kamera schwebend unten rechts. Ein angetippter Punkt öffnet Beleg und Entscheidungskarte oberhalb der Checkliste (Verhältnis `1.7fr / 1fr`), die Checkliste bleibt sichtbar.
+  - **PC (`data-device="pc"`):** dieselbe Quer-Anordnung, Maximalbreite `1560px`; unter `1024px` Fensterbreite die Hoch-Anordnung.
+  - **Tablet-Vorschau (`data-framed`):** Fläche `1180 x 820` (quer) bzw. `820 x 1180` (hoch), umschaltbar neben dem Geräte-Umschalter. Füllt das Fenster, sobald es nicht größer als die Fläche ist; ein echtes Tablet folgt seiner Ausrichtung.
+  - Touch-Ziele mindestens `44px`, Fließtext ab `14px`, Fotobühne `4 / 3`.
 
 ## 2. Null-Überlauf-Regel (Anti-Clip & Text-Stacking)
 
