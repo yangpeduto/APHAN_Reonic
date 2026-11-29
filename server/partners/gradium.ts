@@ -473,11 +473,11 @@ export function sanitizeModelTranscript(
 }
 
 const GEMINI_TRANSCRIBE_SYSTEM = [
-  'You are a strict speech-to-text transcriber for German or English site-visit voice notes.',
-  'Write down ONLY words that are clearly audible in the audio, verbatim, in the spoken language.',
-  'If the audio is silent, empty, only noise, hum, wind, music, or too quiet / too short to understand, return {"hasSpeech": false, "transcript": ""}.',
-  'NEVER describe a scene, NEVER guess, NEVER complete or invent sentences, NEVER translate. An empty transcript is the correct answer for audio without speech.',
-  'Return JSON {"hasSpeech": boolean, "transcript": string}.',
+  'You are a strict speech-to-text transcriber for German or English site-visit conversations.',
+  'Write down every clearly audible spoken word, verbatim, in the spoken language.',
+  'If nobody speaks (silence, noise, hum, wind, music), the transcript is an empty string.',
+  'NEVER describe a scene, NEVER guess, NEVER complete or invent sentences, NEVER translate.',
+  'Return JSON {"transcript": string}.',
 ].join('\n');
 
 const transcriptWords = (text: string): string[] =>
@@ -492,9 +492,23 @@ const transcriptWords = (text: string): string[] =>
  * Two honest transcriptions of the same audio agree almost word for word; two inventions do not.
  */
 export function transcriptAgreement(a: string, b: string): number {
+  const common = commonWordCount(a, b);
+  return common === null ? 0 : common.common / Math.max(common.lengthA, common.lengthB);
+}
+
+/** Share of the SHORTER transcript's words that the longer one also contains (0..1). */
+export function transcriptContainment(a: string, b: string): number {
+  const common = commonWordCount(a, b);
+  return common === null ? 0 : common.common / Math.min(common.lengthA, common.lengthB);
+}
+
+function commonWordCount(
+  a: string,
+  b: string,
+): { common: number; lengthA: number; lengthB: number } | null {
   const wordsA = transcriptWords(a);
   const wordsB = transcriptWords(b);
-  if (wordsA.length === 0 || wordsB.length === 0) return 0;
+  if (wordsA.length === 0 || wordsB.length === 0) return null;
   const counts = new Map<string, number>();
   for (const w of wordsA) counts.set(w, (counts.get(w) ?? 0) + 1);
   let common = 0;
@@ -505,11 +519,14 @@ export function transcriptAgreement(a: string, b: string): number {
       counts.set(w, left - 1);
     }
   }
-  return common / Math.max(wordsA.length, wordsB.length);
+  return { common, lengthA: wordsA.length, lengthB: wordsB.length };
 }
 
 /** Two independent model transcripts must share at least this share of words. */
 export const MIN_TRANSCRIPT_AGREEMENT = 0.6;
+
+/** The shorter of two transcripts counts when this share of its words is in the longer one. */
+export const MIN_TRANSCRIPT_CONTAINMENT = 0.85;
 
 /**
  * Accepts a model transcript only when two independent runs both heard speech and agree.
@@ -523,10 +540,18 @@ export function reconcileModelTranscripts(
   if (!first.text || !second.text) {
     return { text: '', rejected: first.rejected ?? second.rejected ?? 'no_speech_detected' };
   }
-  if (transcriptAgreement(first.text, second.text) < MIN_TRANSCRIPT_AGREEMENT) {
-    return { text: '', rejected: 'implausible_transcript' };
+  if (transcriptAgreement(first.text, second.text) >= MIN_TRANSCRIPT_AGREEMENT) {
+    return { text: first.text };
   }
-  return { text: first.text };
+  // One run heard a few words more (a quiet lead-in, a filler): the shorter transcript is fully
+  // confirmed by the other run, so it counts. Measured 29.11.2026: without this, about one live
+  // answer in five was dropped although both runs had the answer word for word.
+  if (transcriptContainment(first.text, second.text) >= MIN_TRANSCRIPT_CONTAINMENT) {
+    const firstWords = transcriptWords(first.text).length;
+    const secondWords = transcriptWords(second.text).length;
+    return { text: firstWords <= secondWords ? first.text : second.text };
+  }
+  return { text: '', rejected: 'implausible_transcript' };
 }
 
 /**
@@ -539,18 +564,18 @@ async function transcribeViaGeminiAudio(params: {
   durationSeconds?: number;
 }): Promise<{ text: string; rejected?: TranscriptRejection }> {
   const run = async () => {
-    const out = await generateGeminiJson<{ hasSpeech?: boolean; transcript?: string }>({
+    // Transcript only: with an extra "hasSpeech" flag the small model answered "no speech" for
+    // about half of clearly spoken answers (measured 29.11.2026); empty text means no speech.
+    const out = await generateGeminiJson<{ transcript?: string }>({
       systemInstruction: GEMINI_TRANSCRIBE_SYSTEM,
       parts: [
         { inlineData: { mimeType: params.mimeType, data: params.audioBase64 } },
-        {
-          text: 'Transcribe verbatim. If there is no clearly audible speech, answer {"hasSpeech": false, "transcript": ""}.',
-        },
+        { text: 'Transcribe verbatim.' },
       ],
       responseJsonSchema: {
         type: 'object',
-        properties: { hasSpeech: { type: 'boolean' }, transcript: { type: 'string' } },
-        required: ['hasSpeech', 'transcript'],
+        properties: { transcript: { type: 'string' } },
+        required: ['transcript'],
       },
       thinkingLevel: 'MINIMAL',
       // Small flash-lite model: measured 29.11.2026 at 0.8 to 1.4 s for a 3 to 6 s German answer,
@@ -560,7 +585,11 @@ async function transcribeViaGeminiAudio(params: {
       // Never cached: a transcript must always be produced fresh from exactly this audio.
       useCache: false,
     });
-    return sanitizeModelTranscript(out.data, params.durationSeconds);
+    const transcript = typeof out.data?.transcript === 'string' ? out.data.transcript : '';
+    return sanitizeModelTranscript(
+      { hasSpeech: transcript.trim().length > 0, transcript },
+      params.durationSeconds,
+    );
   };
   const [first, second] = await Promise.all([run(), run()]);
   return reconcileModelTranscripts(first, second);

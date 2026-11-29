@@ -239,6 +239,15 @@ test('a model transcript counts only when two independent runs agree', () => {
     ).text,
     'Der Zählerschrank ist eine alte Holztafel. Wallbox mit 11 Kilowatt.',
   );
+  // One run heard a lead-in the other missed: the shorter, fully confirmed transcript counts.
+  assert.equal(
+    r(
+      { text: 'Sprich natürlich und locker auf Deutsch. Das ist Baujahr 1984.' },
+      { text: 'Das ist Baujahr 1984.' },
+    ).text,
+    'Das ist Baujahr 1984.',
+  );
+  assert.equal(gradium.transcriptContainment('a b', 'x a y b z'), 1);
   assert.equal(gradium.transcriptAgreement('a b c d', 'a b c d'), 1);
   assert.equal(gradium.transcriptAgreement('a a a a', 'a b c d'), 0.25);
   assert.equal(gradium.transcriptAgreement('', 'a'), 0);

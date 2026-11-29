@@ -726,6 +726,32 @@ function matchAnswerToActiveQuestion(params: {
         };
       }
     }
+    if (/baujahr|gebaut|building_year|year\s+of\s+construction/i.test(qCombined)) {
+      const year = Number(spokenNum);
+      if (Number.isInteger(year) && year >= 1800 && year <= new Date().getFullYear()) {
+        return { itemId: targetItem.id, proposedValue: String(year), verbatimQuote: cleanAnswer };
+      }
+    }
+    if (/stromverbrauch|kwh|annual_consumption/i.test(qCombined)) {
+      // "4.500" / "4 500" are thousands, not decimals.
+      const kwh = cleanAnswer.match(/\b(\d{1,3}(?:[.\s]\d{3})+|\d{3,6})\b/)?.[1]?.replace(/[.\s]/g, '');
+      if (kwh && (questionWasJustAsked || /kwh|kilowattstunden/i.test(cleanAnswer))) {
+        return {
+          itemId: targetItem.id,
+          proposedValue: `${kwh} kWh`,
+          verbatimQuote: cleanAnswer,
+        };
+      }
+    }
+    if (/wohnfläche|m²|living_area/i.test(qCombined)) {
+      if (questionWasJustAsked || /quadratmeter|m²|\bqm\b/i.test(cleanAnswer)) {
+        return {
+          itemId: targetItem.id,
+          proposedValue: `${spokenNum} m²`,
+          verbatimQuote: cleanAnswer,
+        };
+      }
+    }
     if (/dachneigung|roof\s+pitch|steil/i.test(qCombined)) {
       if (questionWasJustAsked || /grad|°/i.test(cleanAnswer)) {
         return {
@@ -750,7 +776,18 @@ function matchAnswerToActiveQuestion(params: {
     const isFillerOnly = /^(ok|okay|gut|moment|warte|hm+|ähm?|ach\s+so|alles\s+klar)$/i.test(
       stripped,
     );
-    if (stripped.length >= 2 && stripped.length <= 52 && wordCount <= 8 && !isFillerOnly) {
+    // "Weiß ich nicht", "muss ich nachschauen": no answer, the question stays open.
+    const isNonAnswer =
+      /\b(wei(ß|ss)\s+(ich\s+)?(nicht|ned|grad\s+nicht)|keine\s+ahnung|nachschauen|nachsehen|muss\s+ich\s+(noch\s+)?(fragen|klären|schauen)|noch\s+(offen|unklar|nicht\s+sicher)|bin\s+(mir\s+)?nicht\s+sicher)\b/i.test(
+        stripped,
+      );
+    if (
+      stripped.length >= 2 &&
+      stripped.length <= 52 &&
+      wordCount <= 8 &&
+      !isFillerOnly &&
+      !isNonAnswer
+    ) {
       const formatted = stripped.charAt(0).toUpperCase() + stripped.slice(1);
       return {
         itemId: targetItem.id,
