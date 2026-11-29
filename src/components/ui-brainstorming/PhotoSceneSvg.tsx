@@ -546,13 +546,17 @@ export function ZoomablePhotoStage({
                         ...(box2d[0] >= 150
                           ? { bottom: `calc(${100 - box2d[0] / 10}% + 6px)` }
                           : { top: `calc(${Math.min(88, box2d[2] / 10)}% + 6px)` }),
-                        left: `clamp(8px, ${box2d[1] / 10}%, calc(100% - 220px))`,
-                        maxWidth: 'calc(100% - 16px)',
+                        // Anchored on the side the box sits on and bounded by the photo on both
+                        // sides, so a long observation wraps instead of running out of the frame.
+                        ...((box2d[1] + box2d[3]) / 2 > 500
+                          ? { right: `max(8px, ${100 - box2d[3] / 10}%)` }
+                          : { left: `max(8px, ${box2d[1] / 10}%)` }),
+                        maxWidth: 'min(calc(100% - 16px), 300px)',
                         display: 'inline-flex',
-                        alignItems: 'center',
+                        alignItems: 'flex-start',
                         gap: 6,
                         padding: '4px 10px',
-                        borderRadius: 999,
+                        borderRadius: 12,
                         background: 'rgba(17, 17, 19, 0.88)',
                         color: '#ffffff',
                         border: '1px solid rgba(255, 255, 255, 0.28)',
@@ -561,10 +565,9 @@ export function ZoomablePhotoStage({
                         fontSize: 11.5,
                         fontWeight: 600,
                         letterSpacing: '0.01em',
-                        lineHeight: 1.2,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                        lineHeight: 1.25,
+                        whiteSpace: 'normal',
+                        overflowWrap: 'anywhere',
                         pointerEvents: 'none',
                         boxSizing: 'border-box',
                       }}
@@ -576,11 +579,10 @@ export function ZoomablePhotoStage({
                           borderRadius: '50%',
                           background: '#ffffff',
                           flexShrink: 0,
+                          marginTop: 5,
                         }}
                       />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {detectionTag}
-                      </span>
+                      <span>{detectionTag}</span>
                     </span>
                   </>
                 )}
