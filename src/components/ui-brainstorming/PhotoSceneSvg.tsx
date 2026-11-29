@@ -524,10 +524,15 @@ export function ZoomablePhotoStage({
   // portrait photo. Before the photo is measured: percent position inside the photo.
   const tagStageStyle =
     box2d && photoRect
-      ? computeTagStageStyle(box2d, photoRect, {
-          width: photoRect.stageWidth,
-          height: photoRect.stageHeight,
-        })
+      ? computeTagStageStyle(
+          box2d,
+          photoRect,
+          {
+            width: photoRect.stageWidth,
+            height: photoRect.stageHeight,
+          },
+          detectionTag,
+        )
       : null;
 
   useEffect(() => {

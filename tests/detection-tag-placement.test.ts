@@ -81,3 +81,41 @@ test('tag text names the part: no single adjective, no filler, no half sentence'
     'Vorbereiteter Aufstellort',
   );
 });
+
+test('two-line or corner tags from runde 2 stay whole inside the round stage', () => {
+  const stage = { width: 342, height: 257 };
+  const portrait = { left: 99, top: 0, width: 145, height: 257 };
+  // F-70: box starts 37 px below the top, tag would need more room above than that.
+  const f70 = computeTagStageStyle(
+    [146, 240, 876, 730],
+    portrait,
+    stage,
+    'Moderner geöffneter Zählerschrank',
+  );
+  assert.equal(f70.bottom, undefined, 'no room above: below or inside the box');
+  assert.ok((f70.top ?? 0) >= 8);
+  // One line: the tag slid towards the middle so its whole text fits.
+  const width = 33 + 'Moderner geöffneter Zählerschrank'.length * 6.6;
+  assert.ok(stage.width - (f70.left ?? f70.right ?? 0) - 8 >= width - 0.5);
+
+  // F-72: tag above the box near the top edge keeps clear of the 24 px round corner.
+  const f72 = computeTagStageStyle(
+    [178, 137, 631, 882],
+    portrait,
+    stage,
+    'Hausanschlusskasten Jean Müller',
+  );
+  assert.ok(f72.bottom !== undefined);
+  assert.ok((f72.right ?? f72.left ?? 0) >= 24);
+});
+
+test('tag text drops "Foto eines" and articles (runde 2)', () => {
+  assert.equal(
+    shortenDetectionTag('Foto eines Typenschilds der Buderus Logamax plus GB172'),
+    'Typenschild Buderus Logamax plus GB172',
+  );
+  assert.equal(
+    shortenDetectionTag('Typenschild einer Stiebel Eltron Wärmepumpe WPL 15 ACS'),
+    'Typenschild Stiebel Eltron Wärmepumpe',
+  );
+});

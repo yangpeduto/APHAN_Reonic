@@ -50,22 +50,29 @@ export type TagStageStyle = {
   maxWidth: number;
 };
 
-/** One line of tag text with padding, in CSS pixels. */
-const TAG_LINE_PX = 30;
+/** Tag metrics at 11.5 px / 600 weight: one line with padding, line height, dot and padding. */
+const TAG_PAD_Y_PX = 10;
+const TAG_LINE_HEIGHT_PX = 14.5;
+const TAG_CHROME_X_PX = 33;
+const TAG_CHAR_PX = 6.6;
 const TAG_GAP_PX = 6;
 const TAG_EDGE_PX = 8;
+/** The stage has 24 px round corners: a tag near the top or bottom edge keeps away from them. */
+const STAGE_CORNER_PX = 24;
 const TAG_MAX_WIDTH_PX = 300;
 
 /**
  * Pixel position of the tag on the whole stage (photo plus the dark bars around a letterboxed
  * photo). A portrait photo in the 4:3 stage is narrow: positioned inside the photo only, the tag
  * wrapped into three or four lines and ran out at the top (F-03, F-39 runde 1). On the stage it
- * may use the dark bars beside the photo.
+ * may use the dark bars beside the photo. The tag height is estimated from its text, so a tag
+ * that needs two lines is not put into room for one (F-70 runde 2).
  */
 export function computeTagStageStyle(
   box: BoundingBox2D,
   photo: StageRect,
   stage: { width: number; height: number },
+  tagText = 'x'.repeat(28),
 ): TagStageStyle {
   const [ymin, xmin, ymax, xmax] = box;
   const boxTop = photo.top + (ymin / 1000) * photo.height;
@@ -74,26 +81,38 @@ export function computeTagStageStyle(
   const boxRight = photo.left + (xmax / 1000) * photo.width;
   const anchorRight = (xmin + xmax) / 2 > 500;
 
+  const maxWidth = Math.min(TAG_MAX_WIDTH_PX, stage.width - 2 * TAG_EDGE_PX);
+  const textWidth = TAG_CHROME_X_PX + tagText.length * TAG_CHAR_PX;
+  // Keep room for the whole tag on one line where the stage allows it: the tag slides from
+  // the box edge towards the middle instead of wrapping.
+  const wanted = Math.min(maxWidth, textWidth);
+  const maxOffset = Math.max(TAG_EDGE_PX, stage.width - TAG_EDGE_PX - wanted);
+  const lines = Math.max(1, Math.ceil(textWidth / maxWidth));
+  const tagHeight = TAG_PAD_Y_PX + lines * TAG_LINE_HEIGHT_PX;
+
   let vertical: Pick<TagStageStyle, 'top' | 'bottom'>;
+  let tagTop: number;
   let inside = false;
-  if (boxTop >= TAG_LINE_PX + TAG_GAP_PX) {
+  if (boxTop - TAG_GAP_PX - tagHeight >= TAG_EDGE_PX) {
     vertical = { bottom: stage.height - boxTop + TAG_GAP_PX };
-  } else if (stage.height - boxBottom >= TAG_LINE_PX + TAG_GAP_PX) {
+    tagTop = boxTop - TAG_GAP_PX - tagHeight;
+  } else if (boxBottom + TAG_GAP_PX + tagHeight <= stage.height - TAG_EDGE_PX) {
     vertical = { top: boxBottom + TAG_GAP_PX };
+    tagTop = boxBottom + TAG_GAP_PX;
   } else {
-    vertical = { top: boxTop + TAG_EDGE_PX };
+    tagTop = Math.max(TAG_EDGE_PX, boxTop + TAG_EDGE_PX);
+    vertical = { top: tagTop };
     inside = true;
   }
+  const nearCorner =
+    tagTop < STAGE_CORNER_PX || tagTop + tagHeight > stage.height - STAGE_CORNER_PX;
+  const minOffset = nearCorner ? STAGE_CORNER_PX : TAG_EDGE_PX;
 
-  const maxWidth = Math.min(TAG_MAX_WIDTH_PX, stage.width - 2 * TAG_EDGE_PX);
-  // The tag hangs from the box edge but keeps at least 60 % of the stage width to grow into,
-  // so it never gets squeezed into a narrow column next to the far edge.
-  const maxOffset = Math.max(
-    TAG_EDGE_PX,
-    stage.width - TAG_EDGE_PX - Math.min(maxWidth, stage.width * 0.6),
-  );
   const offset = (edgeDistance: number) =>
-    Math.min(maxOffset, Math.max(TAG_EDGE_PX, edgeDistance + (inside ? TAG_EDGE_PX : 0)));
+    Math.max(
+      minOffset,
+      Math.min(maxOffset, Math.max(TAG_EDGE_PX, edgeDistance + (inside ? TAG_EDGE_PX : 0))),
+    );
   const horizontal = anchorRight
     ? { right: offset(stage.width - boxRight) }
     : { left: offset(boxLeft) };
@@ -114,10 +133,18 @@ export function shortenDetectionTag(text: string): string {
   for (let i = 1; i < clauses.length && tag.split(/\s+/).length < 2; i++) {
     tag = `${tag} ${clauses[i]}`;
   }
-  tag = tag.replace(
-    /\s(der|des|die|dem|den)\s(bestehenden|vorhandenen|geplanten|aktuellen)\s/gi,
-    ' ',
-  );
+  const photoPrefix =
+    /^(?:foto|bild|aufnahme|detailaufnahme|nahaufnahme|übersicht)\s+(?:eines|einer|des|der|vom|von)\s+/i;
+  if (photoPrefix.test(tag)) {
+    // "Foto eines Typenschilds der Buderus …" -> "Typenschild Buderus …"
+    tag = tag
+      .replace(photoPrefix, '')
+      .replace(/^(\S+?(?:schild|kasten|schrank|kessel|speicher|dach))e?s\s+(?:der|des)\s+/i, '$1 ');
+  }
+  tag = tag
+    .replace(/\s(der|des|die|dem|den)\s(bestehenden|vorhandenen|geplanten|aktuellen)\s/gi, ' ')
+    .replace(/\s(einer|eines|einem)\s/gi, ' ');
+  if (tag) tag = tag[0].toUpperCase() + tag.slice(1);
   if (tag.length > 30) {
     const relation = tag.search(
       /\s(neben|mit|an|am|im|auf|unter|über|hinter|vor|zum|zur|bei|für|aus|vorhanden|sichtbar|erkennbar)\s/i,
