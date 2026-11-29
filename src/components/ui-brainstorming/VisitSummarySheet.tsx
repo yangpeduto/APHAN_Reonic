@@ -13,6 +13,14 @@ import {
   type VisitHandoverDocument,
   type VisitHandoverMetaInput,
 } from './visitHandover';
+import {
+  buildItemDisplayLabels,
+  getItemDisplayLabel,
+  isSignatureItem,
+  sanitizeUiRiskTitle,
+  splitVisitReason,
+} from './visitCaseHelpers';
+import { formatConsentEntryLabel, type SignedConsentRecord } from './recordingConsent';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -23,14 +31,45 @@ export type VisitSummarySheetProps = {
   evidenceMap: Record<string, BrainstormEvidence>;
   risks: BrainstormRisk[];
   localFileNamesByUrl?: Record<string, string>;
+  /** Points whose spoken answer waits for OK ("Vorschlag · OK offen"); they stay open. */
+  awaitingConfirmationItemIds?: readonly string[];
+  /** Pending spoken proposals so implausible answers show `<answer> · nachfragen`. */
+  pendingAnswers?: readonly { itemId: string; answer: string; holdReason?: string }[];
+  isReconciling?: boolean;
+  /** Signed recording consent of this visit; shown as one calm row that opens it. */
+  consentRecord?: SignedConsentRecord | null;
+  onOpenConsent?: () => void;
+  onBeforeCompleteVisit?: () => Promise<{
+    items: BrainstormChecklistItem[];
+    evidenceMap: Record<string, BrainstormEvidence>;
+    risks: BrainstormRisk[];
+  } | void> | void;
   onClose: () => void;
   onSelectOpenItem: (item: BrainstormChecklistItem) => void;
+  /** Open photo points the homeowner may still send in after the visit (SMS request). */
+  canRequestFromCustomer?: (item: BrainstormChecklistItem) => boolean;
+  requestedCustomerItemId?: string | null;
+  onRequestFromCustomer?: (item: BrainstormChecklistItem) => void;
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
-function openStatusSubtitle(item: BrainstormChecklistItem): string {
-  if (item.status === 'conflict') return 'Widerspruch · Foto vs. Aussage';
-  if (item.status === 'needs_human') return 'Fachprüfung erforderlich';
+function openStatusSubtitle(
+  item: BrainstormChecklistItem,
+  awaitingConfirmation = false,
+  pendingAnswer?: { answer: string; holdReason?: string },
+): string {
+  if (pendingAnswer?.holdReason === 'implausible') {
+    return `${pendingAnswer.answer} · nachfragen`;
+  }
+  if (awaitingConfirmation || pendingAnswer) return 'Vorschlag · OK offen';
+  if (isSignatureItem(item)) return 'Unterschrift erforderlich';
+  if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
+  if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
+  if (item.status === 'conflict') return 'Widerspruch klären';
+  if (item.status === 'needs_human') {
+    if (item.humanEdited && item.shortValue) return item.shortValue;
+    return 'Fachprüfung erforderlich';
+  }
   return item.shortValue || 'Offen · Beleg fehlt';
 }
 
@@ -42,19 +81,35 @@ export function VisitSummarySheet({
   evidenceMap,
   risks,
   localFileNamesByUrl,
+  awaitingConfirmationItemIds,
+  pendingAnswers,
+  isReconciling = false,
+  consentRecord,
+  onOpenConsent,
+  onBeforeCompleteVisit,
   onClose,
   onSelectOpenItem,
+  canRequestFromCustomer,
+  requestedCustomerItemId,
+  onRequestFromCustomer,
   onCompleteVisit,
 }: VisitSummarySheetProps) {
   const [completedDoc, setCompletedDoc] = useState<VisitHandoverDocument | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (open) {
       setCompletedDoc(null);
+      setSubmitting(false);
       setFeedback(null);
     }
   }, [open]);
+
+  const pendingByItemId = useMemo(
+    () => new Map((pendingAnswers ?? []).map((p) => [p.itemId, p])),
+    [pendingAnswers],
+  );
 
   const previewDoc = useMemo(
     () =>
@@ -65,10 +120,22 @@ export function VisitSummarySheet({
         evidenceMap,
         risks,
         localFileNamesByUrl,
+        awaitingConfirmationItemIds,
+        pendingAnswers,
       }),
-    [visit, sourceLabel, items, evidenceMap, risks, localFileNamesByUrl],
+    [
+      visit,
+      sourceLabel,
+      items,
+      evidenceMap,
+      risks,
+      localFileNamesByUrl,
+      awaitingConfirmationItemIds,
+      pendingAnswers,
+    ],
   );
 
+  const displayLabels = useMemo(() => buildItemDisplayLabels(items), [items]);
   const openChecklistItems = useMemo(() => {
     const rank = (s: BrainstormChecklistItem['status']) =>
       s === 'conflict' ? 0 : s === 'needs_human' ? 1 : 2;
@@ -83,18 +150,27 @@ export function VisitSummarySheet({
   const { counts } = doc;
   const fileName = buildHandoverFileName(doc);
 
-  function handleConfirmAndHandover() {
-    const finalDoc = buildVisitHandover({
-      visit,
-      sourceLabel,
-      items,
-      evidenceMap,
-      risks,
-      localFileNamesByUrl,
-    });
-    setCompletedDoc(finalDoc);
-    setFeedback(null);
-    onCompleteVisit(finalDoc);
+  async function handleConfirmAndHandover() {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const reconciled = await onBeforeCompleteVisit?.();
+      const finalDoc = buildVisitHandover({
+        visit,
+        sourceLabel,
+        items: reconciled?.items ?? items,
+        evidenceMap: reconciled?.evidenceMap ?? evidenceMap,
+        risks: reconciled?.risks ?? risks,
+        localFileNamesByUrl,
+        awaitingConfirmationItemIds,
+        pendingAnswers,
+      });
+      setCompletedDoc(finalDoc);
+      setFeedback(null);
+      onCompleteVisit(finalDoc);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleDownloadJson() {
@@ -155,15 +231,17 @@ export function VisitSummarySheet({
               <span className="ap-summary-eyebrow">
                 {completedDoc ? 'Übergabe bereit' : 'Übergabe an Planung'}
               </span>
-              <span className="ap-summary-source-pill" title={doc.meta.sourceLabel}>
-                {doc.meta.sourceLabel}
-              </span>
+              {sourceLabel === 'Beispielfall' && (
+                <span className="ap-summary-source-pill" title={doc.meta.sourceLabel}>
+                  Demo
+                </span>
+              )}
             </div>
             <h3 className="ap-summary-title">
               {completedDoc ? 'Hausbesuch abgeschlossen' : doc.meta.customer}
             </h3>
             <p className="ap-summary-sub">
-              {doc.meta.address} · {doc.meta.visitReason}
+              {doc.meta.address} · {splitVisitReason(doc.meta.visitReason).kind}
             </p>
           </div>
           <button
@@ -179,6 +257,11 @@ export function VisitSummarySheet({
         {!completedDoc ? (
           <>
             <div className="ap-summary-body">
+              {(isReconciling || submitting) && (
+                <p className="ap-summary-reconcile-note" role="status" aria-live="polite">
+                  Audio-Belege werden final abgeglichen …
+                </p>
+              )}
               <div className="ap-summary-counts-card">
                 <p className="ap-summary-counts-line">
                   {counts.filled} belegt · {counts.missing} offen · {counts.needsHuman} Fachprüfung
@@ -200,24 +283,61 @@ export function VisitSummarySheet({
                 {openChecklistItems.length > 0 ? (
                   <div className="ap-summary-list">
                     {openChecklistItems.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="ap-summary-open-row"
-                        onClick={() => onSelectOpenItem(item)}
-                      >
-                        <span className="ap-summary-open-copy">
-                          <span className="ap-summary-open-title">{item.label}</span>
-                          <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
-                        </span>
-                        <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
-                      </button>
+                      <div key={item.id} className="ap-summary-open-entry">
+                        <button
+                          type="button"
+                          className="ap-summary-open-row"
+                          onClick={() => onSelectOpenItem(item)}
+                        >
+                          <span className="ap-summary-open-copy">
+                            <span className="ap-summary-open-title">
+                              {displayLabels.get(item.id) ?? getItemDisplayLabel(item)}
+                            </span>
+                            <span className="ap-summary-open-meta">
+                              {openStatusSubtitle(
+                                item,
+                                awaitingConfirmationItemIds?.includes(item.id),
+                                pendingByItemId.get(item.id),
+                              )}
+                            </span>
+                          </span>
+                          <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                        </button>
+                        {requestedCustomerItemId === item.id ? (
+                          <span className="ap-summary-sms-sent">SMS-Anfrage vorgemerkt</span>
+                        ) : (
+                          onRequestFromCustomer &&
+                          canRequestFromCustomer?.(item) && (
+                            <button
+                              type="button"
+                              className="ap-summary-sms-link"
+                              onClick={() => onRequestFromCustomer(item)}
+                            >
+                              Kunde per SMS fragen
+                            </button>
+                          )
+                        )}
+                      </div>
                     ))}
                   </div>
                 ) : (
                   <p className="ap-summary-all-clear">Alle Punkte sind mit Belegen verknüpft.</p>
                 )}
               </div>
+
+              {consentRecord && onOpenConsent && (
+                <button type="button" className="ap-summary-open-row" onClick={onOpenConsent}>
+                  <span className="ap-summary-open-copy">
+                    <span className="ap-summary-open-title">
+                      {formatConsentEntryLabel(consentRecord)}
+                    </span>
+                    <span className="ap-summary-open-meta">
+                      {consentRecord.signers.map((s) => s.name).join(' · ')}
+                    </span>
+                  </span>
+                  <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              )}
 
               {doc.risks.length > 0 && (
                 <div className="ap-summary-section">
@@ -227,9 +347,13 @@ export function VisitSummarySheet({
                   <div className="ap-summary-list">
                     {doc.risks.map((risk) => (
                       <div key={risk.id} className="ap-summary-risk-card">
-                        <span className="ap-summary-risk-title">{risk.title}</span>
+                        <span className="ap-summary-risk-title">
+                          {sanitizeUiRiskTitle(risk.title)}
+                        </span>
                         <span className="ap-summary-risk-range">
-                          {formatEurRange(risk.costMinEur, risk.costMaxEur)} · {risk.normCode}
+                          {risk.costMaxEur > 0
+                            ? `${formatEurRange(risk.costMinEur, risk.costMaxEur)} · ${risk.normCode}`
+                            : risk.normCode}
                         </span>
                       </div>
                     ))}
@@ -247,10 +371,11 @@ export function VisitSummarySheet({
               <button
                 type="button"
                 className="ap-summary-primary"
-                onClick={handleConfirmAndHandover}
+                disabled={isReconciling || submitting}
+                onClick={() => void handleConfirmAndHandover()}
               >
                 <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                <span>Abschließen &amp; übergeben</span>
+                <span>{submitting ? 'Gleicht Belege ab …' : 'Abschließen & übergeben'}</span>
               </button>
               <button type="button" className="ap-summary-secondary" onClick={onClose}>
                 <span>Weiter erfassen</span>
@@ -273,8 +398,11 @@ export function VisitSummarySheet({
               </div>
 
               <div className="ap-summary-file-box">
-                <span className="ap-summary-file-name">{fileName}</span>
-                <span className="ap-summary-file-note">{doc.meta.mediaNotice}</span>
+                <span className="ap-summary-file-name">Übergabeprotokoll bereit</span>
+                <span className="ap-summary-file-note">
+                  Fotos und Aufnahmen bleiben auf dem Gerät gespeichert und werden getrennt
+                  übergeben.
+                </span>
               </div>
 
               {feedback && (

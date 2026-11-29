@@ -524,6 +524,22 @@ test('caller-controlled transcript segments are tagged source="client" and never
   }
 });
 
+test('a spoken answer is not rejected because a checklist label is long', async () => {
+  const { validateVoiceLiveTurnBody } = await import('../../server/security.ts');
+  const longLabel = `Bitte erfassen Sie ${'sehr ausführlich '.repeat(12)}den Stromverbrauch in kWh`;
+  const out = validateVoiceLiveTurnBody({
+    visitId: 'v1',
+    segmentText: '4500 Kilowattstunden',
+    checklistItems: [
+      { id: 'conv_annual_consumption', label: longLabel, status: 'missing', value: [] },
+    ],
+    activeQuestion: { itemId: 'conv_annual_consumption', label: longLabel, question: longLabel },
+  });
+  assert.ok(out.checklistItems[0].label.length <= LIMITS.maxLabelChars);
+  assert.equal(out.checklistItems[0].label, longLabel);
+  assert.equal(out.activeQuestion?.itemId, 'conv_annual_consumption');
+});
+
 test('Aikido retest #2: risk radar rejects 0 EUR baseline when required schema items are omitted from items array', async () => {
   const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
   const { getSchemaById } = await import('../../src/pipeline/schema.ts');
@@ -3216,5 +3232,61 @@ test('Public demo mode: off without a strong access code; exact public host/orig
     }
   } finally {
     restore();
+  }
+});
+
+test('new voice-stt-stream and voice-review endpoints enforce session authentication, CSRF guards, and ROUTE_LIMITS', async () => {
+  const { createApiServer } = await import('../../server/index.ts');
+  const { ROUTE_LIMITS } = await import('../../server/security.ts');
+  assert.ok(ROUTE_LIMITS['/api/voice-stt-stream']);
+  assert.ok(ROUTE_LIMITS['/api/voice-review']);
+
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const unauthStream = await fetch(`http://127.0.0.1:${port}/api/voice-stt-stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ streamId: 'stream-sec-1', visitId: 'v1', seq: 0, cancel: true }),
+    });
+    assert.equal(unauthStream.status, 401);
+
+    const unauthReview = await fetch(`http://127.0.0.1:${port}/api/voice-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitId: 'v1', segments: [], items: [] }),
+    });
+    assert.equal(unauthReview.status, 401);
+
+    const { cookie } = await openTestSession(server, port);
+    const crossSiteStream = await fetch(`http://127.0.0.1:${port}/api/voice-stt-stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: 'https://evil.example',
+      },
+      body: JSON.stringify({ streamId: 'stream-sec-1', visitId: 'v1', seq: 0, cancel: true }),
+    });
+    assert.equal(crossSiteStream.status, 403);
+
+    const authStream = await fetch(`http://127.0.0.1:${port}/api/voice-stt-stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ streamId: 'stream-sec-1', visitId: 'v1', seq: 0, cancel: true }),
+    });
+    assert.equal(authStream.status, 200);
+
+    const authReview = await fetch(`http://127.0.0.1:${port}/api/voice-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ visitId: 'v1', segments: [], items: [] }),
+    });
+    assert.equal(authReview.status, 200);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetRateLimits();
   }
 });

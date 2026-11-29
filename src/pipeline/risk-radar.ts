@@ -33,7 +33,7 @@ export type NormLookupFn = (topic: NormTopic) => Promise<NormCitation>;
 const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   asbestos: {
     normCode: 'TRGS 519 / GefStoffV',
-    title: 'TRGS 519 — Asbest: Abbruch-, Sanierungs- oder Instandhaltungsarbeiten',
+    title: 'TRGS 519: Asbest bei Abbruch-, Sanierungs- oder Instandhaltungsarbeiten',
     url: 'https://www.baua.de/DE/Angebote/Regelwerk/TRGS/TRGS-519',
     snippet:
       'Auf asbesthaltigen Wellfaserzementdächern (Eternit vor 1993) sind PV-Montage und Überdeckung ohne vorherige TRGS-519-Dachsanierung verboten.',
@@ -41,7 +41,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   meter_cabinet: {
     normCode: 'VDE-AR-N 4100',
-    title: 'VDE-AR-N 4100 — Technische Anschlussregeln Niederspannung (Zählerplätze)',
+    title: 'VDE-AR-N 4100: Technische Anschlussregeln Niederspannung (Zählerplätze)',
     url: 'https://www.vde.com/de/fnn/themen/tar/tar-niederspannung-vde-ar-n-4100',
     snippet:
       'Alte Zählertafeln auf Holzuntergrund oder mit Diazed-Schraubsicherungen ohne SLS, Überspannungsschutz Typ 1+2 und APZ müssen bei PV/WP/Wallbox ersetzt werden.',
@@ -49,7 +49,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   hak_tab: {
     normCode: 'TAB Niederspannung / BDEW',
-    title: 'Technische Anschlussbedingungen (TAB) — Hausanschlusskasten & Hauptstromversorgung',
+    title: 'Technische Anschlussbedingungen (TAB): Hausanschlusskasten & Hauptstromversorgung',
     url: 'https://www.bdew.de/energie/technische-anschlussbedingungen-tab/',
     snippet:
       'Für die Leistungsbilanz von PV, Wärmepumpe und Wallbox muss der Hausanschlusskasten (HAK) vor Angebotsfreigabe dokumentiert sein (Plombe nicht öffnen).',
@@ -57,7 +57,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   main_fuse_diversity: {
     normCode: 'VDE-AR-N 4100 / § 14a EnWG',
-    title: 'VDE-AR-N 4100 & § 14a EnWG — Dauerstrombetrieb > 32 A (Wärmepumpe + Wallbox + PV)',
+    title: 'VDE-AR-N 4100 & § 14a EnWG: Dauerstrombetrieb > 32 A (Wärmepumpe + Wallbox + PV)',
     url: 'https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/Aktuelles_enwg/SteuerbareVerbrauchseinrichtungen/start.html',
     snippet:
       'Ein 3x-35A-Alt-HAK reicht für gleichzeitigen Dauerbetrieb von Wärmepumpe und 11-kW-Wallbox (> 32 A Dauerlast) nicht ohne dynamisches §-14a-Lastmanagement (EMS) bzw. 63-A-Leistungserhöhung.',
@@ -65,7 +65,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   scaffolding: {
     normCode: 'TRBS 2121 / DGUV Vorschrift 38',
-    title: 'TRBS 2121 & DIN 4420 — Absturzsicherung und Überbauung von Glas-Wintergärten',
+    title: 'TRBS 2121 & DIN 4420: Absturzsicherung und Überbauung von Glas-Wintergärten',
     url: 'https://www.baua.de/DE/Angebote/Regelwerk/TRBS/TRBS-2121',
     snippet:
       'Blockiert ein Wintergarten die Fassadenstellfläche unter der Traufe (> 3 m Absturzhöhe), ist ein Sonder-/Überbrückungsgerüst mit Gitterträgern erforderlich.',
@@ -73,7 +73,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   beaver_tail: {
     normCode: 'ZVDH Fachregeln Dachdeckungen',
-    title: 'ZVDH-Merkblatt Solartechnik für Dach und Wand — Biberschwanz-Doppeldeckung',
+    title: 'ZVDH-Merkblatt Solartechnik für Dach und Wand: Biberschwanz-Doppeldeckung',
     url: 'https://www.zvdh.de/',
     snippet:
       'Bei Biberschwanzziegeln in Doppeldeckung sind Blechformziegel unter den Dachhaken einzuplanen, um Ziegelbruch und Regeneintritt dauerhaft zu verhindern.',
@@ -84,12 +84,12 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
     title: 'TA Lärm & Leitfaden Schallschutz bei Luft-Wärmepumpen',
     url: 'https://www.umweltbundesamt.de/themen/verkehr-laerm/laermwirkung/waermepumpen',
     snippet:
-      'Bei weniger als 5 m Abstand zum Nachbargebäude sind Nacht-Immissionsrichtwerte (35–40 dB(A)) sowie R290-Schutzabstände zu Öffnungen/Lichtschächten vorab zu prüfen.',
+      'Bei weniger als 5 m Abstand zum Nachbargebäude sind Nacht-Immissionsrichtwerte (35 bis 40 dB(A)) sowie R290-Schutzabstände zu Öffnungen/Lichtschächten vorab zu prüfen.',
     source: 'curated-fallback',
   },
   hot_water_tank: {
     normCode: 'VDI 4645',
-    title: 'VDI 4645 — Heizungsanlagen mit Wärmepumpen in Ein- und Mehrfamilienhäusern',
+    title: 'VDI 4645: Heizungsanlagen mit Wärmepumpen in Ein- und Mehrfamilienhäusern',
     url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
     snippet:
       'Für effizienten Wärmepumpenbetrieb muss geklärt sein, ob ein wärmepumpentauglicher Trinkwarmwasserspeicher aktiv eingebunden ist oder neu eingeplant werden muss.',
@@ -97,15 +97,15 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   inconsistency: {
     normCode: 'VOB/B & BGB § 631',
-    title: 'VOB/B — Klärung widersprüchlicher Bestandsangaben vor verbindlicher Angebotsfreigabe',
+    title: 'VOB/B: Klärung widersprüchlicher Bestandsangaben vor verbindlicher Angebotsfreigabe',
     url: 'https://www.gesetze-im-internet.de/bgb/__631.html',
     snippet:
-      'Widersprüche zwischen Kundenaussagen, Begehungsfotos oder technischen Checklistenfeldern sind vor Angebotslegung aufzulösen, um Nachträge und Baustellen-Stillstand zu vermeiden.',
+      'Widersprüche zwischen Kundenaussagen, Begehungsfotos oder technischen Checklistenfeldern sind vor Angebotslegung aufzulösen, um Nachträge und Baustellenstillstand zu vermeiden.',
     source: 'curated-fallback',
   },
   heritage_protection: {
     normCode: '§ 2 EEG / LandesdenkmalschutzG',
-    title: '§ 2 EEG & Denkmalschutz — Genehmigungspflicht bei PV auf geschützten Fassaden/Dächern',
+    title: '§ 2 EEG & Denkmalschutz: Genehmigungspflicht bei PV auf geschützten Fassaden/Dächern',
     url: 'https://www.gesetze-im-internet.de/eeg_2014/__2.html',
     snippet:
       'Bei Einzel- oder Ensembleschutz ist eine denkmalrechtliche Erlaubnis erforderlich; Auflagen (z. B. matte Vollblack- oder Indachmodule) verlängern die Vorlaufzeit und beeinflussen die Kalkulation.',
@@ -113,7 +113,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   narrow_access: {
     normCode: 'VDI 4645 / Einbringung',
-    title: 'VDI 4645 — Einbringmaße und Aufstellraum für Wärmepumpen-Innengeräte & Speicher',
+    title: 'VDI 4645: Einbringmaße und Aufstellraum für Wärmepumpen-Innengeräte & Speicher',
     url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
     snippet:
       'Durchgangsbreiten unter 70 cm oder lichte Höhen unter 185 cm verhindern den Standardtransport von Innengerät/Speicher und erfordern Split-Geräte, Demontage oder Sondertransport.',
@@ -121,7 +121,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   },
   solar_thermal: {
     normCode: 'VDI 4645 / GEG',
-    title: 'VDI 4645 & GEG — Bestandskollektoren (Solarthermie) bei PV- & Wärmepumpenplanung',
+    title: 'VDI 4645 & GEG: Bestandskollektoren (Solarthermie) bei PV- & Wärmepumpenplanung',
     url: 'https://www.vdi.de/richtlinien/details/vdi-4645',
     snippet:
       'Vorhandene Solarthermie-Kollektoren reduzieren die nutzbare PV-Dachfläche und erfordern vor Angebotsfreigabe die Entscheidung zwischen Rückbau oder hydraulischer Einbindung (bivalenter Speicher).',
@@ -130,7 +130,7 @@ const CURATED_CITATIONS: Record<NormTopic, NormCitation> = {
   existing_pv: {
     normCode: 'VDE-AR-N 4105 / MaStR',
     title:
-      'VDE-AR-N 4105 & Marktstammdatenregister — Bestands-PV inkl. Steckersolargeräte (Balkonkraftwerk)',
+      'VDE-AR-N 4105 & Marktstammdatenregister: Bestands-PV inkl. Steckersolargeräte (Balkonkraftwerk)',
     url: 'https://www.marktstammdatenregister.de/',
     snippet:
       'Bestehende PV-Anlagen inkl. 800-W-Steckersolargeräten und 2.8.0-Zweirichtungszähler müssen bei Netzanschlussbegehren, Messkonzept und Leistungsbilanz berücksichtigt werden.',
@@ -248,7 +248,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'MC_FULL_REPLACEMENT_MANDATORY',
       level: 'high',
       category: 'meter_cabinet',
-      title: 'Zählerschrank-Kompletttausch einplanen (Schraubsicherungen / Holztafel)',
+      title: 'Kompletttausch des Zählerschranks einplanen (Schraubsicherungen / Holztafel)',
       explanation:
         'Veraltete Zählertafel mit Diazed-Schraubsicherungen/Ferraris-Zähler ohne SLS, Typ-1+2-ÜSS und APZ erkannt. Kompletttausch nach VDE-AR-N 4100 zwingend vor Montage einplanen (Orientierungsspanne auf Basis VZ RLP 2026: Median 2.966 € aus 34 ausgewiesenen von 160 WP-Angeboten; pro Betrieb konfigurierbar).',
       costMinEur: 2500,
@@ -361,9 +361,9 @@ export async function buildEuroRiskRadar(params: {
       code: 'ASBESTOS_SUSPECT',
       level: 'high',
       category: 'asbestos_roof',
-      title: 'Asbestverdacht Wellfaserzementdach — Montageverbot vor Freigabe',
+      title: 'Asbestverdacht Wellfaserzementdach: Montageverbot vor Freigabe',
       explanation:
-        'Verwitterte Wellfaserzementplatten (Eternit-Verdacht vor 1993) erkannt. Nach GefStoffV / TRGS 519 gilt Überdeckungs- und Bohrverbot — Laborprobe und zertifizierte Dachsanierung vor PV-Montage zwingend (DACH-Richtwert, stark dachflächenabhängig).',
+        'Verwitterte Wellfaserzementplatten (Eternit-Verdacht vor 1993) erkannt. Nach GefStoffV / TRGS 519 gilt Überdeckungs- und Bohrverbot: Laborprobe und zertifizierte Dachsanierung vor PV-Montage zwingend (DACH-Richtwert, stark dachflächenabhängig).',
       costMinEur: 2400,
       costMaxEur: 6500,
       costBasis: 'dach-guideline',
@@ -389,7 +389,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'SCAFFOLDING_COMPLEX',
       level: 'high',
       category: 'scaffolding',
-      title: 'Standardgerüst blockiert (Wintergarten / Hindernis) — Sondergerüst nötig',
+      title: 'Standardgerüst blockiert (Wintergarten / Hindernis): Sondergerüst nötig',
       explanation:
         'Kein regulärer Gerüstaufbau an der Traufseite möglich (z. B. Glas-Wintergarten direkt unter der Traufe). Überbrückungs-/Sondergerüst vorab einkalkulieren (DACH-Richtwert, betriebsabhängig konfigurierbar).',
       costMinEur: 1200,
@@ -428,9 +428,9 @@ export async function buildEuroRiskRadar(params: {
       code: 'MISSING_ELECTRICAL_EVIDENCE',
       level: 'high',
       category: 'missing_hak',
-      title: 'Pflichtbeleg Hausanschlusskasten (HAK) fehlt — Zweitanfahrt vermeiden',
+      title: 'Pflichtbeleg Hausanschlusskasten (HAK) fehlt: Zweitanfahrt vermeiden',
       explanation:
-        'Kein Foto vom Hausanschlusskasten vorhanden. Ohne HAK-Absicherung droht Rückfrage im Innendienst oder Zweitanfahrt — direkt per 1-Klick-SMS beim Kunden anfordern (Plombe nicht öffnen; Anfahrtskosten als DACH-Richtwert).',
+        'Kein Foto vom Hausanschlusskasten vorhanden. Ohne HAK-Absicherung droht Rückfrage im Innendienst oder Zweitanfahrt. Direkt per SMS beim Kunden anfordern (Plombe nicht öffnen; Anfahrtskosten als DACH-Richtwert).',
       costMinEur: 220,
       costMaxEur: 350,
       costBasis: 'dach-guideline',
@@ -453,15 +453,29 @@ export async function buildEuroRiskRadar(params: {
     blurryPhotos.length > 0 ||
     (qualityCheckItem?.status === 'needs_human' && qualityCheckItem.evidence.length > 0)
   ) {
-    const names = blurryPhotos.map((b) => b.fileName).join(', ') || 'Begehungsfoto';
+    const allDark =
+      blurryPhotos.length > 0 &&
+      blurryPhotos.every(
+        (b) => b.qualityIssues.includes('too_dark') && !b.qualityIssues.includes('blurry'),
+      );
+    const allBlur =
+      blurryPhotos.length > 0 &&
+      blurryPhotos.every(
+        (b) => b.qualityIssues.includes('blurry') && !b.qualityIssues.includes('too_dark'),
+      );
+    const qualityTitle = allDark
+      ? 'Foto zu dunkel: Neuaufnahme nötig'
+      : allBlur
+        ? 'Foto unscharf: Neuaufnahme nötig'
+        : 'Foto nicht lesbar: Neuaufnahme nötig';
     pending.push({
       id: 'risk-blurry-photo',
       code: 'POOR_PHOTO_QUALITY_BLURRY',
       level: 'high',
       category: 'photo_quality',
-      title: `Foto-Qualität unzureichend (${names}) — keine Werte geraten`,
+      title: qualityTitle,
       explanation:
-        'Stark verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Betroffene Felder auf needs_human/missing gesetzt; Neuaufnahme anfordern (DACH-Richtwert für Nachbearbeitung/Zweitanfahrt).',
+        'Verwackelte oder zu dunkle Aufnahme verhindert sicheres Ablesen von Zählernummer, SLS und Sicherungen. Es wurden keine Werte geraten; bitte Foto neu aufnehmen (DACH-Richtwert für Nacharbeit oder Zweitanfahrt).',
       costMinEur: 180,
       costMaxEur: 320,
       costBasis: 'dach-guideline',
@@ -509,9 +523,9 @@ export async function buildEuroRiskRadar(params: {
       code: 'WP_NOISE_NEIGHBOR_CLOSE',
       level: 'high',
       category: 'heat_pump',
-      title: 'Wärmepumpe < 5 m zum Nachbarn — TA-Lärm-Nachtwert & Schutzbereich prüfen',
+      title: 'Wärmepumpe < 5 m zum Nachbarn: TA-Lärm-Nachtwert & Schutzbereich prüfen',
       explanation:
-        'Geringer Grenzabstand (< 5 m) zum Nachbargebäude erfordert Schallleistungs-Nachweis nach TA Lärm (35–40 dB(A) nachts) und Prüfung der R290-Schutzabstände (DACH-Richtwert für Schallschutzhaube/Standortanpassung).',
+        'Geringer Grenzabstand (< 5 m) zum Nachbargebäude erfordert Schallleistungsnachweis nach TA Lärm (35 bis 40 dB(A) nachts) und Prüfung der R290-Schutzabstände (DACH-Richtwert für Schallschutzhaube/Standortanpassung).',
       costMinEur: 600,
       costMaxEur: 1600,
       costBasis: 'dach-guideline',
@@ -535,7 +549,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'HIGH_MOUNTING_EFFORT_BEAVER_TAIL',
       level: 'medium',
       category: 'roof_mounting',
-      title: 'Biberschwanz-Eindeckung — erhöhter Montageaufwand & Blechformziegel',
+      title: 'Biberschwanzeindeckung: erhöhter Montageaufwand & Blechformziegel',
       explanation:
         'Biberschwanz-Doppeldeckung erkannt: höherer Montageaufwand und Bruchrisiko; Blechformziegel unter den Dachhaken einplanen (DACH-Richtwert, betriebsabhängig konfigurierbar).',
       costMinEur: 900,
@@ -564,7 +578,7 @@ export async function buildEuroRiskRadar(params: {
         transcriptConflicts.length === 1
           ? `Widersprüchliche Aussage im Gespräch (${transcriptConflicts[0].label})`
           : `${transcriptConflicts.length} widersprüchliche Aussagen im Gespräch klären`,
-      explanation: `Im Gespräch widersprechen sich Angaben bei: ${labels}. Beide Originalzitate sind hinterlegt — vor verbindlichem Angebot schriftlich mit dem Kunden abstimmen.`,
+      explanation: `Im Gespräch widersprechen sich Angaben bei: ${labels}. Beide Originalzitate sind hinterlegt. Vor verbindlichem Angebot schriftlich mit dem Kunden abstimmen.`,
       costMinEur: 800,
       costMaxEur: 2400,
       costBasis: 'dach-guideline',
@@ -609,7 +623,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'CONFLICT_SOLAR_THERMAL_EVIDENCE',
       level: 'high',
       category: 'solar_thermal',
-      title: 'Widerspruch Solarthermie — Kollektoren auf Dachfoto trotz Verneinung',
+      title: 'Widerspruch Solarthermie: Kollektoren auf Dachfoto trotz Verneinung',
       explanation:
         'Auf dem Dachfoto sind Solarthermie-Kollektoren sichtbar, obwohl im Gespräch keine Solarthermie angegeben wurde. Rückbau oder hydraulische Einbindung sowie reduzierte PV-Dachfläche vor Angebot klären.',
       costMinEur: 1500,
@@ -637,7 +651,7 @@ export async function buildEuroRiskRadar(params: {
       level: 'high',
       category: 'inconsistency',
       title: `Widerspruch Foto ↔ Gespräch (${labels})`,
-      explanation: `Foto-Befund und Gesprächsangabe widersprechen sich bei: ${labels}. Beide Originalquellen prüfen und verbindlichen Wert festlegen.`,
+      explanation: `Fotobefund und Gesprächsangabe widersprechen sich bei: ${labels}. Beide Originalquellen prüfen und verbindlichen Wert festlegen.`,
       costMinEur: 800,
       costMaxEur: 2200,
       costBasis: 'dach-guideline',
@@ -688,7 +702,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'HERITAGE_PROTECTION_PERMIT',
       level: 'high',
       category: 'heritage_protection',
-      title: 'Denkmalschutz / Ensembleschutz — Genehmigung & Modulauflagen prüfen',
+      title: 'Denkmalschutz / Ensembleschutz: Genehmigung & Modulauflagen prüfen',
       explanation:
         'Hinweis auf Einzel- oder Ensembleschutz (Denkmalschutz). Vor Montage ist eine denkmalrechtliche Genehmigung einzuholen; Auflagen zu Optik/Vollblack-Modulen und längere Lieferfristen einkalkulieren.',
       costMinEur: 800,
@@ -728,7 +742,7 @@ export async function buildEuroRiskRadar(params: {
       category: 'narrow_access',
       title: `Enger Einbringweg für Wärmepumpen-Innengerät (${dimHint || '< 70 cm'})`,
       explanation:
-        'Durchgangsbreite unter 70 cm oder lichte Höhe unter 185 cm auf dem Weg zum Aufstellraum. Standard-Innengerät/Speicher passt nicht unzerlegt — schmaleres Modell, Demontage oder Sondertransport einplanen.',
+        'Durchgangsbreite unter 70 cm oder lichte Höhe unter 185 cm auf dem Weg zum Aufstellraum. Standard-Innengerät oder Speicher passt nicht unzerlegt: schmaleres Modell, Demontage oder Sondertransport einplanen.',
       costMinEur: 600,
       costMaxEur: 1800,
       costBasis: 'dach-guideline',
@@ -766,7 +780,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'SEALED_HAK_UNREADABLE',
       level: 'medium',
       category: 'sealed_hak',
-      title: 'Verplombter Hausanschlusskasten ohne Leistungsangabe — beim VNB klären',
+      title: 'Verplombter Hausanschlusskasten ohne Leistungsangabe: beim Netzbetreiber klären',
       explanation:
         'Der Hausanschlusskasten (HAK) ist ordnungsgemäß verplombt und trägt kein äußeres Typenschild (Plombe darf nicht geöffnet werden). Absicherung (35 A vs. 63 A) beim Netzbetreiber oder aus Netzanschlussunterlagen prüfen.',
       costMinEur: 0,
@@ -846,7 +860,7 @@ export async function buildEuroRiskRadar(params: {
       code: 'STANDARD_MOUNTING_AND_MODERN_ELECTRICS',
       level: 'low',
       category: 'baseline_ok',
-      title: 'Standard-Montage & VDE-konformer Zählerschrank bestätigt (keine Zusatzkosten-Fallen)',
+      title: 'Standardmontage & VDE-konformer Zählerschrank bestätigt (keine Zusatzkostenrisiken)',
       explanation:
         'Standard-Dacheindeckung, moderner Zählerschrank mit SLS/ÜSS ohne Tauschbedarf, dokumentierter HAK und ausreichender Wärmepumpen-Grenzabstand.',
       costMinEur: 0,

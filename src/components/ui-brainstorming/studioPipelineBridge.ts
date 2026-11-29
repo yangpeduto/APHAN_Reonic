@@ -1,3 +1,4 @@
+import { withConversationQuestions } from './conversationQuestions.ts';
 import tc03Snapshot from '../../../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
 import tc04Snapshot from '../../../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
 import { mergeProposals, type Answer } from '../../domain.ts';
@@ -6,6 +7,7 @@ import {
   fetchTestCasesViaServer,
   filesToInputPhotos,
   mapPipelineResultToStudioView,
+  rememberAnalyzedVisitId,
   type ServerTestCaseSummary,
   type StudioChecklistItem,
   type StudioZoneId,
@@ -16,13 +18,26 @@ import type {
   ReonicItemType,
   SiteVisitPipelineResult,
 } from '../../pipeline/types.ts';
-import type {
-  BrainstormChecklistItem,
-  BrainstormEvidence,
-  BrainstormRisk,
-  VisitScopeTag,
-  ZoneId,
+import {
+  INITIAL_ITEMS,
+  type BrainstormChecklistItem,
+  type BrainstormEvidence,
+  type BrainstormRisk,
+  type VisitScopeTag,
+  type ZoneId,
 } from './brainstormingData.ts';
+import { UI_TO_SCHEMA_ID_ALIASES } from './checklistSyncMerge.ts';
+import {
+  derivePhotoItemValueFromEvaluation,
+  formatVideoClock,
+  formatVideoTimestampLabel,
+} from './photoVideoHelpers.ts';
+import {
+  isRawImageFilename,
+  sanitizeUiPipelineNote,
+  sanitizeUiRiskExplanation,
+  sanitizeUiRiskTitle,
+} from './visitCaseHelpers.ts';
 import { OFFLINE_SNAPSHOT_LABEL_PREFIX } from './visitStateStore.ts';
 
 export type ConnectedCasePreset = {
@@ -40,16 +55,10 @@ export const CONNECTED_CASE_PRESETS: ConnectedCasePreset[] = [
     hasOfflineSnapshot: true,
   },
   {
-    id: 'TC-04-hot-water-conflict',
-    shortLabel: 'TC-04 Konflikt',
-    title: 'TC-04 · Warmwasser-Widerspruch (Foto vs. Gespräch)',
-    hasOfflineSnapshot: true,
-  },
-  {
-    id: 'TC-03-old-meter-cabinet',
-    shortLabel: 'TC-03 Zähler',
-    title: 'TC-03 · Alter Zählerschrank & Risiko-Radar',
-    hasOfflineSnapshot: true,
+    id: 'TC-01-happy-path',
+    shortLabel: 'TC-01 Komplett',
+    title: 'TC-01 · Vollständige Begehung',
+    hasOfflineSnapshot: false,
   },
   {
     id: 'TC-02-asbestos-roof',
@@ -58,15 +67,45 @@ export const CONNECTED_CASE_PRESETS: ConnectedCasePreset[] = [
     hasOfflineSnapshot: false,
   },
   {
+    id: 'TC-03-old-meter-cabinet',
+    shortLabel: 'TC-03 Zähler',
+    title: 'TC-03 · Alter Zählerschrank & Risiko-Radar',
+    hasOfflineSnapshot: true,
+  },
+  {
+    id: 'TC-04-hot-water-conflict',
+    shortLabel: 'TC-04 Konflikt',
+    title: 'TC-04 · Warmwasser-Widerspruch (Foto vs. Gespräch)',
+    hasOfflineSnapshot: true,
+  },
+  {
     id: 'TC-05-gaps-and-blurry',
     shortLabel: 'TC-05 Lücken',
     title: 'TC-05 · Fehlende Pflichtfotos & Unschärfe',
     hasOfflineSnapshot: false,
   },
   {
-    id: 'TC-01-happy-path',
-    shortLabel: 'TC-01 Komplett',
-    title: 'TC-01 · Vollständige Begehung',
+    id: 'TC-06-transcript-contradictions',
+    shortLabel: 'TC-06 Gespräch',
+    title: 'TC-06 · Widersprüche im Gespräch',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-07-photo-contradictions',
+    shortLabel: 'TC-07 Fotos',
+    title: 'TC-07 · Widersprüche zwischen Fotos',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-08-cross-field-and-narrow-access',
+    shortLabel: 'TC-08 Durchgang',
+    title: 'TC-08 · Solarthermie & enger Kellerzugang',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    shortLabel: 'TC-09 Dunkel/HAK',
+    title: 'TC-09 · Dunkler Keller & verplombter HAK',
     hasOfflineSnapshot: false,
   },
 ];
@@ -75,6 +114,19 @@ const SNAPSHOT_BY_CASE_ID: Record<string, SiteVisitPipelineResult> = {
   'TC-03-old-meter-cabinet': tc03Snapshot as unknown as SiteVisitPipelineResult,
   'TC-04-hot-water-conflict': tc04Snapshot as unknown as SiteVisitPipelineResult,
 };
+
+export function buildInitialDemoItems(): BrainstormChecklistItem[] {
+  return withConversationQuestions([
+    INITIAL_ITEMS.find((i) => i.id === 'heat-distribution')!,
+    INITIAL_ITEMS.find((i) => i.id === 'nameplate')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hot-water')!,
+    INITIAL_ITEMS.find((i) => i.id === 'outdoor-location')!,
+    INITIAL_ITEMS.find((i) => i.id === 'meter-cabinet')!,
+    INITIAL_ITEMS.find((i) => i.id === 'hak-photo')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-main')!,
+    INITIAL_ITEMS.find((i) => i.id === 'roof-garage')!,
+  ]);
+}
 
 function shortCaseCode(caseId: string): string {
   const match = caseId.match(/^(TC-\d+)/i);
@@ -281,17 +333,6 @@ export type MappedUiPipelineState = {
   isSnapshot: boolean;
 };
 
-const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
-  'hot-water': ['hot-water', 'hot_water_supply'],
-  'hak-photo': ['hak-photo', 'photo_house_connection_box'],
-  'meter-cabinet': ['meter-cabinet', 'meter_cabinet_replacement', 'photo_meter_cabinet'],
-  'outdoor-location': ['outdoor-location', 'photos_hp_location', 'hp_outdoor_location'],
-  'heat-distribution': ['heat-distribution', 'heating_distribution'],
-  nameplate: ['nameplate', 'photos_heating_system', 'current_heating_system'],
-  'roof-main': ['roof-main', 'roof_tile_type', 'photo_roof_overview'],
-  'roof-garage': ['roof-garage', 'roof_asbestos_check'],
-};
-
 function findPreservedHumanEdit(
   pipelineId: string,
   currentItems: readonly BrainstormChecklistItem[],
@@ -478,12 +519,14 @@ export function adaptPipelineResultForUi(
     testCaseId?: string;
     localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
+    videoFrameSeconds?: Record<string, number>;
     currentItems?: BrainstormChecklistItem[];
     sourceLabel?: string;
     isSnapshot?: boolean;
   },
 ): MappedUiPipelineState {
   const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
+  const rawEvById = new Map(result.evidence.map((ev) => [ev.id, ev]));
   const currentList = options?.currentItems ?? [];
   const existingStudioItems = buildExistingStudioItemsForBridge(currentList, rawById);
 
@@ -531,10 +574,19 @@ export function adaptPipelineResultForUi(
     if (emittedIds.has(it.id)) continue;
     emittedIds.add(it.id);
 
+    const shouldResolvePhotoValue =
+      (itemType === 'Image' || (it.value.length > 0 && it.value.every(isRawImageFilename))) &&
+      (it.status === 'filled' || it.status === 'needs_human');
+    const resolvedPhotoValue = shouldResolvePhotoValue
+      ? derivePhotoItemValueFromEvaluation(rawItem, it.value, result)
+      : null;
+
     const shortValue =
       itemType === 'Signature' && it.status !== 'filled'
         ? 'Unterschrift manuell erforderlich'
-        : it.shortValue;
+        : resolvedPhotoValue
+          ? resolvedPhotoValue.shortValue
+          : it.shortValue;
 
     items.push({
       id: it.id,
@@ -543,7 +595,7 @@ export function adaptPipelineResultForUi(
       itemType,
       label: it.label,
       shortValue,
-      value: it.value,
+      value: resolvedPhotoValue ? resolvedPhotoValue.value : it.value,
       status: it.status,
       evidenceIds: it.evidenceIds,
       photoProposal: it.photoProposal,
@@ -551,7 +603,7 @@ export function adaptPipelineResultForUi(
       ...(it.conflictKind ? { conflictKind: it.conflictKind } : {}),
       ...(it.conflictOptions ? { conflictOptions: it.conflictOptions } : {}),
       ...(it.conflictingProposal ? { conflictingProposal: it.conflictingProposal } : {}),
-      note: it.note,
+      note: sanitizeUiPipelineNote(it.note),
       humanEdited: it.humanEdited,
       required: it.required,
     });
@@ -572,44 +624,58 @@ export function adaptPipelineResultForUi(
 
   const evidenceMap: Record<string, BrainstormEvidence> = {};
   for (const [key, ev] of Object.entries(studio.evidenceMap)) {
+    const rawEv = rawEvById.get(ev.id);
+    const videoSeconds =
+      ev.type === 'photo'
+        ? ((ev.photoId ? options?.videoFrameSeconds?.[ev.photoId] : undefined) ??
+          (rawEv?.file ? options?.videoFrameSeconds?.[rawEv.file] : undefined))
+        : undefined;
+    const hasVideoTimestamp = typeof videoSeconds === 'number' && Number.isFinite(videoSeconds);
+
     evidenceMap[key] = {
       id: ev.id,
       type: ev.type,
       title: ev.title,
-      slotLabel: ev.slotLabel,
+      slotLabel: hasVideoTimestamp ? formatVideoTimestampLabel(videoSeconds) : ev.slotLabel,
       customImageUrl: ev.customImageUrl,
       illustrationKind: ev.illustrationKind,
       box_2d: ev.box_2d,
       boxLabel: ev.boxLabel,
       boxTone: ev.boxTone,
-      timestamp: ev.timestamp,
+      timestamp: hasVideoTimestamp ? formatVideoClock(videoSeconds) : ev.timestamp,
       speaker: ev.speaker,
       excerpt: ev.excerpt,
       highlightPhrase: ev.highlightPhrase,
     };
   }
 
-  const risks: BrainstormRisk[] = studio.risks.map((r) => ({
-    id: r.id,
-    relatedItemId: r.relatedItemId,
-    severity: r.severity,
-    title: r.title,
-    explanation: r.explanation,
-    costMinEur: r.costMinEur,
-    costMaxEur: r.costMaxEur,
-    normCode: r.normCode,
-    normSnippet: r.normSnippet,
-    normUrl: r.normUrl,
-    normSource: r.normSource,
-  }));
+  const infoRiskIds = new Set(
+    (result.risks ?? [])
+      .filter((f) => f.category === 'baseline_ok' || f.costBasis === 'baseline')
+      .map((f) => f.id),
+  );
+  const risks: BrainstormRisk[] = studio.risks
+    .filter((r) => !infoRiskIds.has(r.id))
+    .map((r) => ({
+      id: r.id,
+      relatedItemId: r.relatedItemId,
+      severity: r.severity,
+      title: sanitizeUiRiskTitle(r.title),
+      explanation: sanitizeUiRiskExplanation(r.explanation),
+      costMinEur: r.costMinEur,
+      costMaxEur: r.costMaxEur,
+      normCode: r.normCode,
+      normSnippet: r.normSnippet,
+      normUrl: r.normUrl,
+      normSource: r.normSource,
+    }));
 
   return {
-    items,
+    items: withConversationQuestions(items),
     evidenceMap,
     risks,
     sourceLabel:
-      options?.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Demo · Regel-Fallback'),
+      options?.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Demo (ohne KI)'),
     mode: result.mode,
     isSnapshot: Boolean(options?.isSnapshot),
   };
@@ -687,6 +753,7 @@ export async function analyzeUploadedPayloadsForUi(params: {
   photos: InputPhoto[];
   localUrlsByPhotoId?: Record<string, string>;
   localUrlsByFileName: Record<string, string>;
+  videoFrameSeconds?: Record<string, number>;
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
   testCaseId?: string;
@@ -711,12 +778,20 @@ export async function analyzeUploadedPayloadsForUi(params: {
     throw new Error(body.error || `HTTP ${res.status}`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
+  const honestSourceLabel =
+    result.mode === 'live-gemini'
+      ? (params.sourceLabel ?? 'Live · Gemini')
+      : params.sourceLabel && !params.sourceLabel.startsWith('Demo')
+        ? `Demo (ohne KI) · ${params.sourceLabel}`
+        : (params.sourceLabel ?? 'Demo (ohne KI)');
   return adaptPipelineResultForUi(result, {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
     localPhotoUrlsByPhotoId: params.localUrlsByPhotoId,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
+    videoFrameSeconds: params.videoFrameSeconds,
     currentItems: params.currentItems,
-    sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
+    sourceLabel: honestSourceLabel,
     isSnapshot: false,
   });
 }

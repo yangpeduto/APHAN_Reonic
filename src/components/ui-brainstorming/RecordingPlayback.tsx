@@ -532,7 +532,7 @@ export function QuoteAudioControl({
         disabled={player.isLoading && isQuoteActive}
         aria-label={
           isQuotePlaying
-            ? 'Zitat-Wiedergabe pausieren'
+            ? 'Zitatwiedergabe pausieren'
             : `Stelle ab ${formatDurationMmSs(status.startPlaybackTimelineSec)} abspielen`
         }
         onClick={() => void player.toggleEvidencePlayback(evidence)}

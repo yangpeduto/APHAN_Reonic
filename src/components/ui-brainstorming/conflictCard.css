@@ -1,0 +1,94 @@
+/* Conflict card: two equal, separately confirmable sources. Monochrome per UI-RULES.md. */
+
+.ap-conflict-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin-top: 16px;
+}
+
+.ap-conflict-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 16px 16px 14px;
+  border-radius: 20px;
+  background: var(--ap-stone-elevated);
+  color: var(--ap-ink);
+  text-align: left;
+}
+
+.ap-conflict-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.ap-conflict-source svg {
+  flex-shrink: 0;
+}
+
+.ap-conflict-value {
+  display: block;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.ap-conflict-detail {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.ap-conflict-action {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ap-cta);
+  color: var(--ap-cta-fg);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-conflict-action:active {
+  transform: scale(0.97);
+}
+
+/* Light mono: the detail card is grey, so the choices sit on white. */
+.ap-app.ap-mono-light .ap-conflict-choice {
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.ap-app[data-device='handy'] .ap-conflict-choices {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 14px;
+}

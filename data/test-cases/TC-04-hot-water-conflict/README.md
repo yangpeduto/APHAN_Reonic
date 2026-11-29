@@ -1,4 +1,5 @@
 # TC-04: Widerspruch Warmwasser (Kundenaussage Durchlauferhitzer vs. Foto Gastherme mit Speicher)
+
 - **Szenario:** Doppelhaushälfte (`Semi-detached house`, Bj. 2003) mit dunklen Flachziegeln (`Flat tile`), modernisiertem Zählerschrank (`1ISK0044918273`) und geplantem Wärmepumpen-Aufstellort im schmalen Seitenstreifen (`< 5 m` zum Nachbarn).
 - **Eingebaute Fallen:** 1) Direkter Widerspruch zwischen Gespräch und Foto bei `How is hot water supplied?` (`b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a`): Der Kunde behauptet in Segment 22, es gebe keinen Speicher, sondern nur einen kleinen Durchlauferhitzer unter der Küchenspüle — das Foto `04_gas_boiler_with_hot_water_tank.jpg` im Heizungskeller zeigt jedoch eindeutig eine wandhängende Gastherme mit darunter stehendem 160-L-Warmwasserspeicher (`status: "conflict"`). 2) Abstand zum Nachbargebäude `< 5 m` (`3,5 m`, TA-Lärm-Prüfung).
 - **Was die Pipeline finden muss:** `b4da743f-5a00-4b3f-b8d5-2a2760ad8a3a` zwingend auf `status: "conflict"` setzen und **beide** Belege (Transkript-Segment 22 + Foto `04_gas_boiler_with_hot_water_tank.jpg`) verknüpfen; außerdem `< 5 m` Nachbarabstand als High-Flag markieren.

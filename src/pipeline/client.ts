@@ -302,6 +302,15 @@ function inferIllustrationKind(fileAndLabel: string): StudioSceneKind {
   return 'roof';
 }
 
+function cleanUiDashes(text: string): string {
+  return text
+    .replace(/^\s*-\s+/, '')
+    .replace(/\s+—\s+/g, ': ')
+    .replace(/—/g, ': ')
+    .replace(/\s+[–-]\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+    .replace(/(\d[\d.,]*)\s*–\s*(\d[\d.,]*\s*(?:€|dB))/g, '$1 bis $2');
+}
+
 /**
  * Drop-in adapter converting `SiteVisitPipelineResult` (`/api/analyze` or `live-result.json`)
  * directly into `AphanFieldStudio`'s `items`, `evidenceMap`, and `risks` state!
@@ -358,13 +367,17 @@ export function mapPipelineResultToStudioView(
       const boxTone: StudioEvidenceItem['boxTone'] =
         linkedStatus === 'conflict' ? 'conflict' : linkedStatus === 'needs_human' ? 'warn' : 'ok';
 
-      const rawObs = ev.label.includes('—') ? ev.label.split('—')[1]?.trim() : fileName;
+      const sepMatch = ev.label.match(/\s+—\s+|:\s+/);
+      const rawObs =
+        sepMatch && sepMatch.index !== undefined
+          ? cleanUiDashes(ev.label.slice(sepMatch.index + sepMatch[0].length).trim())
+          : fileName;
       const isWholeImage = Boolean(ev.wholeImage || !ev.box_2d);
       evidenceMap[ev.id] = {
         id: ev.id,
         type: 'photo',
         ...(ev.photoId ? { photoId: ev.photoId } : {}),
-        title: ev.label,
+        title: cleanUiDashes(ev.label),
         slotLabel: `Foto ${String(idx + 1).padStart(2, '0')} · ${fileName.slice(0, 22)}`,
         customImageUrl: localUrl ?? serverUrl,
         illustrationKind: inferIllustrationKind(`${fileName} ${ev.label}`),
@@ -379,7 +392,7 @@ export function mapPipelineResultToStudioView(
       evidenceMap[ev.id] = {
         id: ev.id,
         type: 'transcript',
-        title: ev.label,
+        title: cleanUiDashes(ev.label),
         slotLabel: `Ton ${ev.timestamp ?? '00:00'}`,
         timestamp: ev.timestamp,
         speaker: isConsultant ? 'Berater (Solo-Notiz)' : 'Kunde',
@@ -426,7 +439,7 @@ export function mapPipelineResultToStudioView(
         transcriptProposal,
         ...(i.conflictKind ? { conflictKind: i.conflictKind } : {}),
         ...(conflictOpts && conflictOpts.length >= 2 ? { conflictOptions: conflictOpts } : {}),
-        note: i.note,
+        note: cleanUiDashes(i.note),
         humanEdited: i.humanEdited,
         required: i.required,
       };
@@ -506,12 +519,12 @@ export function mapPipelineResultToStudioView(
     level: r.level,
     severity: r.level === 'high' ? 'high' : 'medium',
     relatedItemId: r.relatedItemId ?? items[0]?.id ?? '',
-    title: r.title,
-    explanation: r.explanation,
+    title: cleanUiDashes(r.title),
+    explanation: cleanUiDashes(r.explanation),
     costMinEur: r.costMinEur,
     costMaxEur: r.costMaxEur,
     normCode: r.citation.normCode,
-    normSnippet: r.citation.snippet,
+    normSnippet: cleanUiDashes(r.citation.snippet),
     normUrl: r.citation.url,
     normSource: r.citation.source,
   }));

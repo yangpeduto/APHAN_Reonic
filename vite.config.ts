@@ -35,6 +35,7 @@ function isPortListening(port: number, host = '127.0.0.1'): Promise<boolean> {
   });
 }
 
+/** API port, same variable the server reads (`server/index.ts`). Lets a second checkout run its own pair. */
 const API_PORT = Number(process.env.API_PORT || 8787);
 let spawnedApiLaunchSecret: string | null = null;
 

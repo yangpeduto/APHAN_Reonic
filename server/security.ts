@@ -174,7 +174,11 @@ export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/customer-request/upload': { perSession: 6, global: 80, windowMs: 10 * 60_000 },
   '/api/voice-note': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/voice-live-turn': { perSession: 120, global: 360, windowMs: 10 * 60_000 },
+  // ~3 pieces per second while someone speaks (live speech-to-text during speech)
+  '/api/voice-stt-stream': { perSession: 4000, global: 12_000, windowMs: 10 * 60_000 },
   '/api/voice-live-turn-batch': { perSession: 60, global: 180, windowMs: 10 * 60_000 },
+  // Background re-check of the whole conversation: one call every ~45 s while recording.
+  '/api/voice-review': { perSession: 40, global: 120, windowMs: 10 * 60_000 },
   '/api/live-frame': { perSession: 300, global: 900, windowMs: 10 * 60_000 }, // one still every ~2.5 s while the live check runs
   '/api/video-ingest': { perSession: 10, global: 30, windowMs: 10 * 60_000 },
   '/api/voice-warning': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
@@ -646,6 +650,14 @@ function shortString(v: unknown, max: number, name: string): string | undefined 
   return v;
 }
 
+/** Shortens over-long context text at a word boundary instead of rejecting the request. */
+function clampText(v: string, max: number): string {
+  if (v.length <= max) return v;
+  const cut = v.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function requiredString(v: unknown, max: number, name: string): string {
   if (typeof v !== 'string' || !v.trim()) {
     throw new InputError(`${name} ist erforderlich.`);
@@ -946,12 +958,22 @@ function parseOptionalActiveQuestion(
   return { itemId, label: label || question, question };
 }
 
+function parseOptionalRecordingMode(
+  raw: unknown,
+): 'solo_notes' | 'conversation' | 'two_party' | undefined {
+  const mode = shortString(raw, 24, 'recordingMode');
+  return mode === 'solo_notes' || mode === 'conversation' || mode === 'two_party'
+    ? mode
+    : undefined;
+}
+
 export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   visitId: string;
   audioBase64?: string;
   mimeType?: string;
   segmentText?: string;
   startSeconds: number;
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
   checklistItems: {
     id: string;
     label: string;
@@ -962,9 +984,14 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     requiresPhoto?: boolean;
     photoProposal?: string;
     humanEdited?: boolean;
+    pendingAudioEvidenceAtSeconds?: number;
   }[];
   recentSegments: { timestamp: string; speaker: string; text: string }[];
   activeQuestion?: { itemId: string; label: string; question: string };
+  /** Two-phase NDJSON answer (deterministic early line, then the LLM-verified line). */
+  stream: boolean;
+  /** Optional: id of the speech-to-text stream opened during speech (`/api/voice-stt-stream`). */
+  sttStreamId?: string;
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
@@ -976,6 +1003,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   const segmentText = shortString(body.segmentText, LIMITS.maxSegmentChars, 'segmentText');
   const rawSec = Number(body.startSeconds ?? 0);
   const startSeconds = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0;
+  const recordingMode = parseOptionalRecordingMode(body.recordingMode);
 
   const rawItems = body.checklistItems ?? [];
   if (!Array.isArray(rawItems) || rawItems.length > 100) {
@@ -1006,6 +1034,11 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
       requiresPhoto: Boolean(r.requiresPhoto),
       photoProposal: shortString(r.photoProposal, 240, 'item.photoProposal'),
       humanEdited: Boolean(r.humanEdited),
+      ...(typeof r.pendingAudioEvidenceAtSeconds === 'number' &&
+      Number.isFinite(r.pendingAudioEvidenceAtSeconds) &&
+      r.pendingAudioEvidenceAtSeconds >= 0
+        ? { pendingAudioEvidenceAtSeconds: Math.min(r.pendingAudioEvidenceAtSeconds, 86_400) }
+        : {}),
     };
   });
 
@@ -1031,9 +1064,47 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     mimeType,
     segmentText,
     startSeconds,
+    recordingMode,
     checklistItems,
     recentSegments,
     activeQuestion,
+    stream: body.stream === true,
+    sttStreamId: parseOptionalStreamId(body.sttStreamId),
+  };
+}
+
+const STREAM_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+function parseOptionalStreamId(raw: unknown): string | undefined {
+  return typeof raw === 'string' && STREAM_ID_RE.test(raw) ? raw : undefined;
+}
+
+/** `POST /api/voice-stt-stream`: one PCM piece (16 kHz mono 16 bit) of an utterance, or a cancel. */
+export function validateVoiceSttStreamBody(body: Record<string, unknown>): {
+  streamId: string;
+  visitId: string;
+  seq: number;
+  pcm?: Buffer;
+  cancel: boolean;
+} {
+  const streamId = parseOptionalStreamId(body.streamId);
+  if (!streamId) throw new InputError('streamId fehlt oder ist ungültig.');
+  const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
+  const seq = Number(body.seq ?? 0);
+  if (!Number.isInteger(seq) || seq < 0 || seq > 200) throw new InputError('seq ungültig.');
+  const cancel = body.cancel === true;
+  // 2 s of 16 kHz PCM at most per piece.
+  const pcmBase64 = shortString(body.pcmBase64, 90_000, 'pcmBase64');
+  if (!cancel && !pcmBase64) throw new InputError('pcmBase64 fehlt.');
+  if (pcmBase64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(pcmBase64)) {
+    throw new InputError('pcmBase64 ist kein Base64.');
+  }
+  return {
+    streamId,
+    visitId,
+    seq,
+    pcm: pcmBase64 ? Buffer.from(pcmBase64, 'base64') : undefined,
+    cancel,
   };
 }
 
@@ -1046,12 +1117,14 @@ export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
     segmentText?: string;
     startSeconds: number;
   }[];
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
   checklistItems: ReturnType<typeof validateVoiceLiveTurnBody>['checklistItems'];
   recentSegments: ReturnType<typeof validateVoiceLiveTurnBody>['recentSegments'];
   activeQuestion?: { itemId: string; label: string; question: string };
 } {
   const base = validateVoiceLiveTurnBody({
     visitId: body.visitId,
+    recordingMode: body.recordingMode,
     checklistItems: body.checklistItems,
     recentSegments: body.recentSegments,
     activeQuestion: body.activeQuestion,
@@ -1097,6 +1170,7 @@ export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
   return {
     visitId: base.visitId,
     chunks,
+    recordingMode: base.recordingMode,
     checklistItems: base.checklistItems,
     recentSegments: base.recentSegments,
     activeQuestion: base.activeQuestion,
@@ -1158,3 +1232,82 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
 };
+
+/**
+ * `POST /api/voice-review`: the transcript so far and the checklist state. Oversized transcripts
+ * keep their newest segments (the review is about what was said recently); bad shapes are rejected.
+ */
+export function validateVoiceReviewBody(body: Record<string, unknown>): {
+  visitId: string;
+  segments: { startSeconds: number; speaker: string; text: string }[];
+  items: {
+    id: string;
+    label: string;
+    status: 'filled' | 'missing' | 'conflict' | 'needs_human';
+    value: string[];
+    source: 'voice' | 'photo' | 'human' | 'none';
+    humanEdited: boolean;
+    pendingValue?: string;
+  }[];
+} {
+  const visitId = requiredString(body.visitId, LIMITS.maxIdChars, 'visitId');
+  const rawSegments = body.segments ?? [];
+  // 400 segments are kept; a client may send a few more than that while it catches up.
+  if (!Array.isArray(rawSegments) || rawSegments.length > LIMITS.maxTranscriptSegments) {
+    throw new InputError('segments muss eine Liste mit max. 600 Einträgen sein.');
+  }
+  let chars = 0;
+  const segments = rawSegments
+    .map((seg) => {
+      if (!seg || typeof seg !== 'object') throw new InputError('Ungültiges Segment.');
+      const s = seg as Record<string, unknown>;
+      const text = shortString(s.text, LIMITS.maxSegmentChars, 'segment.text') ?? '';
+      const rawSec = Number(s.startSeconds ?? 0);
+      return {
+        startSeconds: Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0,
+        speaker: shortString(s.speaker, 40, 'segment.speaker') || 'Sprecher',
+        text,
+      };
+    })
+    .filter((s) => s.text.trim().length > 0)
+    .reverse()
+    .filter((s) => {
+      chars += s.text.length;
+      return chars <= 60_000;
+    })
+    .slice(0, 400)
+    .reverse();
+
+  const rawItems = body.items ?? [];
+  if (!Array.isArray(rawItems) || rawItems.length > 100) {
+    throw new InputError('items muss eine Liste mit max. 100 Einträgen sein.');
+  }
+  const validStatuses = new Set(['filled', 'missing', 'conflict', 'needs_human']);
+  const validSources = new Set(['voice', 'photo', 'human', 'none']);
+  const items = rawItems.map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new InputError('Ungültiges Checklisten-Item.');
+    const r = raw as Record<string, unknown>;
+    const statusRaw = String(r.status ?? 'missing');
+    const sourceRaw = String(r.source ?? 'none');
+    const humanEdited = r.humanEdited === true;
+    const pendingValue = shortString(r.pendingValue, 240, 'item.pendingValue');
+    return {
+      id: requiredString(r.id, LIMITS.maxIdChars, 'item.id'),
+      label: clampText(requiredString(r.label, 2000, 'item.label'), LIMITS.maxLabelChars),
+      status: (validStatuses.has(statusRaw) ? statusRaw : 'missing') as
+        'filled' | 'missing' | 'conflict' | 'needs_human',
+      value: Array.isArray(r.value)
+        ? r.value
+            .slice(0, 12)
+            .map((x) => String(x).slice(0, 240))
+            .filter(Boolean)
+        : [],
+      // Unknown sources are treated like a human edit: never touched.
+      source: (humanEdited ? 'human' : validSources.has(sourceRaw) ? sourceRaw : 'human') as
+        'voice' | 'photo' | 'human' | 'none',
+      humanEdited,
+      ...(pendingValue ? { pendingValue } : {}),
+    };
+  });
+  return { visitId, segments, items };
+}

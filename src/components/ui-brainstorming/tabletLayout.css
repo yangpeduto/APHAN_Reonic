@@ -1,0 +1,794 @@
+/* ==========================================================================
+   APHAN · Tablet & PC layout
+   `data-layout` is set by useDeviceLayout.ts from the real viewport and
+   orientation (or the preview orientation switch). Without `data-layout`
+   (phone) nothing in this file applies.
+
+   Rule: at most two surfaces at once, one of them clearly the main one.
+   Same building blocks and the same order as on the phone, only roomier.
+
+   landscape  left column: header, conversation card, zones, checklist (scrolls),
+              camera at the bottom. Right: one reading column with evidence
+              stage on top and the decision card below (scrolls).
+   portrait   one column like the phone; a tapped point opens as a large
+              sheet from the bottom.
+   ========================================================================== */
+
+/* ---------- Shell: one fixed surface, regions scroll inside ---------- */
+.ap-app[data-layout] {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ap-app[data-layout] .ap-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 24px calc(16px + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 24px;
+  align-items: stretch;
+  background: var(--ap-bg-dark);
+  color: var(--ap-fg-light);
+  box-sizing: border-box;
+}
+
+@media (min-width: 1441px) {
+  .ap-app[data-layout] .ap-container {
+    border-inline: 1px solid var(--ap-border-dark);
+  }
+}
+
+/* Preview frame: a tablet surface inside a larger window. The transform makes the
+   frame the containing block of the detail sheet, so it opens inside the tablet. */
+.ap-app[data-framed] {
+  overflow-y: auto;
+}
+
+.ap-app[data-framed] .ap-container {
+  flex: 0 1 820px;
+  min-height: 600px;
+  width: 1180px;
+  margin: 16px auto;
+  border-radius: 30px;
+  border: 1px solid var(--ap-border-dark);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+.ap-app[data-framed][data-orientation='portrait'] .ap-container {
+  flex: none;
+  width: 820px;
+  height: 1180px;
+  margin-bottom: 32px;
+}
+
+.ap-app.ap-mono-light[data-framed] .ap-container {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
+}
+
+/* ==========================================================================
+   Demo toolbar: simulator chrome, one flat row
+   ========================================================================== */
+
+.ap-app[data-layout] .ap-design-toolbar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  height: 52px;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+.ap-app[data-layout] .ap-toolbar-brand {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ap-app[data-layout] .ap-toolbar-badge {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ap-app[data-layout] .ap-toolbar-center,
+.ap-app[data-layout] .ap-toolbar-right {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ap-app[data-layout] .ap-toolbar-center {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.ap-app[data-layout] .ap-toolbar-right {
+  flex: none;
+  margin-left: auto;
+}
+
+.ap-app[data-layout] .ap-design-toolbar .ap-segmented button,
+.ap-app[data-layout] .ap-design-toolbar .ap-demo-menu summary,
+.ap-app[data-layout] .ap-design-toolbar .ap-toolbar-eval-btn {
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+/* Narrower surfaces: the self-explaining icons lose their words (kept for screen readers). */
+@media (max-width: 1279px) {
+  .ap-app[data-layout] .ap-toolbar-right .ap-segmented button span,
+  .ap-app[data-layout] .ap-orient-switch button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .ap-app[data-layout] .ap-toolbar-right .ap-segmented button,
+  .ap-app[data-layout] .ap-orient-switch button {
+    padding: 4px 10px;
+  }
+}
+
+@media (max-width: 899px) {
+  .ap-app[data-layout] .ap-toolbar-badge {
+    display: none;
+  }
+
+  .ap-app[data-layout] .ap-design-toolbar {
+    padding: 0 12px;
+    gap: 6px;
+  }
+}
+
+/* ==========================================================================
+   Hausbesuch
+   ========================================================================== */
+
+.ap-app[data-layout='landscape'][data-screen='visit'] .ap-container {
+  grid-template-columns: clamp(380px, 36%, 432px) minmax(0, 1fr);
+}
+
+/* The phone column becomes a plain column: no frame, its parts stack, the
+   checklist takes the remaining height. */
+.ap-app[data-layout][data-screen='visit'] .ap-left-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-visit-header {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0;
+}
+
+/* ---------- Header: back, customer name, finish ---------- */
+.ap-app[data-layout][data-screen='visit'] .ap-topbar {
+  flex: none;
+  min-height: 44px;
+  margin: 0;
+}
+
+.ap-app[data-layout] .ap-nav-back {
+  min-height: 44px;
+  font-size: 17px;
+}
+
+.ap-app[data-layout] .ap-status-pill {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 15px;
+}
+
+.ap-app[data-layout] .ap-status-pill:not(:has(span)),
+.ap-app[data-layout] .ap-status-pill.is-icon-only {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+/* Name in the navigation row, centered between back and finish: the checklist
+   keeps the height a separate title row would take. */
+.ap-app[data-layout][data-screen='visit'] .ap-visit-header {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-topbar {
+  margin-bottom: 14px;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-visit-title {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  max-width: calc(100% - 240px);
+  margin: 0;
+  pointer-events: none;
+}
+
+/* A Live or Offline pill next to the finish button leaves less room for the name. */
+.ap-app[data-layout='landscape'][data-screen='visit']
+  .ap-visit-header:has(.ap-topbar-right > .ap-status-pill + .ap-status-pill)
+  .ap-visit-title {
+  max-width: calc(100% - 352px);
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-visit-title h1 {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 44px;
+}
+
+/* ---------- Conversation card: exactly the phone card, never squeezed away ---------- */
+.ap-app[data-layout][data-screen='visit'] .ap-question-card {
+  flex: 0 1 auto;
+  min-height: 128px;
+  margin: 0 0 16px;
+  padding: 20px 22px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-app[data-layout] .ap-question-card .ap-eyebrow,
+.ap-app[data-layout] .ap-question-action-hint {
+  font-size: 14px;
+}
+
+.ap-app[data-layout] .ap-ask-again-hint {
+  font-size: 14.5px;
+}
+
+.ap-app[data-layout] .ap-answer-skip {
+  min-height: 44px;
+}
+
+.ap-app[data-layout] .ap-answer-again,
+.ap-app[data-layout] .ap-answer-ok {
+  min-height: 48px;
+  font-size: 15.5px;
+}
+
+.ap-app[data-layout] .ap-history-toggle {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.ap-app[data-layout] .ap-history-text {
+  font-size: 15px;
+}
+
+/* ---------- Zones ---------- */
+.ap-app[data-layout][data-screen='visit'] .ap-zones {
+  flex: none;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.ap-app[data-layout] .ap-zone-card {
+  min-height: 60px;
+  padding: 9px 12px 10px;
+  border-radius: 16px;
+  gap: 2px;
+}
+
+.ap-app[data-layout] .ap-zone-name {
+  font-size: 13.5px;
+}
+
+.ap-app[data-layout] .ap-zone-count {
+  font-size: 19px;
+}
+
+/* ---------- Checklist: fills the rest, scrolls inside ---------- */
+.ap-app[data-layout][data-screen='visit'] .ap-sheet {
+  flex: 1 1 0;
+  min-height: min(280px, 48%);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 16px 16px;
+  border-radius: 28px;
+  overflow: hidden;
+}
+
+.ap-app.ap-mono-light[data-layout][data-screen='visit'] .ap-sheet {
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-sheet > .ap-sheet-grabber {
+  display: none;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-sheet-head {
+  flex: none;
+  margin: 0 4px 8px;
+}
+
+.ap-app[data-layout] .ap-quiet-tabs button {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14.5px;
+}
+
+.ap-app[data-layout][data-screen='visit'] .ap-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 -8px;
+  padding: 0 8px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-app[data-layout] .ap-row {
+  flex-shrink: 0;
+  min-height: 72px;
+  padding: 12px 10px;
+  gap: 14px;
+}
+
+.ap-app[data-layout] .ap-row::after {
+  left: 52px;
+}
+
+.ap-app[data-layout] .ap-check {
+  width: 28px;
+  height: 28px;
+}
+
+.ap-app[data-layout] .ap-row-title {
+  font-size: 16.5px;
+}
+
+.ap-app[data-layout] .ap-row-sub {
+  font-size: 14.5px;
+}
+
+.ap-app[data-layout] .ap-thumb-wrap,
+.ap-app[data-layout] .ap-row-audio {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+}
+
+/* Camera: fixed at the bottom of the checklist, never over a row. */
+.ap-app[data-layout][data-screen='visit'] .ap-sticky-camera-bar {
+  position: static;
+  order: 3;
+  flex: none;
+  z-index: auto;
+  padding: 12px 0 0;
+  background: transparent;
+}
+
+.ap-app[data-layout] .ap-camera-cta {
+  min-height: 56px;
+  font-size: 17px;
+}
+
+/* ---------- Upright: one column like the phone, but the width is used ---------- */
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-container {
+  padding-inline: 24px;
+}
+
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-visit-title {
+  max-width: 50%;
+}
+
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-visit-title h1 {
+  font-size: 21px;
+}
+
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-topbar {
+  margin-bottom: 16px;
+}
+
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-question-card {
+  max-height: 38dvh;
+}
+
+.ap-app[data-layout='portrait'] .ap-zone-card {
+  padding: 11px 16px 12px;
+}
+
+.ap-app[data-layout='portrait'] .ap-zone-name {
+  font-size: 14px;
+}
+
+.ap-app[data-layout='portrait'][data-screen='visit'] .ap-sheet {
+  padding: 20px 20px 20px;
+}
+
+.ap-app[data-layout='portrait'] .ap-row {
+  min-height: 80px;
+  padding: 12px 12px;
+  gap: 16px;
+}
+
+.ap-app[data-layout='portrait'] .ap-row::after {
+  left: 56px;
+}
+
+.ap-app[data-layout='portrait'] .ap-row-title {
+  font-size: 17px;
+}
+
+.ap-app[data-layout='portrait'] .ap-row-sub {
+  font-size: 15px;
+}
+
+.ap-app[data-layout='portrait'] .ap-thumb-wrap,
+.ap-app[data-layout='portrait'] .ap-row-audio {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+}
+
+/* ==========================================================================
+   Detail: evidence stage on top, decision card below, one reading column
+   ========================================================================== */
+
+/* Across: always visible, the whole right side, scrolls inside. */
+.ap-app[data-layout='landscape'] .ap-right-pane {
+  position: relative;
+  top: auto;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-app[data-layout='landscape'] .ap-right-pane .ap-mobile-close-row,
+.ap-app[data-layout='landscape'] .ap-right-pane .ap-backdrop {
+  display: none;
+}
+
+.ap-app[data-layout] .ap-right-pane .ap-detail-panel {
+  width: 100%;
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+/* Upright (and PC windows too narrow for two columns): a large sheet from the
+   bottom, like the phone drawer. The list stays dimmed behind it. */
+.ap-app[data-layout='portrait'] .ap-right-pane {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane.open {
+  pointer-events: auto;
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane .ap-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane.open .ap-backdrop {
+  opacity: 1;
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane .ap-detail-panel {
+  position: relative;
+  z-index: 1;
+  max-width: none;
+  max-height: 80%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px max(28px, calc((100% - 680px) / 2)) calc(28px + env(safe-area-inset-bottom, 0px));
+  border-radius: 32px 32px 0 0;
+  background: var(--ap-bg-dark);
+  border-top: 1px solid var(--ap-border-dark);
+  box-shadow: 0 -24px 60px rgba(0, 0, 0, 0.35);
+  transform: translateY(104%);
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ap-app.ap-mono-light[data-layout='portrait'] .ap-right-pane .ap-detail-panel {
+  background: #f5f5f7;
+  border-top-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.12);
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane.open .ap-detail-panel {
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-app[data-layout='portrait'] .ap-right-pane .ap-detail-panel,
+  .ap-app[data-layout='portrait'] .ap-right-pane .ap-backdrop {
+    transition: none;
+  }
+}
+
+.ap-app[data-layout='portrait'] .ap-right-pane .ap-mobile-close-row {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 44px;
+  margin: 0 -12px -6px 0;
+  padding: 0;
+}
+
+.ap-app[data-layout='portrait'] .ap-mobile-close-row .ap-sheet-grabber {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  margin: 0;
+}
+
+.ap-app[data-layout='portrait'] .ap-icon-close {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+
+/* ---------- Evidence stage ---------- */
+/* Site photos are mostly 4:3. The stage keeps that ratio and caps its width so the
+   decision card below starts high enough; the marking stays aligned to the photo.
+   The zoom wrapper carries an inline 100% height that would push the bar out. */
+.ap-app[data-layout] .ap-stage-shell > .react-transform-wrapper {
+  height: auto !important;
+}
+
+.ap-app[data-layout] .ap-stage-media {
+  /* No caption bar under the photo any more: the photo gets that height. */
+  max-width: min(100%, calc(52dvh * 16 / 10));
+}
+
+.ap-app[data-layout] .ap-stage-img {
+  aspect-ratio: 16 / 10;
+}
+
+.ap-app[data-layout] .ap-stage-bar {
+  padding: 10px 12px 10px 18px;
+}
+
+.ap-app[data-layout] .ap-stage-caption {
+  font-size: 14.5px;
+}
+
+.ap-app[data-layout] .ap-stage-controls {
+  gap: 6px;
+}
+
+.ap-app[data-layout] .ap-stage-controls button {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+
+.ap-app[data-layout] .ap-quote-stage {
+  padding: 24px;
+}
+
+.ap-app[data-layout] .ap-quote-stage blockquote {
+  font-size: 21px;
+}
+
+.ap-app[data-layout] .ap-empty-stage {
+  min-height: 200px;
+}
+
+.ap-app[data-layout] .ap-example-stage img {
+  height: clamp(240px, 40dvh, 400px);
+}
+
+.ap-app[data-layout] .ap-example-stage figcaption strong {
+  font-size: 15.5px;
+}
+
+.ap-app[data-layout] .ap-example-stage figcaption span {
+  font-size: 14px;
+}
+
+.ap-app[data-layout] .ap-source-pills {
+  align-self: stretch;
+}
+
+.ap-app[data-layout] .ap-source-pills button {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 14.5px;
+}
+
+/* ---------- Decision card: as tall as its content ---------- */
+.ap-app[data-layout] .ap-detail-card {
+  padding: 24px 24px 24px;
+  border-radius: 26px;
+}
+
+.ap-app[data-layout] .ap-detail-card .ap-eyebrow {
+  font-size: 14px;
+}
+
+.ap-app[data-layout] .ap-detail-card h3 {
+  font-size: 24px;
+  line-height: 1.2;
+  margin-bottom: 10px;
+}
+
+.ap-app[data-layout] .ap-detail-desc {
+  max-width: 62ch;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.ap-app[data-layout] .ap-confirmed-box {
+  padding: 15px 16px;
+}
+
+.ap-app[data-layout] .ap-confirmed-box strong {
+  font-size: 17px;
+}
+
+.ap-app[data-layout] .ap-dark-action,
+.ap-app[data-layout] .ap-light-action {
+  min-height: 50px;
+  padding: 12px 22px;
+  font-size: 16px;
+}
+
+.ap-app[data-layout] .ap-action-stack > .ap-dark-action,
+.ap-app[data-layout] .ap-action-stack > .ap-light-action {
+  justify-content: center;
+}
+
+.ap-app[data-layout] .ap-text-btn {
+  min-height: 44px;
+  font-size: 14.5px;
+}
+
+/* ==========================================================================
+   Heutige Termine
+   ========================================================================== */
+
+/* Across: agenda as the main column, the next appointment as a calm card beside it. */
+.ap-app[data-layout='landscape'][data-screen='appointments'] .ap-container {
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 0.72fr);
+}
+
+.ap-app[data-layout][data-screen='appointments'] .ap-left-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ap-app[data-layout] .ap-appointments-header {
+  flex: none;
+  padding: 4px 4px 0;
+  margin-bottom: 20px;
+}
+
+.ap-app[data-layout] .ap-appointments-title h1 {
+  font-size: 34px;
+}
+
+.ap-app[data-layout] .ap-appointments-title p {
+  font-size: 17px;
+}
+
+.ap-app[data-layout] .ap-day-btn {
+  min-height: 64px;
+}
+
+.ap-app[data-layout] .ap-appointments-sheet {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 22px 22px 20px;
+  border-radius: 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: none;
+}
+
+.ap-app[data-layout] .ap-appointments-sheet .ap-sheet-grabber {
+  display: none;
+}
+
+.ap-app[data-layout='landscape'][data-screen='appointments'] .ap-right-pane {
+  align-self: start;
+  overflow: visible;
+}
+
+/* Upright: the agenda alone, like the phone. */
+.ap-app[data-layout='portrait'][data-screen='appointments'] .ap-right-pane {
+  display: none;
+}
+
+.ap-app[data-layout] .ap-appt-preview-pane .ap-detail-card {
+  padding: 24px;
+}
+
+.ap-app[data-layout] .ap-example-link {
+  min-height: 44px;
+}
+
+/* ==========================================================================
+   Dialogs: sized for a tablet instead of a phone
+   ========================================================================== */
+
+.ap-app[data-layout] .ap-summary-sheet {
+  max-width: 600px;
+  max-height: min(88dvh, 880px);
+  padding: 26px;
+}
+
+.ap-app[data-layout] .ap-consent-sheet {
+  max-width: 460px;
+  padding: 24px;
+}
+
+.ap-app[data-layout] .ap-summary-close {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+
+/* Tablet held sideways uses the one-column arrangement too; the detail sheet is short there,
+   so the photo stage is wider than tall and the decision card starts above the fold. */
+.ap-app[data-device='tablet'][data-orientation='landscape'] .ap-detail-panel .ap-stage-img {
+  aspect-ratio: 16 / 9;
+}

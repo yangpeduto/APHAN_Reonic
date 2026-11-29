@@ -2,10 +2,21 @@ import type { Status } from '../src/domain.ts';
 import type { InputTranscriptSegment, VoiceTranscriptionMode } from '../src/pipeline/types.ts';
 import { verifyQuoteIsVerbatim } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
+import { isSentenceFragment, judgeAnswerFit } from './answer-type.ts';
 import { generateGeminiJson } from './partners/gemini.ts';
-import { transcribeAudioBuffer } from './partners/gradium.ts';
+import { discardLiveSttStream, takeLiveSttStream } from './live-stt-stream.ts';
+import { transcribeAudioBuffer, transcribeWavViaGradiumStt } from './partners/gradium.ts';
 import { lookupNormViaTavily } from './partners/tavily.ts';
 import { formatSeconds } from './reonic-loader.ts';
+import {
+  answerAfterQuestionShowsSpeakerChange,
+  detectDialogueRoleSignal,
+  extractAcousticVoiceProfileFromWav,
+  resolveTurnSpeaker,
+  type AcousticVoiceProfile,
+  type ResolvedSpeakerLabel,
+  type VoiceRecordingMode,
+} from '../src/components/ui-brainstorming/voiceSpeakerSplit.ts';
 
 export type LiveChecklistTarget = {
   id: string;
@@ -17,6 +28,7 @@ export type LiveChecklistTarget = {
   requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
+  pendingAudioEvidenceAtSeconds?: number;
 };
 
 export type LiveContextTurn = {
@@ -40,12 +52,17 @@ export type LiveChecklistFieldPatch = {
   proposedValue: string;
   shortValue: string;
   verbatimQuote: string;
-  speakerRole: 'Kunde' | 'Berater (Solo-Notiz)';
+  speakerRole: ResolvedSpeakerLabel;
   note: string;
   transcriptProposal?: string;
   protectedHumanEdit?: boolean;
   photoStillRequired?: boolean;
   matchedActiveQuestion?: boolean;
+  /**
+   * The answer is only a proposal (client shows "Vorschlag", never ticks it): e.g. words right
+   * after a question in the same segment without a clear change of speaker.
+   */
+  hedged?: boolean;
 };
 
 export type LiveVoiceRiskPatch = {
@@ -79,11 +96,16 @@ export type LiveVoiceTurnResult = {
     timestamp: string;
     startSeconds: number;
     speaker: 'homeowner' | 'consultant' | 'voice_note';
-    speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerLabel: ResolvedSpeakerLabel;
     text: string;
   };
   patches: LiveChecklistFieldPatch[];
   risks: LiveVoiceRiskPatch[];
+  /**
+   * Two-phase live turns (`stream: true`): `early` is the deterministic result sent right after
+   * speech-to-text, `final` the LLM-verified result for the SAME segment id. Absent on one-shot turns.
+   */
+  phase?: 'early' | 'final';
 };
 
 type RawCandidateExtraction = {
@@ -139,16 +161,42 @@ function valuesClearlyConflict(existingPhotoVal: string, spokenVal: string): boo
   return false;
 }
 
-function inferSpeakerFromGermanText(text: string): 'Kunde' | 'Berater (Solo-Notiz)' {
-  const l = text.toLowerCase();
+function inferSpeakerFromGermanText(
+  text: string,
+  recordingMode?: VoiceRecordingMode,
+): ResolvedSpeakerLabel {
+  if (recordingMode === 'solo_notes') {
+    return 'Berater (Solo-Notiz)';
+  }
+  const signal = detectDialogueRoleSignal(text);
+  if (signal === 'consultant') return 'Berater (Solo-Notiz)';
+  if (signal === 'customer') return 'Kunde';
+  return 'Gespräch';
+}
+
+function isPureSmalltalkOrFiller(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
   if (
-    /\b(wir haben|hier haben wir|unser|unsere|bei uns|ich weiß nicht|unter der spüle|im erdgeschoss|meine frau|mein mann)\b/.test(
-      l,
+    /^(?:hallo|guten\s+(?:tag|morgen|abend)|moin|servus|danke(?:\s+schön|\s+sehr)?|bitte(?:\s+schön)?|gerne\s+doch|alles\s+klar|moment(?:\s+mal|\s+bitte)?|eine\s+sekunde|schauen\s+wir\s+mal|gehen\s+wir\s+(?:mal|kurz)|komm(?:en\s+sie)?\s+rein)\s*[.!]*$/i.test(
+      cleaned,
     )
   ) {
-    return 'Kunde';
+    return true;
   }
-  return 'Berater (Solo-Notiz)';
+  return /\b(?:kaffee|espresso|wasser\s+trinken|tee\s+trinken|keks|schönes\s+wetter|regnet\s+heute|parkplatz\s+gefunden|hund\s+bellt)\b/i.test(
+    cleaned,
+  );
+}
+
+function isYesNoQuestionTarget(item: LiveChecklistTarget): boolean {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  return (
+    item.label.trim().endsWith('?') ||
+    /\b(listed_building|heritage|denkmalschutz|ownership|eigentümer|scaffolding|gerüst|smart\s*energy|energiemanagement|competing\s*offer|vergleichsangebot|wettbewerbsangebot|solar\s*thermal|solarthermie|merging|zusammenleg\w*|meter\s*change|zählerwechsel|apply\s+for\s+a\s+meter|beantrag\w*)\b/.test(
+      s,
+    )
+  );
 }
 
 /**
@@ -231,6 +279,25 @@ function findMatchingSentenceOrClause(fullText: string, pattern: RegExp): string
   const endSpace = fullText.indexOf(' ', Math.min(fullText.length, m.index + m[0].length + 28));
   const end = endSpace === -1 ? fullText.length : endSpace;
   return fullText.slice(start, end).trim();
+}
+
+/**
+ * Clause that names a topic, for judging a negation only where the topic is spoken about.
+ * A bare leading answer word ("Nein, Solarthermie haben wir keine") stays part of the clause.
+ */
+function topicClauseForNegation(fullText: string, pattern: RegExp): string {
+  const clause = findMatchingSentenceOrClause(fullText, pattern);
+  const idx = fullText.indexOf(clause);
+  if (idx <= 0) return clause;
+  const before = fullText.slice(0, idx).replace(/[\s,;:.!?–—-]+$/, '');
+  const lastPiece =
+    before
+      .split(/[,;.!?–—]/)
+      .pop()
+      ?.trim() ?? '';
+  return /^(?:nein|nee|ne|leider\s+nein|nein\s+leider)$/i.test(lastPiece)
+    ? `${lastPiece}, ${clause}`
+    : clause;
 }
 
 const QUESTION_STOPWORDS = new Set([
@@ -432,6 +499,116 @@ function splitQuestionAndAnswerInSameSegment(text: string): {
   return { leadingQuestion: beforeQ, answerPart: afterQ, pureQuestionOnly: false };
 }
 
+/**
+ * One segment in which a question is asked ("Welche Anlagengröße ist gewünscht? Bei 1 Stunde.").
+ * The words after the asker's own question only answer it when another person clearly speaks
+ * (answer opener / homeowner phrase) or the recording is the consultant's own notes (`solo_notes`).
+ * `askedItemIds`: the active question and open items whose topic the question part names.
+ */
+type SelfAskedQuestionScope = {
+  questionPart: string;
+  answerPart: string;
+  answerFromOtherSpeaker: boolean;
+  askedItemIds: Set<string>;
+};
+
+const UNPUNCTUATED_W_QUESTION_RE =
+  /^(?:wie|was|wo|wann|welche[rsnm]?|wieviel|wie\s+viel)\b(?!\s+(?:gesagt|immer|schon\s+gesagt))/i;
+
+function itemTopicAskedIn(questionPart: string, label: string): boolean {
+  const topic = Array.from(new Set(extractTopicTokens(label)));
+  if (topic.length === 0) return false;
+  const utter = extractTopicTokens(questionPart);
+  const hits = topic.filter((t) => utter.some((u) => tokensOverlapStem(t, u))).length;
+  return hits >= Math.min(2, topic.length);
+}
+
+function analyzeSelfAskedQuestion(params: {
+  transcript: string;
+  items: LiveChecklistTarget[];
+  activeQuestion?: ActiveQuestionContext | null;
+  recordingMode?: VoiceRecordingMode;
+}): SelfAskedQuestionScope | null {
+  const text = params.transcript.trim();
+  const qa = splitQuestionAndAnswerInSameSegment(text);
+  let questionPart: string;
+  let answerPart: string;
+  if (qa.leadingQuestion && !qa.pureQuestionOnly) {
+    questionPart = qa.leadingQuestion;
+    answerPart = qa.answerPart;
+  } else if (
+    !text.includes('?') &&
+    params.activeQuestion &&
+    UNPUNCTUATED_W_QUESTION_RE.test(text) &&
+    detectDialogueRoleSignal(text) !== 'customer' &&
+    doesTextAskQuestion(text, params.activeQuestion)
+  ) {
+    // Unpunctuated W-question ("Welche Anlagengröße ist gewünscht bei 1 Stunde"): no answer part.
+    questionPart = text;
+    answerPart = '';
+  } else {
+    return null;
+  }
+
+  const askedItemIds = new Set<string>();
+  if (params.activeQuestion && doesTextAskQuestion(questionPart, params.activeQuestion)) {
+    askedItemIds.add(params.activeQuestion.itemId);
+  }
+  for (const item of params.items) {
+    if (item.status !== 'filled' && itemTopicAskedIn(questionPart, item.label)) {
+      askedItemIds.add(item.id);
+    }
+  }
+  const answerFromOtherSpeaker =
+    params.recordingMode === 'solo_notes'
+      ? Boolean(answerPart)
+      : answerAfterQuestionShowsSpeakerChange(answerPart);
+  return { questionPart, answerPart, answerFromOtherSpeaker, askedItemIds };
+}
+
+function normalizeForQuoteSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[„“”"‚‘’']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The asker goes on with their own sentence ("…gewünscht? Bei 1 Stunde."): never an answer. */
+const ASKER_CONTINUES_SENTENCE_RE =
+  /^(?:bei|beim|in|im|mit|für|pro|und|oder|aber|also|am|an|auf|zu|zum|zur|von|vom|nach|ab|bis|wie|weil|wenn|dass|sprich|das\s+heißt)\b/i;
+
+/**
+ * Verifier rule for a segment that contains a question: a quote from the question part is never
+ * evidence. An asked item takes a quote only from the answer part: as an answer when someone else
+ * clearly speaks (or `solo_notes`), as a proposal (`hedge`) for a bare value without a cue, and
+ * not at all when the asker just goes on talking.
+ */
+function judgeQuoteInSelfAskedScope(
+  scope: SelfAskedQuestionScope | null,
+  itemId: string,
+  quote: string,
+): 'allow' | 'hedge' | 'drop' {
+  if (!scope) return 'allow';
+  const normQuote = normalizeForQuoteSearch(quote);
+  if (!normQuote) return 'drop';
+  const inAnswer =
+    Boolean(scope.answerPart) && normalizeForQuoteSearch(scope.answerPart).includes(normQuote);
+  if (!inAnswer) {
+    // Inside the question, or reaching across the "?" into it.
+    if (scope.answerPart || normalizeForQuoteSearch(scope.questionPart).includes(normQuote)) {
+      return 'drop';
+    }
+  }
+  if (!scope.askedItemIds.has(itemId)) return 'allow';
+  if (!inAnswer) return 'drop';
+  if (scope.answerFromOtherSpeaker) return 'allow';
+  // Only a bare value ("Dreiundsechzig", "Zehn kWp") may be someone else answering without a cue.
+  const tail = scope.answerPart.replace(/^[\s,.;:!-]+/, '');
+  const tailWords = tail.split(/\s+/).filter(Boolean).length;
+  return ASKER_CONTINUES_SENTENCE_RE.test(tail) || tailWords > 4 ? 'drop' : 'hedge';
+}
+
 function matchAnswerToActiveQuestion(params: {
   answerText: string;
   activeQuestion: ActiveQuestionContext;
@@ -550,6 +727,34 @@ function matchAnswerToActiveQuestion(params: {
         };
       }
     }
+    if (/baujahr|gebaut|building_year|year\s+of\s+construction/i.test(qCombined)) {
+      const year = Number(spokenNum);
+      if (Number.isInteger(year) && year >= 1800 && year <= new Date().getFullYear()) {
+        return { itemId: targetItem.id, proposedValue: String(year), verbatimQuote: cleanAnswer };
+      }
+    }
+    if (/stromverbrauch|kwh|annual_consumption/i.test(qCombined)) {
+      // "4.500" / "4 500" are thousands, not decimals.
+      const kwh = cleanAnswer
+        .match(/\b(\d{1,3}(?:[.\s]\d{3})+|\d{3,6})\b/)?.[1]
+        ?.replace(/[.\s]/g, '');
+      if (kwh && (questionWasJustAsked || /kwh|kilowattstunden/i.test(cleanAnswer))) {
+        return {
+          itemId: targetItem.id,
+          proposedValue: `${kwh} kWh`,
+          verbatimQuote: cleanAnswer,
+        };
+      }
+    }
+    if (/wohnfläche|m²|living_area/i.test(qCombined)) {
+      if (questionWasJustAsked || /quadratmeter|m²|\bqm\b/i.test(cleanAnswer)) {
+        return {
+          itemId: targetItem.id,
+          proposedValue: `${spokenNum} m²`,
+          verbatimQuote: cleanAnswer,
+        };
+      }
+    }
     if (/dachneigung|roof\s+pitch|steil/i.test(qCombined)) {
       if (questionWasJustAsked || /grad|°/i.test(cleanAnswer)) {
         return {
@@ -574,7 +779,18 @@ function matchAnswerToActiveQuestion(params: {
     const isFillerOnly = /^(ok|okay|gut|moment|warte|hm+|ähm?|ach\s+so|alles\s+klar)$/i.test(
       stripped,
     );
-    if (stripped.length >= 2 && stripped.length <= 52 && wordCount <= 8 && !isFillerOnly) {
+    // "Weiß ich nicht", "muss ich nachschauen": no answer, the question stays open.
+    const isNonAnswer =
+      /\b(wei(ß|ss)\s+(ich\s+)?(nicht|ned|grad\s+nicht)|keine\s+ahnung|nachschauen|nachsehen|muss\s+ich\s+(noch\s+)?(fragen|klären|schauen)|noch\s+(offen|unklar|nicht\s+sicher)|bin\s+(mir\s+)?nicht\s+sicher)\b/i.test(
+        stripped,
+      );
+    if (
+      stripped.length >= 2 &&
+      stripped.length <= 52 &&
+      wordCount <= 8 &&
+      !isFillerOnly &&
+      !isNonAnswer
+    ) {
       const formatted = stripped.charAt(0).toUpperCase() + stripped.slice(1);
       return {
         itemId: targetItem.id,
@@ -600,12 +816,17 @@ export function extractDeterministicLiveTurn(
   options?: {
     activeQuestion?: ActiveQuestionContext | null;
     recentSegments?: LiveContextTurn[];
+    startSeconds?: number;
+    recordingMode?: VoiceRecordingMode;
   },
 ): RawCandidateExtraction {
   const updates: NonNullable<RawCandidateExtraction['updates']> = [];
   const qaSplit = splitQuestionAndAnswerInSameSegment(text);
   if (qaSplit.pureQuestionOnly) {
-    return { speaker: 'Berater (Solo-Notiz)', updates: [] };
+    return {
+      speaker: options?.recordingMode === 'solo_notes' ? 'Berater (Solo-Notiz)' : undefined,
+      updates: [],
+    };
   }
 
   const effectiveText = qaSplit.leadingQuestion ? qaSplit.answerPart : text;
@@ -749,7 +970,7 @@ export function extractDeterministicLiveTurn(
     if (target) {
       updates.push({
         itemId: target.id,
-        proposedValue: 'Faserzement-Wellplatten · Asbest-Prüfung',
+        proposedValue: 'Faserzement-Wellplatten · Asbestprüfung',
         verbatimQuote: findMatchingSentenceOrClause(
           effectiveText,
           /eternit|ethanit|asbest|faserzement|wellplatten/i,
@@ -871,6 +1092,176 @@ export function extractDeterministicLiveTurn(
     }
   }
 
+  // 8b. Weitere gesprochene Reonic-Felder (kWp, Dachneigung, Denkmalschutz, Eigentum, Gerüst,
+  //     Energiemanagement, Vergleichsangebot, Solarthermie, Ladeleistung, Hauptsicherung)
+  const kwpMatch = effectiveText.match(/\b(\d+(?:[.,]\d+)?)\s*kwp\b/i);
+  if (kwpMatch) {
+    const target = findItem(/system\s*size.*kwp|anlagengröße|desired_kwp|\bkwp\b/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      updates.push({
+        itemId: target.id,
+        proposedValue: `${kwpMatch[1]} kWp`,
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b\d+(?:[.,]\d+)?\s*kwp\b/i),
+      });
+    }
+  }
+
+  const pitchMatch = effectiveText.match(/\b(\d{1,2})\s*(?:grad|°)/i);
+  if (pitchMatch && /dach|neigung|steil|grad|°/i.test(lower)) {
+    const target = findItem(/roof[\s_-]*pitch|dachneigung/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      updates.push({
+        itemId: target.id,
+        proposedValue: `${pitchMatch[1]} Grad`,
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b\d{1,2}\s*(?:grad|°)/i),
+      });
+    }
+  }
+
+  if (/denkmalschutz|denkmalgeschützt/i.test(lower)) {
+    const target = findItem(/listed_building|heritage|denkmalschutz/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      // Negation is judged inside the clause that names the topic: "nicht unter Denkmalschutz, und
+      // ein Gerüst geht" must not turn the scaffolding answer into a "Nein" (and vice versa).
+      const clause = findMatchingSentenceOrClause(effectiveText, /denkmalschutz|denkmalgeschützt/i);
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /denkmalschutz|denkmalgeschützt/i,
+      );
+      const noHeritage =
+        /\b(?:kein\w*|nicht|ohne)\b.*denkmal|denkmal\w*.*\b(?:nicht|kein\w*)\b/i.test(
+          negationScope,
+        );
+      updates.push({
+        itemId: target.id,
+        proposedValue: noHeritage ? 'Nein' : 'Ja · Denkmalschutz prüfen',
+        verbatimQuote: clause,
+        requiresHumanReview: !noHeritage,
+      });
+    }
+  }
+
+  if (/\b(?:eigentümer\w*|gehört\s+uns|eigenes\s+haus|zur\s+miete|mieter)\b/i.test(lower)) {
+    const target = findItem(/ownership|eigentümer/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const isRenter = /\bzur\s+miete|\bmieter\b|\bnicht\s+eigentümer/i.test(lower);
+      updates.push({
+        itemId: target.id,
+        proposedValue: isRenter ? 'Nein (Mieter)' : 'Ja (Eigentümer)',
+        verbatimQuote: findMatchingSentenceOrClause(
+          effectiveText,
+          /eigentümer\w*|gehört\s+uns|eigenes\s+haus|zur\s+miete|mieter/i,
+        ),
+      });
+    }
+  }
+
+  if (/\bgerüst\w*/i.test(lower)) {
+    const target = findItem(/scaffolding|gerüst/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const clause = findMatchingSentenceOrClause(effectiveText, /gerüst\w*/i);
+      const negationScope = topicClauseForNegation(effectiveText, /gerüst\w*/i);
+      const noScaffolding =
+        /\b(?:kein|nicht|unmöglich|schwierig)\b.*gerüst|gerüst.*\b(?:nicht\s+möglich|geht\s+nicht|nicht\s+gestellt)\b/i.test(
+          negationScope,
+        );
+      updates.push({
+        itemId: target.id,
+        proposedValue: noScaffolding ? 'Nein · eingeschränkt' : 'Ja',
+        verbatimQuote: clause,
+      });
+    }
+  }
+
+  if (/\b(?:energiemanagement\w*|smart\s*energy|hems)\b/i.test(lower)) {
+    const target = findItem(/smart\s*energy|energiemanagement/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const clause = findMatchingSentenceOrClause(
+        effectiveText,
+        /energiemanagement\w*|smart\s*energy|hems/i,
+      );
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /energiemanagement\w*|smart\s*energy|hems/i,
+      );
+      const negated = /\b(?:kein\w*|nicht|ohne)\b.*(?:energiemanagement|smart\s*energy|hems)/i.test(
+        negationScope,
+      );
+      updates.push({
+        itemId: target.id,
+        proposedValue: negated ? 'Nein' : 'Ja',
+        verbatimQuote: clause,
+      });
+    }
+  }
+
+  if (/\b(?:vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot)\b/i.test(lower)) {
+    const target = findItem(/competing\s*offer|vergleichsangebot|wettbewerbsangebot/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const clause = findMatchingSentenceOrClause(
+        effectiveText,
+        /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
+      );
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
+      );
+      const noneYet = /\b(?:kein\w*|noch\s+nicht|nein|bisher\s+nicht)\b/i.test(negationScope);
+      updates.push({
+        itemId: target.id,
+        proposedValue: noneYet ? 'Nein' : 'Ja',
+        verbatimQuote: clause,
+      });
+    }
+  }
+
+  if (/\bsolarthermie\w*/i.test(lower)) {
+    const target = findItem(/solar\s*thermal|solarthermie/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const clause = findMatchingSentenceOrClause(effectiveText, /solarthermie\w*/i);
+      const negationScope = topicClauseForNegation(effectiveText, /solarthermie\w*/i);
+      const noSolarThermal =
+        /\b(?:keine|nicht|ohne|nein)\b.*solarthermie|solarthermie.*\b(?:keine|nicht\s+vorhanden)/i.test(
+          negationScope,
+        );
+      updates.push({
+        itemId: target.id,
+        proposedValue: noSolarThermal ? 'Nein' : 'Ja',
+        verbatimQuote: clause,
+      });
+    }
+  }
+
+  const chargingKwRe = /\b(11|22|elf|zweiundzwanzig)\s*(?:kw|kilowatt)\b/i;
+  const chargingKwMatch = effectiveText.match(chargingKwRe);
+  if (chargingKwMatch) {
+    const target = findItem(/desired_charging_power|ladeleistung/i);
+    if (target && !updates.some((u) => u.itemId === target.id)) {
+      const is22 = /^(?:22|zweiundzwanzig)$/i.test(chargingKwMatch[1]);
+      updates.push({
+        itemId: target.id,
+        // Wallboxes above 11 kW need the grid operator's approval (not only a notification).
+        proposedValue: is22 ? '22 kW (genehmigungspflichtig)' : '11 kW',
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, chargingKwRe),
+      });
+    }
+  }
+
+  // Dachform only goes into a real roof-shape field, never into "Dacheindeckung" (a covering).
+  const roofShapeRe = /\b(Satteldach|Walmdach|Krüppelwalmdach|Pultdach|Flachdach|Mansarddach)\b/i;
+  const roofShapeMatch = effectiveText.match(roofShapeRe);
+  if (roofShapeMatch) {
+    const target = findItem(/roof[\s_-]*shape|roof[\s_-]*form|dachform/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const shape = roofShapeMatch[1]!;
+      updates.push({
+        itemId: target.id,
+        proposedValue: shape.charAt(0).toUpperCase() + shape.slice(1).toLowerCase(),
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, roofShapeRe),
+      });
+    }
+  }
+
   // 9. Fokus-Matcher: Aktuell auf der Karte angezeigte Frage (besonders wenn gerade gestellt!)
   const activeQuestion = options?.activeQuestion;
   if (activeQuestion && !updates.some((u) => u.itemId === activeQuestion.itemId)) {
@@ -896,8 +1287,74 @@ export function extractDeterministicLiveTurn(
     }
   }
 
+  // 10. Vorab abgehakte Fragen (`pendingAudioEvidenceAtSeconds`): Der Berater hat die Frage auf der
+  //     Karte abgehakt, bevor der Beleg verarbeitet war. Eine direkte Antwort nahe am Zeitstempel
+  //     (z. B. "Ja, auf jeden Fall", "Nein, haben wir nicht", "In drei Wochen") wird dem zeitlich
+  //     nächsten vorgemerkten Feld zugeordnet, immer mit 100 % wörtlichem Zitat. Smalltalk nie.
+  const trimmedAnswer = effectiveText.trim();
+  if (updates.length === 0 && !isPureSmalltalkOrFiller(trimmedAnswer)) {
+    const turnSec = Math.max(0, Math.round(options?.startSeconds ?? 0));
+    const pendingTarget = items
+      .filter(
+        (it) =>
+          typeof it.pendingAudioEvidenceAtSeconds === 'number' &&
+          !it.humanEdited &&
+          it.status !== 'filled' &&
+          !isPurePhotoSlotItem(it) &&
+          !isSignatureTarget(it) &&
+          Math.abs(turnSec - it.pendingAudioEvidenceAtSeconds) <= 45,
+      )
+      .sort(
+        (a, b) =>
+          Math.abs(turnSec - (a.pendingAudioEvidenceAtSeconds ?? 0)) -
+          Math.abs(turnSec - (b.pendingAudioEvidenceAtSeconds ?? 0)),
+      )[0];
+
+    if (pendingTarget) {
+      const yesMatch =
+        /^(?:ja\b|jawohl\b|genau\b|stimmt\b|auf\s+jeden\s+fall\b|natürlich\b|gerne\b|klar\b)/i.test(
+          trimmedAnswer,
+        );
+      const noMatch =
+        /^(?:nein\b|nee\b|leider\s+nicht\b|auf\s+keinen\s+fall\b|haben\s+wir\s+nicht\b|gibt\s+es\s+nicht\b|besteht\s+nicht\b|keine[nr]?\b)/i.test(
+          trimmedAnswer,
+        );
+      if (yesMatch || noMatch) {
+        const cleanedClause = trimmedAnswer.replace(/[.!]+$/, '').trim();
+        const shortAnswer = cleanedClause.length <= 36 ? cleanedClause : yesMatch ? 'Ja' : 'Nein';
+        updates.push({
+          itemId: pendingTarget.id,
+          proposedValue: shortAnswer.charAt(0).toUpperCase() + shortAnswer.slice(1),
+          verbatimQuote: trimmedAnswer,
+        });
+      } else if (!isYesNoQuestionTarget(pendingTarget)) {
+        // Substantive factual clause (>= 2 words or a number, not a question, not smalltalk).
+        const words = trimmedAnswer
+          .replace(/[^\p{L}\p{N}\s.,/-]/gu, ' ')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        if (!trimmedAnswer.endsWith('?') && (words.length >= 2 || /\d/.test(trimmedAnswer))) {
+          const cleanSentence = trimmedAnswer.replace(/[.!;]+$/, '').trim();
+          const conciseVal =
+            cleanSentence.length <= 42
+              ? cleanSentence
+              : `${cleanSentence
+                  .slice(0, 40)
+                  .replace(/\s+\S*$/, '')
+                  .trim()}…`;
+          updates.push({
+            itemId: pendingTarget.id,
+            proposedValue: conciseVal.charAt(0).toUpperCase() + conciseVal.slice(1),
+            verbatimQuote: trimmedAnswer,
+          });
+        }
+      }
+    }
+  }
+
   return {
-    speaker: inferSpeakerFromGermanText(effectiveText),
+    speaker: inferSpeakerFromGermanText(effectiveText, options?.recordingMode),
     updates,
   };
 }
@@ -932,9 +1389,9 @@ async function buildRiskForHazard(
       id: `risk-live-cabinet-${itemId}`,
       relatedItemId: itemId,
       severity: 'high',
-      title: 'Zählerschrank-Ertüchtigung / Kompletttausch',
+      title: 'Zählerschrank erneuern oder nachrüsten',
       explanation:
-        'Alte Schraubsicherungen bzw. fehlender SLS/ÜSS im Gespräch genannt — führt ohne Umbau zum Baustopp bei Inbetriebnahme.',
+        'Alte Schraubsicherungen bzw. fehlender SLS/ÜSS im Gespräch genannt: führt ohne Umbau zum Baustopp bei Inbetriebnahme.',
       costMinEur: 1500,
       costMaxEur: 3500,
       normCode: cite.normCode || 'VDE-AR-N 4100 / DIN VDE 0100-443',
@@ -950,9 +1407,9 @@ async function buildRiskForHazard(
       id: `risk-live-hak35-${itemId}`,
       relatedItemId: itemId,
       severity: 'medium',
-      title: 'Hausanschluss 35 A — Leistungserhöhung prüfen',
+      title: 'Hausanschluss 35 A: Leistungserhöhung prüfen',
       explanation:
-        'Bei 35 A Hauptsicherung + Wärmepumpe/PV/Wallbox droht Gleichzeitigkeits-Engpass; Netzbetreiber-Freigabe auf 50/63 A kalkulieren.',
+        'Bei 35 A Hauptsicherung mit Wärmepumpe, PV oder Wallbox droht ein Gleichzeitigkeitsengpass; Freigabe des Netzbetreibers auf 50/63 A kalkulieren.',
       costMinEur: 900,
       costMaxEur: 2200,
       normCode: cite.normCode || 'VDE-AR-N 4100 · § 14a EnWG',
@@ -968,7 +1425,7 @@ async function buildRiskForHazard(
       id: `risk-live-r290-${itemId}`,
       relatedItemId: itemId,
       severity: 'medium',
-      title: 'Aufstellort Wärmepumpe — Schutzbereich & Schallschutz',
+      title: 'Aufstellort Wärmepumpe: Schutzbereich & Schallschutz',
       explanation:
         'Geringer Abstand zu Nachbargrenze, Fenster oder Kellerlichtschacht genannt. R290-Schutzzone und TA-Lärm vor Angebot messen.',
       costMinEur: 800,
@@ -994,6 +1451,13 @@ async function applyVerifiedCandidateExtraction(params: {
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
+  visitId: string;
+  recordingMode?: VoiceRecordingMode;
+  acousticProfile?: AcousticVoiceProfile | null;
+  /** Speaker already resolved for this segment (early phase); the stateful split runs once per segment. */
+  resolvedSpeaker?: ReturnType<typeof resolveTurnSpeaker>;
+  /** `false` in the early phase: risk cards need a norm lookup over the network, the final phase adds them. */
+  includeRisks?: boolean;
 }): Promise<LiveVoiceTurnResult> {
   const {
     transcript,
@@ -1008,17 +1472,23 @@ async function applyVerifiedCandidateExtraction(params: {
     activeQuestion,
   } = params;
 
-  const speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)' =
-    typeof rawExtracted?.speaker === 'string' &&
-    rawExtracted.speaker.toLowerCase().includes('kunde')
-      ? 'Kunde'
-      : rawExtracted?.speaker
-        ? 'Berater (Solo-Notiz)'
-        : inferSpeakerFromGermanText(transcript);
+  // Stable speaker split: `solo_notes` is always Berater; otherwise acoustic voice profile +
+  // unmistakable dialogue cues decide, and neutral follow-ups stay with the previous speaker.
+  const resolvedSpeaker =
+    params.resolvedSpeaker ??
+    resolveTurnSpeaker({
+      visitId: params.visitId,
+      text: transcript,
+      recordingMode: params.recordingMode,
+      recentSegments,
+      acousticProfile: params.acousticProfile,
+      llmSpeakerHint: rawExtracted?.speaker,
+    });
+  const speakerLabel: ResolvedSpeakerLabel = resolvedSpeaker.speakerLabel;
 
   const segmentForVerifier: InputTranscriptSegment = {
     id: segId,
-    speaker: speakerLabel === 'Kunde' ? 'homeowner' : 'voice_note',
+    speaker: resolvedSpeaker.segmentSpeaker,
     startSeconds: startSec,
     timestamp,
     text: transcript,
@@ -1028,14 +1498,28 @@ async function applyVerifiedCandidateExtraction(params: {
   const patches: LiveChecklistFieldPatch[] = [];
   const risks: LiveVoiceRiskPatch[] = [];
   const seenItemIds = new Set<string>();
+  // Question asked in this segment: the asker's own trailing words never answer it.
+  const selfAskedScope = analyzeSelfAskedQuestion({
+    transcript,
+    items: checklistItems,
+    activeQuestion,
+    recordingMode: params.recordingMode,
+  });
 
-  for (const rawUpd of rawExtracted?.updates ?? []) {
+  // A cut-off piece of a sentence ("zum äh", "Wie ist es noch mal von") answers nothing alone;
+  // the next turn sees it as context.
+  const fragmentOnly = isSentenceFragment(transcript);
+
+  for (const rawUpd of fragmentOnly ? [] : (rawExtracted?.updates ?? [])) {
     const itemId = String(rawUpd.itemId ?? '').trim();
     if (!itemId || seenItemIds.has(itemId)) continue;
     const target = itemById.get(itemId);
     if (!target) continue;
 
-    const proposedValue = String(rawUpd.proposedValue ?? '').trim();
+    const rawProposedValue = String(rawUpd.proposedValue ?? '')
+      .replace(/\s+[—–]\s+|—/g, ': ')
+      .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+      .trim();
     const quote = String(rawUpd.verbatimQuote ?? '').trim();
     const minQuoteLen = (recentSegments?.length ?? 0) > 0 || activeQuestion ? 2 : 4;
     const normQuote = quote
@@ -1048,12 +1532,37 @@ async function applyVerifiedCandidateExtraction(params: {
         .toLowerCase()
         .replace(/[„“”"‚‘’']/g, '')
         .includes(normQuote);
-    if (!proposedValue || !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)) {
+    if (
+      !rawProposedValue ||
+      !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)
+    ) {
+      continue;
+    }
+    // The answer must have the shape the question asks for (number, year, date, yes/no); only
+    // the value itself is kept ("16.06.2006", not "Ja, mein Geburtsdatum ist der 16.06.2006").
+    const fit = judgeAnswerFit(target, rawProposedValue, quote);
+    if (!fit.ok) continue;
+    const proposedValue = fit.value;
+    const selfAskedVerdict = judgeQuoteInSelfAskedScope(selfAskedScope, itemId, quote);
+    if (selfAskedVerdict === 'drop') {
       continue;
     }
 
     seenItemIds.add(itemId);
     const matchedActiveQuestion = Boolean(activeQuestion && activeQuestion.itemId === target.id);
+    const quoteRoleSignal = detectDialogueRoleSignal(quote);
+    // The answer to a question asked in this same segment came from the other person.
+    const answeredAfterInlineQuestion = Boolean(
+      selfAskedScope?.askedItemIds.has(itemId) && selfAskedScope.answerFromOtherSpeaker,
+    );
+    const updateSpeakerLabel: ResolvedSpeakerLabel =
+      params.recordingMode === 'solo_notes'
+        ? 'Berater (Solo-Notiz)'
+        : quoteRoleSignal === 'consultant'
+          ? 'Berater (Solo-Notiz)'
+          : quoteRoleSignal === 'customer' || answeredAfterInlineQuestion
+            ? 'Kunde'
+            : speakerLabel;
 
     // Hard Guardrail: Human edits are NEVER silently overwritten or given stale new risk cards!
     if (target.humanEdited) {
@@ -1063,7 +1572,7 @@ async function applyVerifiedCandidateExtraction(params: {
         proposedValue: target.value[0] ?? proposedValue,
         shortValue: target.value[0] ?? proposedValue,
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         note: `Manuelle Klärung bleibt geschützt. Neuer Gesprächshinweis (${timestamp}): „${quote}“`,
         protectedHumanEdit: true,
         matchedActiveQuestion,
@@ -1080,7 +1589,7 @@ async function applyVerifiedCandidateExtraction(params: {
         ? hazardRaw
         : 'none';
 
-    if (validHazard !== 'none') {
+    if (validHazard !== 'none' && params.includeRisks !== false) {
       const riskPatch = await buildRiskForHazard(validHazard, target.id);
       if (riskPatch) risks.push(riskPatch);
     }
@@ -1097,8 +1606,8 @@ async function applyVerifiedCandidateExtraction(params: {
             ? `${proposedValue} · Foto fehlt`
             : 'Sprachhinweis notiert · Foto fehlt',
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
-        note: `Im Gespräch genannt (${timestamp}): „${quote}“ — Pflichtfoto muss weiterhin aufgenommen werden.`,
+        speakerRole: updateSpeakerLabel,
+        note: `Im Gespräch genannt (${timestamp}): „${quote}“. Pflichtfoto muss weiterhin aufgenommen werden.`,
         photoStillRequired: true,
         matchedActiveQuestion,
       });
@@ -1118,11 +1627,14 @@ async function applyVerifiedCandidateExtraction(params: {
         proposedValue,
         shortValue: 'Foto & Aussage widersprüchlich',
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         transcriptProposal: proposedValue,
         note:
-          rawUpd.reason?.trim() ||
-          `Widerspruch erkannt: Foto zeigt „${existingPhotoText}“, ${speakerLabel === 'Kunde' ? 'Kunde' : 'Berater'} sagt bei ${timestamp}: „${quote}“.`,
+          rawUpd.reason
+            ?.replace(/\s+[—–]\s+|—/g, ': ')
+            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+            .trim() ||
+          `Widerspruch erkannt: Foto zeigt „${existingPhotoText}“, ${updateSpeakerLabel === 'Kunde' ? 'Kunde' : updateSpeakerLabel === 'Gespräch' ? 'Gespräch' : 'Berater'} sagt bei ${timestamp}: „${quote}“.`,
         matchedActiveQuestion,
       });
       continue;
@@ -1138,10 +1650,12 @@ async function applyVerifiedCandidateExtraction(params: {
             ? `${proposedValue.slice(0, 35)}…`
             : `${proposedValue} · prüfen`,
         verbatimQuote: quote,
-        speakerRole: speakerLabel,
+        speakerRole: updateSpeakerLabel,
         note:
-          rawUpd.reason?.trim() ||
-          `Fachprüfung aus Gespräch (${timestamp}) vorgemerkt: „${quote}“.`,
+          rawUpd.reason
+            ?.replace(/\s+[—–]\s+|—/g, ': ')
+            .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+            .trim() || `Fachprüfung aus Gespräch (${timestamp}) vorgemerkt: „${quote}“.`,
         matchedActiveQuestion,
       });
       continue;
@@ -1153,10 +1667,14 @@ async function applyVerifiedCandidateExtraction(params: {
       proposedValue,
       shortValue: proposedValue.length > 40 ? `${proposedValue.slice(0, 37)}…` : proposedValue,
       verbatimQuote: quote,
-      speakerRole: speakerLabel,
+      speakerRole: updateSpeakerLabel,
       note:
-        rawUpd.reason?.trim() || `Automatisch aus Live-Gespräch (${timestamp}) belegt: „${quote}“.`,
+        rawUpd.reason
+          ?.replace(/\s+[—–]\s+|—/g, ': ')
+          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
+          .trim() || `Automatisch aus Live-Gespräch (${timestamp}) belegt: „${quote}“.`,
       matchedActiveQuestion,
+      ...(selfAskedVerdict === 'hedge' ? { hedged: true } : {}),
     });
   }
 
@@ -1188,7 +1706,7 @@ function advanceChecklistSnapshot(
   if (patches.length === 0) return items;
   return items.map((it) => {
     const p = patches.find((patch) => patch.itemId === it.id);
-    if (!p || it.humanEdited || p.protectedHumanEdit) return it;
+    if (!p || it.humanEdited || p.protectedHumanEdit || p.hedged) return it;
     if (p.photoStillRequired) {
       return { ...it, status: p.nextStatus };
     }
@@ -1239,15 +1757,32 @@ function buildActiveQuestionPromptBlock(
  *    - Contradictions against existing photo evidence immediately flip to `status: 'conflict'`
  *    - Human-edited items (`humanEdited: true`) are NEVER overwritten
  */
+function buildRecordingModeHint(recordingMode?: VoiceRecordingMode): string {
+  return recordingMode === 'solo_notes'
+    ? 'AUFNAHME_MODUS: solo_notes (nur eigene Notizen des Beraters). Setze speaker IMMER auf "Berater", niemals "Kunde".'
+    : 'AUFNAHME_MODUS: two_party. Schalte den Sprecher NICHT blind bei Redepausen um. Nur bei eindeutigen Rollen-Signalen wechseln, sonst stabil beim vorherigen Sprecher bleiben.';
+}
+
 export async function processLiveVoiceTurn(params: {
   visitId: string;
   audioBase64?: string;
   mimeType?: string;
   segmentText?: string;
   startSeconds?: number;
+  recordingMode?: VoiceRecordingMode;
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
+  /** Precomputed by the batch path, which already decoded the chunk audio. */
+  acousticProfile?: AcousticVoiceProfile | null;
+  /** Audio of this turn already streamed during speech (`live-stt-stream.ts`); optional. */
+  sttStreamId?: string;
+  /**
+   * Two-phase mode: receives the deterministic result (`phase: 'early'`) right after speech-to-text,
+   * BEFORE the LLM roundtrip, so clear answers tick off without waiting for Gemini. The returned
+   * promise then resolves with the LLM-verified result for the same segment (`phase: 'final'`).
+   */
+  onEarlyResult?: (early: LiveVoiceTurnResult) => void | Promise<void>;
 }): Promise<LiveVoiceTurnResult> {
   const cfg = getServerConfig();
   const startSec = Math.max(0, Math.round(Number(params.startSeconds ?? 0)));
@@ -1258,14 +1793,31 @@ export async function processLiveVoiceTurn(params: {
     ? 'direct-text'
     : 'no-speech';
 
-  if (!transcript && params.audioBase64) {
-    const stt = await transcribeAudioBuffer({
-      audio: Buffer.from(params.audioBase64, 'base64'),
-      mimeType: params.mimeType,
-      language: 'de',
-    });
-    transcript = stt.text.trim();
-    transcriptionMode = stt.mode;
+  let acousticProfile: AcousticVoiceProfile | null = params.acousticProfile ?? null;
+  if (params.audioBase64) {
+    const audioBuffer = Buffer.from(params.audioBase64, 'base64');
+    acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
+    if (!transcript) {
+      const streamId = params.sttStreamId;
+      const stt = await transcribeAudioBuffer(
+        { audio: audioBuffer, mimeType: params.mimeType, language: 'de' },
+        // Default: Gemini writes live answers down (one small model, no session limit). Gradium
+        // only when LIVE_STT_ENGINE=gradium; its 3 sessions per account were full during tests.
+        cfg.liveSttEngine === 'gemini'
+          ? { gradiumStt: null }
+          : streamId && cfg.gradiumKey
+            ? {
+                // Words of the stream opened during speech; any mismatch falls back to one request.
+                gradiumStt: async (wav, opts) =>
+                  (await takeLiveSttStream(streamId, params.visitId, wav)) ??
+                  transcribeWavViaGradiumStt(wav, opts),
+              }
+            : undefined,
+      );
+      if (streamId) discardLiveSttStream(streamId);
+      transcript = stt.text.trim();
+      transcriptionMode = stt.mode;
+    }
   }
 
   // Ignore silence, coughs, or 1-char noise (allow 2-char "Ja"/"63" when answering a recent or active question)
@@ -1289,7 +1841,14 @@ export async function processLiveVoiceTurn(params: {
   const deterministicCandidate = extractDeterministicLiveTurn(transcript, params.checklistItems, {
     activeQuestion: params.activeQuestion,
     recentSegments: params.recentSegments,
+    startSeconds: startSec,
+    recordingMode: params.recordingMode,
   });
+  const speakerContext = {
+    visitId: params.visitId,
+    recordingMode: params.recordingMode,
+    acousticProfile,
+  };
 
   // Fast-path: pure question without any answer yet -> never waste an LLM roundtrip or fake an answer
   const qaSplit = splitQuestionAndAnswerInSameSegment(transcript);
@@ -1305,10 +1864,51 @@ export async function processLiveVoiceTurn(params: {
       checklistItems: params.checklistItems,
       recentSegments: params.recentSegments,
       activeQuestion: params.activeQuestion,
+      ...speakerContext,
     });
   }
 
-  if (cfg.geminiKey && params.checklistItems.length > 0) {
+  const willAskLlm = Boolean(cfg.geminiKey && params.checklistItems.length > 0);
+  let earlySpeaker: ReturnType<typeof resolveTurnSpeaker> | undefined;
+  if (willAskLlm && params.onEarlyResult) {
+    // The stateful speaker split runs exactly once per segment; the final phase reuses it.
+    earlySpeaker = resolveTurnSpeaker({
+      visitId: params.visitId,
+      text: transcript,
+      recordingMode: params.recordingMode,
+      recentSegments: params.recentSegments,
+      acousticProfile,
+      llmSpeakerHint: deterministicCandidate.speaker,
+    });
+    // The early phase only ticks spoken answers. Photo slots and signatures never get a value
+    // from speech, so they are left to the verified final phase (photo-still-required notes).
+    const itemById = new Map(params.checklistItems.map((it) => [it.id, it]));
+    const earlyCandidate: RawCandidateExtraction = {
+      ...deterministicCandidate,
+      updates: (deterministicCandidate.updates ?? []).filter((u) => {
+        const target = itemById.get(String(u.itemId ?? ''));
+        return Boolean(target && !isPurePhotoSlotItem(target) && !isSignatureTarget(target));
+      }),
+    };
+    const early = await applyVerifiedCandidateExtraction({
+      transcript,
+      startSec,
+      timestamp,
+      segId,
+      transcriptionMode,
+      extractionMode: 'deterministic',
+      rawExtracted: earlyCandidate,
+      checklistItems: params.checklistItems,
+      recentSegments: params.recentSegments,
+      activeQuestion: params.activeQuestion,
+      ...speakerContext,
+      resolvedSpeaker: earlySpeaker,
+      includeRisks: false,
+    });
+    await params.onEarlyResult({ ...early, phase: 'early' });
+  }
+
+  if (willAskLlm) {
     try {
       const compactCatalog = params.checklistItems.map((it) => ({
         id: it.id,
@@ -1317,6 +1917,9 @@ export async function processLiveVoiceTurn(params: {
         currentValue: it.value,
         hasPhotoEvidence: Boolean(it.hasPhotoEvidence),
         photoProposal: it.photoProposal,
+        ...(typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
       }));
       const contextBlock = (params.recentSegments ?? [])
         .slice(-5)
@@ -1327,27 +1930,31 @@ export async function processLiveVoiceTurn(params: {
         transcript,
         params.recentSegments,
       );
+      const modeHint = buildRecordingModeHint(params.recordingMode);
 
       const { data } = await generateGeminiJson<RawCandidateExtraction>({
         systemInstruction: [
           'Du bist der Echtzeit-Feld-Extraktor für eine PV- & Wärmepumpen-Hausbegehung.',
           'Analysiere NUR die aktuelle gesprochene Aussage (`AKTUELLES_SEGMENT`) im Kontext der bisherigen Sätze und ordne belegte Fakten den passenden `CHECKLISTEN_FELDERN` zu.',
           'STRENGE REGELN:',
-          '1. `speaker`: `"Kunde"` (wenn Hausbesitzer über sein Haus spricht) oder `"Berater"` (wenn Handwerker/Techniker diktiert/prüft).',
+          '1. `speaker`: `"Kunde"` (wenn Hausbesitzer über sein Haus spricht) oder `"Berater"` (wenn Handwerker/Techniker diktiert/prüft). Im Modus `solo_notes` IMMER `"Berater"`. Sonst den Sprecher NICHT bei jeder Redepause umschalten: nur bei eindeutigen Rollen-Signalen (Berater fragt mit Sie/Ihr/nächste Frage, Kunde antwortet mit wir haben/bei uns/unser), sonst beim vorherigen Sprecher bleiben.',
           '2. `verbatimQuote` MUSS ein 100% buchstabengetreuer Teilstring aus `AKTUELLES_SEGMENT` sein (keine Auslassungspunkte `...`, keine Umformulierung!).',
           '3. Erfinde NIEMALS Werte für nicht erwähnte Felder (`updates: []`, wenn das Segment nur Smalltalk oder NUR eine unbeantwortete Frage enthält).',
           '4. FOKUS AUF `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM`: Wenn der Berater diese Frage gerade gestellt hat (`beraterHatDieseFrageSoebenGestellt: true`, im vorherigen Satz oder vor einem `?` im selben Segment) oder `AKTUELLES_SEGMENT` diese Frage direkt beantwortet (auch kurz wie `"Ja"`, `"Nein"`, `"63 Ampere"`, `"10 kWp"`, `"Im Herbst"`), ordne die Antwort sofort `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM.itemId` zu!',
           '5. `proposedValue`: kurzer, präziser deutscher Fachwert (max. 45 Zeichen, z.B. `"Fußbodenheizung (EG)"`, `"Durchlauferhitzer"`, `"63 A"`, `"Ja"`, `"Nein"`). Bauteile immer ausschreiben, KEINE Abkürzungen wie `HK`, `FBH`, `WW`, `WP` oder `DLE` (nur Stockwerke `EG`, `OG`, `DG`, `KG` und Einheiten `A`, `kW`, `kWp`, `m` sind erlaubt).',
           '6. `contradictsPhoto`: `true` NUR wenn `hasPhotoEvidence: true` ist UND die gesprochene Aussage dem vorhandenen `photoProposal`/`currentValue` inhaltlich widerspricht!',
           '7. `requiresHumanReview`: `true` bei Gefahren/Unsicherheit (Asbest/Wellplatten vor 1993 -> `hazard:"asbestos_roof"`, Schraubsicherungen/Holztafel/kein SLS -> `hazard:"old_meter_cabinet"`, 35A Hausanschluss -> `hazard:"main_fuse_35a"`, Wärmepumpe <3m vor Fenster/Lichtschacht/Grenze -> `hazard:"hp_distance_r290"`, oder unklare Kundenaussage). Sonst `hazard:"none"`.',
+          '8. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Trägt ein Feld diesen Zeitstempel nahe am aktuellen Segment, hat der Berater die Frage gerade gestellt und abgehakt. Ordne auch kurze direkte Antworten (z.B. `"Ja, gerne"`, `"Nein, haben wir nicht"`, `"In 3 Wochen"`) diesem Feld zu, sofern `AKTUELLES_SEGMENT` wirklich eine Antwort enthält. Bei reinem Smalltalk NIEMALS ein Update erfinden.',
+          '9. FRAGE IST KEINE ANTWORT: Text vor dem `?` ist die Frage und NIE ein `verbatimQuote`. Hängt derselbe Sprecher an seine eigene Frage noch Wörter an (z.B. `"Welche Anlagengröße ist gewünscht? Bei 1 Stunde."`), ist das KEINE Antwort auf diese Frage: kein Update dafür. Nur wenn nach dem `?` klar eine andere Person antwortet (`"Ja, …"`, `"Nein, …"`, `"Bei uns …"`) oder im Modus `solo_notes` zählt der Teil nach dem `?` als Antwort.',
           'Antworte exakt als JSON: {"speaker":"Kunde","updates":[{"itemId":"...","proposedValue":"...","verbatimQuote":"...","contradictsPhoto":false,"requiresHumanReview":false,"hazard":"none","reason":"kurze deutsche Begründung"}]}',
         ].join('\n'),
         parts: [
           {
             text: [
+              modeHint,
               activeQBlock,
               contextBlock ? `BISHERIGER_KONTEXT:\n${contextBlock}\n` : '',
-              `AKTUELLES_SEGMENT:\n${transcript}\n`,
+              `AKTUELLES_SEGMENT (${timestamp}, ${startSec}s):\n${transcript}\n`,
               `CHECKLISTEN_FELDER:\n${JSON.stringify(compactCatalog)}`,
             ]
               .filter(Boolean)
@@ -1372,6 +1979,19 @@ export async function processLiveVoiceTurn(params: {
           geminiUpdates.unshift(detActiveHit);
         }
       }
+      // Safety net for pre-checked questions: if Gemini found nothing, keep the deterministic
+      // timestamp match on a pending item (still verified verbatim below).
+      if (geminiUpdates.length === 0) {
+        const pendingIds = new Set(
+          params.checklistItems
+            .filter((it) => typeof it.pendingAudioEvidenceAtSeconds === 'number')
+            .map((it) => it.id),
+        );
+        const detPendingHits = (deterministicCandidate.updates ?? []).filter((u) =>
+          pendingIds.has(String(u.itemId ?? '')),
+        );
+        geminiUpdates.push(...detPendingHits);
+      }
 
       rawExtracted = {
         speaker: data?.speaker ?? deterministicCandidate.speaker,
@@ -1387,7 +2007,7 @@ export async function processLiveVoiceTurn(params: {
     extractionMode = 'deterministic';
   }
 
-  return applyVerifiedCandidateExtraction({
+  const verified = await applyVerifiedCandidateExtraction({
     transcript,
     startSec,
     timestamp,
@@ -1398,7 +2018,10 @@ export async function processLiveVoiceTurn(params: {
     checklistItems: params.checklistItems,
     recentSegments: params.recentSegments,
     activeQuestion: params.activeQuestion,
+    ...speakerContext,
+    resolvedSpeaker: earlySpeaker,
   });
+  return earlySpeaker ? { ...verified, phase: 'final' } : verified;
 }
 
 /**
@@ -1418,6 +2041,7 @@ export async function processLiveVoiceTurnBatch(params: {
     segmentText?: string;
     startSeconds?: number;
   }[];
+  recordingMode?: VoiceRecordingMode;
   checklistItems: LiveChecklistTarget[];
   recentSegments?: LiveContextTurn[];
   activeQuestion?: ActiveQuestionContext | null;
@@ -1436,18 +2060,23 @@ export async function processLiveVoiceTurnBatch(params: {
         ? 'direct-text'
         : 'no-speech';
 
-      if (!transcript && chunk.audioBase64) {
-        const stt = await transcribeAudioBuffer({
-          audio: Buffer.from(chunk.audioBase64, 'base64'),
-          mimeType: chunk.mimeType,
-          language: 'de',
-        });
-        transcript = stt.text.trim();
-        transcriptionMode = stt.mode;
+      let acousticProfile: AcousticVoiceProfile | null = null;
+      if (chunk.audioBase64) {
+        const audioBuffer = Buffer.from(chunk.audioBase64, 'base64');
+        acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
+        if (!transcript) {
+          const stt = await transcribeAudioBuffer(
+            { audio: audioBuffer, mimeType: chunk.mimeType, language: 'de' },
+            getServerConfig().liveSttEngine === 'gemini' ? { gradiumStt: null } : undefined,
+          );
+          transcript = stt.text.trim();
+          transcriptionMode = stt.mode;
+        }
       }
 
       return {
         idx,
+        acousticProfile,
         clientChunkId: chunk.clientChunkId,
         startSec,
         timestamp,
@@ -1483,9 +2112,11 @@ export async function processLiveVoiceTurnBatch(params: {
           visitId: params.visitId,
           segmentText: entry.transcript,
           startSeconds: entry.startSec,
+          recordingMode: params.recordingMode,
           checklistItems: params.checklistItems,
           recentSegments: params.recentSegments,
           activeQuestion: params.activeQuestion,
+          acousticProfile: entry.acousticProfile,
         });
         results.push({
           clientChunkId: entry.clientChunkId,
@@ -1520,6 +2151,9 @@ export async function processLiveVoiceTurnBatch(params: {
         currentValue: it.value,
         hasPhotoEvidence: Boolean(it.hasPhotoEvidence),
         photoProposal: it.photoProposal,
+        ...(typeof it.pendingAudioEvidenceAtSeconds === 'number'
+          ? { pendingAudioEvidenceAtSeconds: it.pendingAudioEvidenceAtSeconds }
+          : {}),
       }));
       const contextBlock = (params.recentSegments ?? [])
         .slice(-5)
@@ -1534,17 +2168,19 @@ export async function processLiveVoiceTurnBatch(params: {
           'Du bist der Echtzeit-Feld-Extraktor für eine PV- & Wärmepumpen-Hausbegehung.',
           'Analysiere mehrere hintereinander offline aufgenommene Gesprächssegmente (`SEGMENT_0`, `SEGMENT_1`, ...) in chronologischer Reihenfolge.',
           'STRENGE REGELN:',
-          '1. Gib für jedes Segment mit `index` (`0`, `1`, ...) `speaker` (`"Kunde"` oder `"Berater"`) und `updates` an.',
+          '1. Gib für jedes Segment mit `index` (`0`, `1`, ...) `speaker` (`"Kunde"` oder `"Berater"`) und `updates` an. Im Modus `solo_notes` ist `speaker` IMMER `"Berater"`; sonst nur bei eindeutigen Rollen-Signalen wechseln.',
           '2. `verbatimQuote` MUSS ein 100% buchstabengetreuer Teilstring aus GENAU DIESEM `SEGMENT_index` sein!',
           '3. Wenn ein Segment eine Frage stellt (insbesondere `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM`) und das nächste Segment die Antwort liefert (z.B. `"Ja"`, `"Nein"`, `"63 Ampere"`), hat das Frage-Segment `updates: []` und das Antwort-Segment das passende Update.',
           '4. `proposedValue`: kurzer deutscher Fachwert ohne Abkürzungen wie `HK`, `FBH`, `WW`, `WP`, `DLE`.',
           '5. `contradictsPhoto`: `true` nur bei Widerspruch zu vorhandenem Foto-Wert (`hasPhotoEvidence: true`).',
           '6. `requiresHumanReview` & `hazard` (`"asbestos_roof"|"old_meter_cabinet"|"main_fuse_35a"|"hp_distance_r290"|"none"`) wie bei Einzel-Turns.',
+          '7. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Kurze direkte Antworten nahe diesem Zeitstempel gehören zu diesem Feld. Bei Smalltalk keine Updates erfinden.',
           'Antworte als JSON: {"segments":[{"index":0,"speaker":"Kunde","updates":[{"itemId":"...","proposedValue":"...","verbatimQuote":"...","contradictsPhoto":false,"requiresHumanReview":false,"hazard":"none","reason":"..."}]}]}',
         ].join('\n'),
         parts: [
           {
             text: [
+              buildRecordingModeHint(params.recordingMode),
               params.activeQuestion
                 ? `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM:\n${JSON.stringify(params.activeQuestion)}`
                 : '',
@@ -1608,6 +2244,8 @@ export async function processLiveVoiceTurnBatch(params: {
     const detCandidate = extractDeterministicLiveTurn(entry.transcript, workingChecklist, {
       activeQuestion: workingActiveQuestion,
       recentSegments: workingRecent,
+      startSeconds: entry.startSec,
+      recordingMode: params.recordingMode,
     });
 
     let rawExtracted: RawCandidateExtraction;
@@ -1626,6 +2264,16 @@ export async function processLiveVoiceTurnBatch(params: {
           (u) => u.itemId === workingActiveQuestion?.itemId,
         );
         if (detActive) mergedUpdates.unshift(detActive);
+      }
+      if (mergedUpdates.length === 0) {
+        const pendingIds = new Set(
+          workingChecklist
+            .filter((it) => typeof it.pendingAudioEvidenceAtSeconds === 'number')
+            .map((it) => it.id),
+        );
+        mergedUpdates.push(
+          ...(detCandidate.updates ?? []).filter((u) => pendingIds.has(String(u.itemId ?? ''))),
+        );
       }
       rawExtracted = {
         speaker: fromGemini?.speaker ?? detCandidate.speaker,
@@ -1647,6 +2295,9 @@ export async function processLiveVoiceTurnBatch(params: {
       checklistItems: workingChecklist,
       recentSegments: workingRecent,
       activeQuestion: workingActiveQuestion,
+      visitId: params.visitId,
+      recordingMode: params.recordingMode,
+      acousticProfile: entry.acousticProfile,
     });
 
     if (verifiedTurn.segment) {
@@ -1663,7 +2314,8 @@ export async function processLiveVoiceTurnBatch(params: {
       if (
         workingActiveQuestion &&
         verifiedTurn.patches.some(
-          (p) => p.itemId === workingActiveQuestion?.itemId && p.nextStatus === 'filled',
+          (p) =>
+            p.itemId === workingActiveQuestion?.itemId && p.nextStatus === 'filled' && !p.hedged,
         )
       ) {
         workingActiveQuestion = null;

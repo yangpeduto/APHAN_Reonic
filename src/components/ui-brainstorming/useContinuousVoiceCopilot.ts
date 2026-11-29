@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isAccessCodeRequired } from '../../apiAccess.ts';
 import type { Status } from '../../domain.ts';
+import type { ResolvedSpeakerLabel, VoiceRecordingMode } from './voiceSpeakerSplit.ts';
 import {
   enqueueVoiceChunk,
   listPendingVoiceChunks,
   removeVoiceChunk,
+  removeVoiceChunksForVisit,
   type QueuedVoiceChunk,
 } from './voiceChunkStore.ts';
 import {
@@ -24,6 +27,29 @@ import {
   type VisitRecordingPartMeta,
   type VisitRecordingSummary,
 } from './visitRecordingStore.ts';
+import {
+  createDictationFrameGate,
+  isDictationHoldActive,
+  publishVisitMicStream,
+} from './dictationSession.ts';
+import {
+  createRollingTranscriptStitcher,
+  isSilentOrNoiseTranscript,
+  sanitizeNoDashes,
+  stitchOverlappingTranscriptSlice,
+  tryInstantMatchActiveQuestion,
+  type ActiveQuestionTarget,
+  type InstantQuestionMatchResult,
+  type RollingTranscriptEntry,
+} from './liveRollingTranscript.ts';
+import {
+  createLiveSttStreamer,
+  isLiveSttStreamingSwitchedOff,
+  type LiveSttStreamPost,
+} from './liveSttStreamer.ts';
+import { pickSoloNoteQuestion, planAnswerFlush } from './soloNotesTap.ts';
+import { isSpokenRetractionOnly } from './spokenCorrection.ts';
+import { markVoiceTiming } from './voiceTiming.ts';
 
 const IDLE_BARS = [4, 4, 8, 5, 11, 6, 16, 26, 14, 22, 9, 18, 12, 6, 10, 5, 4, 4];
 
@@ -34,7 +60,10 @@ const ENVELOPE = [
 
 const TARGET_SAMPLE_RATE = 16_000;
 const PRE_ROLL_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.35); // 350 ms pre-speech pad
-const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.36); // 360 ms zero-PCM pad so Gradium delay_in_frames=16 never clips final syllable
+// Zero-PCM pad so Gradium (delay_in_frames=16) hears the last syllable. The pause detector counts
+// a soft word end ("…sechs") as silence already; with 360 ms Gradium heard "16.06.20" instead of
+// "16.06.2006" (measured 29.11.), 100 ms more was enough, 300 ms more leaves margin. Costs ~0.05 s STT.
+const TAIL_PAD_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.66);
 export const MIN_SPEECH_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.3); // allow crisp short answers ("Ja", "Nein", "63 Ampere")
 export const NATURAL_PAUSE_SILENCE_MS = 460; // cut briskly after ~0.46 s sentence pause
 export const BREATH_PAUSE_AFTER_SEC = 4.0; // after 4.0 s, cut on 300 ms breath pause
@@ -49,6 +78,63 @@ const MAX_RECONNECT_RETRY_MS = 2800;
 const MEDIA_RECORDER_BITRATE_BPS = 32_000;
 const MEDIA_RECORDER_TIMESLICE_MS = 2500;
 const RECORDER_STOP_TIMEOUT_MS = 1500;
+/** A tap-flush waits for the next audio frame (the last syllable); this long at most. */
+const ANSWER_FLUSH_MAX_WAIT_MS = 200;
+
+/** The live caption under the question card fades once nobody has spoken for this long. */
+const INTERIM_PREVIEW_IDLE_MS = 6000;
+/** An interim date ("16. Juni 2000" → "2006") ticks once it stood still this long. */
+const INSTANT_MATCH_SETTLE_MS = 400;
+
+type BrowserSpeechRecognitionEvent = {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: { isFinal: boolean; 0?: { transcript: string } };
+  };
+};
+
+type BrowserSpeechRecognitionInstance = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  maxAlternatives?: number;
+  onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognitionInstance;
+
+/**
+ * Progressive in-speech recognition for the instant tick of the displayed question.
+ * Only on desktop Chromium: there it runs next to the visit recording without taking the
+ * microphone away. Mobile browsers hand the microphone to the newest consumer (the original
+ * recording would go silent, see `dictationSession.ts`), Safari can mute the running track.
+ * Everywhere else the server's early deterministic phase does the instant tick.
+ */
+function getDesktopChromiumSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return null;
+  const ua = navigator.userAgent || '';
+  const isMobile =
+    /Android|iPad|iPhone|iPod|Mobile/i.test(ua) ||
+    (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
+  const isChromium = /\b(?:Chrome|Chromium|Edg)\//.test(ua) && !/\bOPR\//.test(ua);
+  if (isMobile || !isChromium) return null;
+  const win = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
+export type LiveTurnPhaseMeta = {
+  /** `early`: deterministic answer right after STT; `final`: LLM verification of the same segment. */
+  phase?: 'early' | 'final';
+};
 
 export type ActiveQuestionContext = {
   itemId: string;
@@ -66,6 +152,8 @@ export type LiveVoiceChecklistSnapshot = {
   requiresPhoto?: boolean;
   photoProposal?: string;
   humanEdited?: boolean;
+  /** Recording second of a `✓` pre-check whose spoken answer is still being matched. */
+  pendingAudioEvidenceAtSeconds?: number;
 };
 
 export type LiveTranscriptEntry = {
@@ -73,7 +161,7 @@ export type LiveTranscriptEntry = {
   visitId: string;
   timestamp: string;
   startSeconds: number;
-  speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+  speakerLabel: ResolvedSpeakerLabel;
   text: string;
   appliedLabels: string[];
   mode: string;
@@ -94,7 +182,7 @@ export type LiveTurnServerResponse = {
     timestamp: string;
     startSeconds: number;
     speaker: 'homeowner' | 'consultant' | 'voice_note';
-    speakerLabel: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerLabel: ResolvedSpeakerLabel;
     text: string;
   };
   patches: {
@@ -103,13 +191,17 @@ export type LiveTurnServerResponse = {
     proposedValue: string;
     shortValue: string;
     verbatimQuote: string;
-    speakerRole: 'Kunde' | 'Berater (Solo-Notiz)';
+    speakerRole: ResolvedSpeakerLabel;
     note: string;
     transcriptProposal?: string;
     protectedHumanEdit?: boolean;
     photoStillRequired?: boolean;
     matchedActiveQuestion?: boolean;
+    /** Set on the client (`spokenAnswerShape.ts`) or by a newer server: the answer is vague. */
+    hedged?: boolean;
   }[];
+  /** Two-phase turns: `early` (deterministic, before the LLM) and `final` (same segment id). */
+  phase?: 'early' | 'final';
   risks: {
     id: string;
     relatedItemId: string;
@@ -159,7 +251,7 @@ export type VisitRecordingApi = {
   ) => Promise<ResolvedRecordingPlayback | null>;
   getPartPlaybackSource: (partIndex: number) => Promise<ResolvedRecordingPlayback | null>;
   downloadRecording: (fileLabel?: string) => Promise<boolean>;
-  deleteRecording: () => Promise<void>;
+  deleteRecording: (options?: { silent?: boolean }) => Promise<void>;
 };
 
 class HttpTurnError extends Error {
@@ -329,6 +421,22 @@ async function stitchPartsToWavBlob(blobs: Blob[]): Promise<Blob | null> {
   }
 }
 
+/** One piece of the speech-to-text stream; `false` = stream not usable (old server, busy, offline). */
+const postLiveSttPiece: LiveSttStreamPost = async (body) => {
+  try {
+    const res = await fetch('/api/voice-stt-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return false;
+    const out = (await res.json()) as { accepted?: boolean };
+    return out.accepted === true;
+  } catch {
+    return false;
+  }
+};
+
 function appendTrailingSilence(samples: Int16Array, padSamples = TAIL_PAD_SAMPLES): Int16Array {
   const padded = new Int16Array(samples.length + padSamples);
   padded.set(samples, 0);
@@ -380,13 +488,40 @@ export function useContinuousVoiceCopilot(params: {
   isOffline: boolean;
   getChecklistSnapshot: () => LiveVoiceChecklistSnapshot[];
   getActiveQuestion?: () => ActiveQuestionContext | null;
-  onTurnEvaluated: (visitId: string, turn: LiveTurnServerResponse) => string[];
+  /** Own notes: is this question still unanswered? Binds a note to the question it began on. */
+  isQuestionStillOpen?: (itemId: string) => boolean;
+  /** Consent mode of a visit; `solo_notes` makes every turn a consultant note. */
+  getRecordingMode?: (visitId: string) => VoiceRecordingMode | undefined;
+  /**
+   * Hard gate before the microphone opens (signed consent or own notes). Without it nothing is
+   * recorded; there is no silent recording.
+   */
+  canStartListening?: (visitId: string) => boolean;
+  /** Richer view of the displayed question for the in-speech instant matcher. */
+  getInstantQuestionTarget?: () => ActiveQuestionTarget | null;
+  /**
+   * In-speech instant match of the displayed question (provisional, server verifies it).
+   * Returns `false` when the answer was not ticked (e.g. kept as a proposal that waits for OK).
+   */
+  onInstantQuestionMatched?: (
+    visitId: string,
+    match: InstantQuestionMatchResult,
+    segmentId: string,
+  ) => boolean | void;
+  onTurnEvaluated: (
+    visitId: string,
+    turn: LiveTurnServerResponse,
+    meta?: LiveTurnPhaseMeta,
+  ) => string[];
+  /** In-speech self-correction ("Ja, nee, doch nicht") right after an answer. */
+  onSpokenRetraction?: (visitId: string, text: string) => void;
   onNotify?: (message: string) => void;
 }) {
   const [isListening, setIsListening] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isProcessingChunk, setIsProcessingChunk] = useState(false);
   const [queuedOfflineCount, setQueuedOfflineCount] = useState(0);
+  const [interimPreview, setInterimPreview] = useState('');
   const [waveBars, setWaveBars] = useState<number[]>(IDLE_BARS);
   const [allTranscriptHistory, setAllTranscriptHistory] = useState<LiveTranscriptEntry[]>([]);
   const [statusBadgeByVisit, setStatusBadgeByVisit] = useState<Record<string, string>>({});
@@ -417,6 +552,21 @@ export function useContinuousVoiceCopilot(params: {
   const historyRef = useRef<LiveTranscriptEntry[]>([]);
   historyRef.current = allTranscriptHistory;
 
+  // Finals (LLM verification) of two-phase turns are applied strictly in request order.
+  const verifyChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Progressive browser recognition: stitched in its own shadow history (never shown as transcript:
+  // the server segments stay the transcript of record, linked to the original recording).
+  const rollingStitcherRef = useRef(createRollingTranscriptStitcher({ windowSeconds: 12 }));
+  const speechShadowHistoryRef = useRef<RollingTranscriptEntry[]>([]);
+  const instantMatchedValuesRef = useRef<Map<string, string>>(new Map());
+  const questionScopedWindowRef = useRef<{
+    visitId: string;
+    questionId: string | null;
+    text: string;
+  }>({ visitId: '', questionId: null, text: '' });
+  const interimPreviewTimerRef = useRef(0);
+  const settlingInstantMatchRef = useRef<{ key: string; timer: number } | null>(null);
+
   const recordingSummaryRef = useRef<VisitRecordingSummary>(recordingSummary);
   recordingSummaryRef.current = recordingSummary;
 
@@ -437,6 +587,10 @@ export function useContinuousVoiceCopilot(params: {
     fallbackWaveTimer: number;
     flushCurrentUtterance: (() => void) | null;
     flushReadyPauseUtterance: (() => void) | null;
+    flushAnswerWindow: (() => void) | null;
+    speechRecognition: BrowserSpeechRecognitionInstance | null;
+    speechRestartTimer: number;
+    cancelSttStream: (() => void) | null;
   }>({
     stream: null,
     audioCtx: null,
@@ -451,6 +605,10 @@ export function useContinuousVoiceCopilot(params: {
     fallbackWaveTimer: 0,
     flushCurrentUtterance: null,
     flushReadyPauseUtterance: null,
+    flushAnswerWindow: null,
+    speechRecognition: null,
+    speechRestartTimer: 0,
+    cancelSttStream: null,
   });
 
   const getCurrentTimelineSec = useCallback((): number => {
@@ -503,8 +661,202 @@ export function useContinuousVoiceCopilot(params: {
   }, [refreshVisitRecordingSummary]);
 
   const setVisitBadge = useCallback((visitId: string, badge: string) => {
-    setStatusBadgeByVisit((prev) => ({ ...prev, [visitId]: badge }));
+    const cleanBadge = sanitizeNoDashes(badge);
+    setStatusBadgeByVisit((prev) => ({ ...prev, [visitId]: cleanBadge }));
   }, []);
+
+  const showInterimPreview = useCallback((visitId: string, text: string) => {
+    if (visitId !== paramsRef.current.visitId) return;
+    setInterimPreview(text);
+    window.clearTimeout(interimPreviewTimerRef.current);
+    if (text) {
+      interimPreviewTimerRef.current = window.setTimeout(
+        () => setInterimPreview(''),
+        INTERIM_PREVIEW_IDLE_MS,
+      );
+    }
+  }, []);
+
+  /**
+   * Ticks the displayed question from an in-speech match (verbatim quote + recording timestamp).
+   * Returns the question now on the card, or `null` when nothing was ticked.
+   */
+  const commitInstantMatch = useCallback(
+    (opts: {
+      visitId: string;
+      questionId: string;
+      match: InstantQuestionMatchResult;
+      segmentId: string;
+      startSeconds: number;
+      recordingPartId: string | null;
+      offsetInPartSec: number;
+      isInterim: boolean;
+    }): ActiveQuestionTarget | null => {
+      const { match } = opts;
+      if (opts.visitId !== paramsRef.current.visitId) return null;
+      // A settled match fires later: the card must still show the same question.
+      const current = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+      if (!current || current.id !== opts.questionId) return null;
+
+      const dedupeKey = `${opts.visitId}::${match.itemId}`;
+      const normVal = match.proposedValue.trim().toLowerCase();
+      if (instantMatchedValuesRef.current.get(dedupeKey) === normVal) return null;
+      instantMatchedValuesRef.current.set(dedupeKey, normVal);
+
+      if (opts.recordingPartId) {
+        void saveRecordedSegmentLink({
+          segmentId: opts.segmentId,
+          visitId: opts.visitId,
+          partId: opts.recordingPartId,
+          startSeconds: opts.startSeconds,
+          offsetInPartSec: Math.max(0, opts.offsetInPartSec),
+        }).then(() => refreshVisitRecordingSummary(opts.visitId));
+      }
+
+      markVoiceTiming('instant_match', {
+        itemId: match.itemId,
+        value: match.proposedValue,
+        interim: opts.isInterim,
+      });
+      const ticked = paramsRef.current.onInstantQuestionMatched?.(
+        opts.visitId,
+        match,
+        opts.segmentId,
+      );
+      if (ticked !== false) setVisitBadge(opts.visitId, match.statusAnnouncement);
+
+      // A bare "Ja"/"Nein" for the just answered question must not bleed into the next one.
+      const nextFront = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+      questionScopedWindowRef.current = {
+        visitId: opts.visitId,
+        questionId: nextFront?.id ?? null,
+        text: '',
+      };
+      return nextFront;
+    },
+    [refreshVisitRecordingSummary, setVisitBadge],
+  );
+
+  const cancelSettlingInstantMatch = useCallback(() => {
+    const pending = settlingInstantMatchRef.current;
+    settlingInstantMatchRef.current = null;
+    if (pending) window.clearTimeout(pending.timer);
+  }, []);
+
+  /**
+   * Progressive browser recognition slice (desktop Chromium, online only):
+   * 1. Stitches overlapping interim/final results into the ongoing sentence (live caption).
+   * 2. Runs `tryInstantMatchActiveQuestion` on the rolling window and ticks the displayed
+   *    question at once, with verbatim quote + recording timestamp. The server turn for the
+   *    same audio arrives later and verifies (and may correct) it.
+   * 3. A self-correction right after a tick ("Ja, nee, doch nicht") turns that tick back into a
+   *    proposal and answers nothing else.
+   * Dictation holds and silence never reach this path.
+   */
+  const applyBrowserSpeechSlice = useCallback(
+    (slice: {
+      visitId: string;
+      text: string;
+      startSeconds: number;
+      durationSeconds: number;
+      isInterim: boolean;
+      recordingPartId: string | null;
+      offsetInPartSec: number;
+    }) => {
+      if (isDictationHoldActive()) return;
+      if (isSilentOrNoiseTranscript(slice.text, { hasActiveContext: true })) return;
+
+      const stitched = rollingStitcherRef.current.ingestSlice(
+        {
+          visitId: slice.visitId,
+          text: slice.text,
+          startSeconds: slice.startSeconds,
+          durationSeconds: slice.durationSeconds,
+          mode: 'browser-speech-de',
+          isInterim: slice.isInterim,
+        },
+        speechShadowHistoryRef.current,
+      );
+      if (stitched.ignored) return;
+      speechShadowHistoryRef.current = stitched.history.slice(-12);
+      showInterimPreview(slice.visitId, stitched.activeSentenceText);
+
+      if (isSpokenRetractionOnly(slice.text)) {
+        cancelSettlingInstantMatch();
+        paramsRef.current.onSpokenRetraction?.(slice.visitId, slice.text);
+        const front = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+        questionScopedWindowRef.current = {
+          visitId: slice.visitId,
+          questionId: front?.id ?? null,
+          text: '',
+        };
+        return;
+      }
+
+      const soloNotes = paramsRef.current.getRecordingMode?.(slice.visitId) === 'solo_notes';
+      // Up to 2 passes: one sentence may answer the displayed question and the one after it.
+      for (let pass = 0; pass < 2; pass++) {
+        if (slice.visitId !== paramsRef.current.visitId) break;
+        const activeQuestion = paramsRef.current.getInstantQuestionTarget?.() ?? null;
+        if (!activeQuestion) break;
+
+        const qWin = questionScopedWindowRef.current;
+        if (qWin.visitId !== slice.visitId || qWin.questionId !== activeQuestion.id) {
+          questionScopedWindowRef.current = {
+            visitId: slice.visitId,
+            questionId: activeQuestion.id,
+            text: pass === 0 ? slice.text : '',
+          };
+        } else if (pass === 0) {
+          questionScopedWindowRef.current = {
+            ...qWin,
+            text: stitchOverlappingTranscriptSlice(qWin.text, slice.text).mergedText,
+          };
+        }
+
+        const match = tryInstantMatchActiveQuestion({
+          rollingWindowText: stitched.rollingWindowText,
+          latestSliceText: slice.text,
+          questionScopedText: questionScopedWindowRef.current.text,
+          startSeconds: stitched.startSeconds,
+          activeQuestion,
+          speakerHint: soloNotes ? 'Berater (Solo-Notiz)' : undefined,
+          soloNotes,
+        });
+        if (!match) break;
+
+        const commitOpts = {
+          visitId: slice.visitId,
+          questionId: activeQuestion.id,
+          match,
+          segmentId: stitched.segmentId,
+          startSeconds: stitched.startSeconds,
+          recordingPartId: slice.recordingPartId,
+          offsetInPartSec: slice.offsetInPartSec,
+          isInterim: slice.isInterim,
+        };
+        if (match.settleBeforeTick && slice.isInterim) {
+          // "16. Juni 2000" may still become "2006": tick once the interim value stood still.
+          const key = `${slice.visitId}::${match.itemId}::${match.proposedValue}`;
+          if (settlingInstantMatchRef.current?.key === key) break;
+          cancelSettlingInstantMatch();
+          settlingInstantMatchRef.current = {
+            key,
+            timer: window.setTimeout(() => {
+              settlingInstantMatchRef.current = null;
+              commitInstantMatch(commitOpts);
+            }, INSTANT_MATCH_SETTLE_MS),
+          };
+          break;
+        }
+        cancelSettlingInstantMatch();
+
+        const nextFront = commitInstantMatch(commitOpts);
+        if (!nextFront || nextFront.id === activeQuestion.id) break;
+      }
+    },
+    [cancelSettlingInstantMatch, commitInstantMatch, showInterimPreview],
+  );
 
   const refreshOfflineCount = useCallback(async () => {
     const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
@@ -548,10 +900,12 @@ export function useContinuousVoiceCopilot(params: {
       if (data.skipped || !data.segment) {
         return null;
       }
+      const isFinalVerification = data.phase === 'final';
 
       if (isSimulated || data.transcriptionMode === 'direct-text') {
         simulatedSegmentIdsRef.current.add(data.segment.id);
-      } else if (hasAudioPayload) {
+      } else if (hasAudioPayload && !isFinalVerification) {
+        // The early phase already linked this segment id to the recording.
         await saveRecordedSegmentLink({
           segmentId: data.segment.id,
           visitId: targetVisitId,
@@ -561,7 +915,9 @@ export function useContinuousVoiceCopilot(params: {
         });
       }
 
-      const appliedLabels = paramsRef.current.onTurnEvaluated(targetVisitId, data);
+      const appliedLabels = paramsRef.current.onTurnEvaluated(targetVisitId, data, {
+        phase: data.phase,
+      });
       const entry: LiveTranscriptEntry = {
         id: data.segment.id,
         visitId: targetVisitId,
@@ -575,7 +931,7 @@ export function useContinuousVoiceCopilot(params: {
 
       if (appliedLabels.length > 0) {
         setVisitBadge(targetVisitId, appliedLabels.join(' · '));
-      } else {
+      } else if (!isFinalVerification) {
         setVisitBadge(targetVisitId, `Transkribiert (${data.segment.timestamp})`);
       }
 
@@ -597,7 +953,11 @@ export function useContinuousVoiceCopilot(params: {
       overrideChecklist?: LiveVoiceChecklistSnapshot[];
       overrideRecent?: { timestamp: string; speaker: string; text: string }[];
       overrideActiveQuestion?: ActiveQuestionContext | null;
+      recordingMode?: VoiceRecordingMode;
       signal?: AbortSignal;
+      /** Chunk id for the opt-in latency marks (`voiceTiming.ts`). */
+      timingKey?: string;
+      sttStreamId?: string;
     }): Promise<LiveTurnServerResponse | null> => {
       const checklistItems = payload.overrideChecklist ?? paramsRef.current.getChecklistSnapshot();
       const recentSegments =
@@ -625,34 +985,113 @@ export function useContinuousVoiceCopilot(params: {
           mimeType: payload.mimeType,
           segmentText: payload.segmentText,
           startSeconds: payload.startSeconds,
+          recordingMode:
+            payload.recordingMode ?? paramsRef.current.getRecordingMode?.(payload.targetVisitId),
           checklistItems,
           recentSegments,
           activeQuestion: activeQuestion ?? undefined,
+          // Two-phase answer: deterministic ticks right after STT, LLM verification afterwards.
+          stream: true,
+          // Speech-to-text already started during speech (server checks it is this exact audio).
+          ...(payload.sttStreamId ? { sttStreamId: payload.sttStreamId } : {}),
         }),
       });
 
       if (!res.ok) {
         throw new HttpTurnError(res.status);
       }
+      markVoiceTiming('http_headers', { chunkId: payload.timingKey });
 
-      const data = (await res.json()) as LiveTurnServerResponse;
-      const entry = await applyEvaluatedTurnResult({
-        targetVisitId: payload.targetVisitId,
-        data,
-        isSimulated: payload.isSimulated,
-        hasAudioPayload: Boolean(payload.audioBase64),
-        recordingPartId: payload.recordingPartId,
-        offsetInPartSec: payload.offsetInPartSec,
-      });
-
-      if (entry) {
+      const applyTurn = async (data: LiveTurnServerResponse) => {
+        markVoiceTiming('line', {
+          chunkId: payload.timingKey,
+          phase: data.phase ?? 'single',
+          text: data.segment?.text ?? '',
+          skipped: Boolean(data.skipped),
+          speaker: data.segment?.speakerLabel,
+          patches: data.patches.map((p) => `${p.itemId}:${p.nextStatus}:${p.proposedValue}`),
+        });
+        const entry = await applyEvaluatedTurnResult({
+          targetVisitId: payload.targetVisitId,
+          data,
+          isSimulated: payload.isSimulated,
+          hasAudioPayload: Boolean(payload.audioBase64),
+          recordingPartId: payload.recordingPartId,
+          offsetInPartSec: payload.offsetInPartSec,
+        });
+        markVoiceTiming('applied', { chunkId: payload.timingKey, phase: data.phase ?? 'single' });
+        if (!entry) return;
+        if (data.phase === 'final') {
+          // Same segment: the transcript line stays, only new labels are added.
+          setAllTranscriptHistory((prev) =>
+            prev.map((h) =>
+              h.id === entry.id
+                ? {
+                    ...h,
+                    appliedLabels: Array.from(
+                      new Set([...h.appliedLabels, ...entry.appliedLabels]),
+                    ),
+                  }
+                : h,
+            ),
+          );
+          return;
+        }
         if (payload.audioBase64) {
           void refreshVisitRecordingSummary(payload.targetVisitId);
         }
         setAllTranscriptHistory((prev) => [...prev, entry]);
+      };
+
+      const isNdjson = (res.headers.get('content-type') ?? '').includes('ndjson');
+      if (!isNdjson || !res.body) {
+        const data = (await res.json()) as LiveTurnServerResponse;
+        await applyTurn(data);
+        return data;
       }
 
-      return data;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      let streamDone = false;
+      const nextTurn = async (): Promise<LiveTurnServerResponse | null> => {
+        for (;;) {
+          const newline = buffered.indexOf('\n');
+          if (newline >= 0) {
+            const line = buffered.slice(0, newline).trim();
+            buffered = buffered.slice(newline + 1);
+            if (line) return JSON.parse(line) as LiveTurnServerResponse;
+            continue;
+          }
+          if (streamDone) {
+            const rest = buffered.trim();
+            buffered = '';
+            return rest ? (JSON.parse(rest) as LiveTurnServerResponse) : null;
+          }
+          const { value, done } = await reader.read();
+          if (done) streamDone = true;
+          else buffered += decoder.decode(value, { stream: true });
+        }
+      };
+
+      const first = await nextTurn();
+      if (!first) throw new HttpTurnError(502);
+      await applyTurn(first);
+
+      if (first.phase === 'early') {
+        // The queue moves on right away; the LLM verification lands in the background, in order.
+        const previous = verifyChainRef.current;
+        const verification = (async () => {
+          const final = await nextTurn().catch(() => null);
+          await previous;
+          if (final && paramsRef.current.visitId === payload.targetVisitId) {
+            await applyTurn(final);
+          }
+        })();
+        verifyChainRef.current = verification.catch(() => {});
+      }
+
+      return first;
     },
     [applyEvaluatedTurnResult, refreshVisitRecordingSummary],
   );
@@ -682,6 +1121,9 @@ export function useContinuousVoiceCopilot(params: {
         body: JSON.stringify({
           visitId: payload.targetVisitId,
           chunks: encodedChunks,
+          recordingMode:
+            payload.chunks.find((c) => c.recordingMode)?.recordingMode ??
+            paramsRef.current.getRecordingMode?.(payload.targetVisitId),
           checklistItems: payload.checklistItems,
           recentSegments: payload.recentSegments,
           activeQuestion: payload.activeQuestion ?? undefined,
@@ -703,6 +1145,13 @@ export function useContinuousVoiceCopilot(params: {
 
       for (const item of body.results ?? []) {
         const sourceChunk = chunkById.get(item.clientChunkId);
+        markVoiceTiming('line', {
+          chunkId: item.clientChunkId,
+          phase: 'batch',
+          text: item.turn.segment?.text ?? '',
+          skipped: Boolean(item.turn.skipped),
+          patches: item.turn.patches.map((p) => `${p.itemId}:${p.nextStatus}:${p.proposedValue}`),
+        });
         const entry = await applyEvaluatedTurnResult({
           targetVisitId: payload.targetVisitId,
           data: item.turn,
@@ -769,6 +1218,7 @@ export function useContinuousVoiceCopilot(params: {
               }
 
               if (batch.length >= 2) {
+                markVoiceTiming('submit_batch', { chunkIds: batch.map((c) => c.id) });
                 const batchResults = await submitBatchTurnPayload({
                   targetVisitId: drainVisitId,
                   chunks: batch,
@@ -804,6 +1254,17 @@ export function useContinuousVoiceCopilot(params: {
             }
 
             const nextChunk = pending[0];
+            markVoiceTiming('submit', { chunkId: nextChunk.id, queued: pending.length });
+            const currentQuestion = paramsRef.current.getActiveQuestion?.() ?? null;
+            // Own notes: the note answers the question it began on while that is still open.
+            const turnQuestion =
+              nextChunk.recordingMode === 'solo_notes' && paramsRef.current.isQuestionStillOpen
+                ? pickSoloNoteQuestion(
+                    nextChunk.askedQuestion,
+                    currentQuestion,
+                    paramsRef.current.isQuestionStillOpen,
+                  )
+                : currentQuestion;
             const audioBase64 = await blobToBase64(nextChunk.wavBlob);
             const turnOut = await submitSingleTurnPayload({
               targetVisitId: nextChunk.visitId,
@@ -812,10 +1273,13 @@ export function useContinuousVoiceCopilot(params: {
               startSeconds: nextChunk.startSeconds,
               recordingPartId: nextChunk.recordingPartId,
               offsetInPartSec: nextChunk.offsetInPartSec,
+              recordingMode: nextChunk.recordingMode,
               overrideChecklist: workingChecklist,
               overrideRecent: workingRecent,
-              overrideActiveQuestion: paramsRef.current.getActiveQuestion?.() ?? null,
+              overrideActiveQuestion: turnQuestion,
               signal: abortCtrl.signal,
+              timingKey: nextChunk.id,
+              sttStreamId: nextChunk.sttStreamId,
             });
             if (turnOut && !turnOut.skipped && turnOut.segment) {
               workingChecklist = paramsRef.current.getChecklistSnapshot();
@@ -834,6 +1298,10 @@ export function useContinuousVoiceCopilot(params: {
             retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
           } catch (err) {
             if (abortCtrl.signal.aborted || paramsRef.current.isOffline) {
+              break;
+            }
+            if (err instanceof HttpTurnError && err.status === 401 && isAccessCodeRequired()) {
+              setVisitBadge(drainVisitId, 'Zugangscode fehlt · bitte Jury-Link öffnen');
               break;
             }
             // Drop malformed 400/422 chunks so a single bad payload can never poison-pill the queue
@@ -955,6 +1423,9 @@ export function useContinuousVoiceCopilot(params: {
       startSeconds: number,
       capturedVisitId: string,
       recordingMeta?: { partId: string | null; offsetInPartSec: number },
+      timing?: { lastVoiceAtMs: number; sealedAtMs: number },
+      sttStreamId?: string,
+      askedQuestion?: ActiveQuestionContext | null,
     ) => {
       if (samples.length < MIN_SPEECH_SAMPLES) return;
       const paddedSamples = appendTrailingSilence(samples, TAIL_PAD_SAMPLES);
@@ -973,9 +1444,28 @@ export function useContinuousVoiceCopilot(params: {
         wavBlob,
         recordingPartId: recordingMeta?.partId ?? undefined,
         offsetInPartSec: recordingMeta?.offsetInPartSec,
+        recordingMode: paramsRef.current.getRecordingMode?.(capturedVisitId),
+        ...(sttStreamId ? { sttStreamId } : {}),
+        ...(askedQuestion
+          ? {
+              askedQuestion: {
+                itemId: askedQuestion.itemId,
+                label: askedQuestion.label,
+                question: askedQuestion.question,
+              },
+            }
+          : {}),
       };
 
+      markVoiceTiming('seal', {
+        chunkId: chunk.id,
+        lastVoiceAt: timing?.lastVoiceAtMs,
+        sealedAt: timing?.sealedAtMs,
+        audioMs: durationMs,
+        streamed: Boolean(sttStreamId),
+      });
       await enqueueVoiceChunk(chunk);
+      markVoiceTiming('enqueued', { chunkId: chunk.id });
       const pending = await listPendingVoiceChunks(capturedVisitId);
       if (paramsRef.current.visitId === capturedVisitId) {
         setQueuedOfflineCount(pending.length);
@@ -994,14 +1484,41 @@ export function useContinuousVoiceCopilot(params: {
     [drainQueue, setVisitBadge],
   );
 
+  const stopBrowserSpeechRecognition = useCallback(() => {
+    const res = audioResourcesRef.current;
+    if (res.speechRestartTimer) {
+      window.clearTimeout(res.speechRestartTimer);
+      res.speechRestartTimer = 0;
+    }
+    const recognition = res.speechRecognition;
+    res.speechRecognition = null;
+    if (recognition) {
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try {
+        recognition.abort();
+      } catch {
+        // already stopped
+      }
+    }
+  }, []);
+
   const teardownAudio = useCallback(
     (flushTail: boolean) => {
       const res = audioResourcesRef.current;
+      stopBrowserSpeechRecognition();
+      cancelSettlingInstantMatch();
+      window.clearTimeout(interimPreviewTimerRef.current);
+      setInterimPreview('');
       if (flushTail && res.flushCurrentUtterance) {
         res.flushCurrentUtterance();
       }
       res.flushCurrentUtterance = null;
       res.flushReadyPauseUtterance = null;
+      res.flushAnswerWindow = null;
+      res.cancelSttStream?.();
+      res.cancelSttStream = null;
 
       if (res.rafId) {
         window.cancelAnimationFrame(res.rafId);
@@ -1097,8 +1614,22 @@ export function useContinuousVoiceCopilot(params: {
         }
       }
     },
-    [refreshVisitRecordingSummary],
+    [cancelSettlingInstantMatch, refreshVisitRecordingSummary, stopBrowserSpeechRecognition],
   );
+
+  // Offline: no cloud recognition; the original recording and the local queue keep running.
+  useEffect(() => {
+    if (params.isOffline) stopBrowserSpeechRecognition();
+  }, [params.isOffline, stopBrowserSpeechRecognition]);
+
+  /**
+   * Own notes: the tap on the card while recording. Seals what was said since the last cut and
+   * evaluates it now; the recording keeps running. Silence: nothing happens.
+   */
+  const flushAnswerNow = useCallback(() => {
+    if (!isListeningRef.current) return;
+    audioResourcesRef.current.flushAnswerWindow?.();
+  }, []);
 
   const stopListening = useCallback(() => {
     if (!isListeningRef.current) return;
@@ -1110,9 +1641,15 @@ export function useContinuousVoiceCopilot(params: {
   const startListening = useCallback(async () => {
     if (isListeningRef.current) return;
     const sessionVisitId = paramsRef.current.visitId;
+    if (
+      paramsRef.current.canStartListening &&
+      !paramsRef.current.canStartListening(sessionVisitId)
+    ) {
+      return;
+    }
     isListeningRef.current = true;
     setIsListening(true);
-    setVisitBadge(sessionVisitId, 'Hört dauerhaft zu · wertet bei Sprechpause sofort aus');
+    setVisitBadge(sessionVisitId, 'Hört live mit · klare Antworten werden sofort abgehakt');
 
     const startAnimatedFallbackWave = () => {
       let tick = 0;
@@ -1176,6 +1713,8 @@ export function useContinuousVoiceCopilot(params: {
       setElapsedSeconds(Math.floor(sessionStartOffsetSec));
 
       audioResourcesRef.current.stream = stream;
+      // Field dictation listens on this same stream instead of opening a second microphone.
+      publishVisitMicStream(stream);
       audioResourcesRef.current.sessionStartOffsetSec = sessionStartOffsetSec;
       audioResourcesRef.current.sessionStartedAtMs = sessionStartedAtMs;
       audioResourcesRef.current.activeRecordingVisitId = sessionVisitId;
@@ -1289,7 +1828,7 @@ export function useContinuousVoiceCopilot(params: {
       }
       if (audioCtx.state !== 'running') {
         paramsRef.current.onNotify?.(
-          'Audio im Browser angehalten — bitte die Karte noch einmal antippen',
+          'Audio im Browser angehalten: bitte die Karte noch einmal antippen',
         );
       }
 
@@ -1351,6 +1890,26 @@ export function useContinuousVoiceCopilot(params: {
       let noiseFloor = 0.006;
       let utterancePeakRms = 0;
       let utteranceMinRms = 1;
+      let lastVoiceFrameAt = 0;
+      // The card question when this note began (own notes bind the answer to it, `soloNotesTap.ts`).
+      let speechQuestion: ActiveQuestionContext | null = null;
+      let speechOnsetAtMs = 0;
+      // A tap asked to evaluate now: the next audio frame (the last syllable) seals the note.
+      let answerFlushRequested = false;
+      let answerFlushTimer = 0;
+      const captureSpeechQuestion = () => {
+        speechQuestion = paramsRef.current.getActiveQuestion?.() ?? null;
+      };
+      // Speech-to-text during speech: the same frames that go into the sealed WAV, in order.
+      const sttStreamer = createLiveSttStreamer({
+        visitId: sessionVisitId,
+        isEnabled: () =>
+          !paramsRef.current.isOffline &&
+          paramsRef.current.visitId === sessionVisitId &&
+          !isLiveSttStreamingSwitchedOff(),
+        post: postLiveSttPiece,
+      });
+      audioResourcesRef.current.cancelSttStream = () => sttStreamer.cancel();
 
       const pushToPreRoll = (pcm: Int16Array) => {
         for (let i = 0; i < pcm.length; i++) {
@@ -1371,6 +1930,7 @@ export function useContinuousVoiceCopilot(params: {
       };
 
       const resetUtteranceTracking = () => {
+        sttStreamer.cancel();
         activeChunks = [];
         activeSampleCount = 0;
         inSpeech = false;
@@ -1406,24 +1966,33 @@ export function useContinuousVoiceCopilot(params: {
         const capturedStart = speechStartSec;
         const capturedPartId = audioResourcesRef.current.activeRecordingPartId;
         const capturedOffsetInPart = Math.max(0, capturedStart - sessionStartOffsetSec);
+        const sttStreamId = sttStreamer.end();
+        const capturedQuestion = speechQuestion;
 
         if (keepOverlapTail) {
           const tailLen = Math.min(merged.length, Math.round(TARGET_SAMPLE_RATE * 0.2));
           const tail = merged.slice(merged.length - tailLen);
+          sttStreamer.begin([tail]);
           activeChunks = [tail];
           activeSampleCount = tail.length;
           speechStartSec = getCurrentTimelineSec();
           silenceMs = 0;
           utterancePeakRms = 0;
           utteranceMinRms = 1;
+          captureSpeechQuestion();
         } else {
           resetUtteranceTracking();
         }
 
-        void handleSealedWavChunk(merged, capturedStart, sessionVisitId, {
-          partId: capturedPartId,
-          offsetInPartSec: capturedOffsetInPart,
-        });
+        void handleSealedWavChunk(
+          merged,
+          capturedStart,
+          sessionVisitId,
+          { partId: capturedPartId, offsetInPartSec: capturedOffsetInPart },
+          { lastVoiceAtMs: lastVoiceFrameAt, sealedAtMs: performance.now() },
+          sttStreamId,
+          capturedQuestion,
+        );
       };
 
       audioResourcesRef.current.flushCurrentUtterance = () => {
@@ -1440,8 +2009,39 @@ export function useContinuousVoiceCopilot(params: {
         }
       };
 
+      // Own notes, tap while recording: evaluate what was said since the last cut right now,
+      // without waiting for a pause. Silence: nothing happens and the pre-roll stays.
+      const runAnswerFlush = () => {
+        answerFlushRequested = false;
+        window.clearTimeout(answerFlushTimer);
+        const plan = planAnswerFlush({
+          inSpeech,
+          heldSamples: activeSampleCount,
+          minSpeechSamples: MIN_SPEECH_SAMPLES,
+          msSinceSpeechOnset: performance.now() - speechOnsetAtMs,
+        });
+        markVoiceTiming('tap_flush', { plan, audioMs: Math.round(activeSampleCount / 16) });
+        if (plan === 'seal') sealCurrentUtterance(false);
+        else if (plan === 'drop') resetUtteranceTracking();
+      };
+      audioResourcesRef.current.flushAnswerWindow = () => {
+        if (answerFlushRequested) return;
+        answerFlushRequested = true;
+        answerFlushTimer = window.setTimeout(() => {
+          if (answerFlushRequested && isListeningRef.current) runAnswerFlush();
+        }, ANSWER_FLUSH_MAX_WAIT_MS);
+      };
+
+      // Field dictation is the consultant filling a form, not a customer statement: while it
+      // runs, no microphone frame reaches the conversation analysis (see dictationSession.ts).
+      const skipFrameForDictation = createDictationFrameGate({
+        sealBefore: () => audioResourcesRef.current.flushCurrentUtterance?.(),
+        discardHeld: resetUtteranceTracking,
+      });
+
       processor.onaudioprocess = (ev) => {
         if (!isListeningRef.current) return;
+        if (skipFrameForDictation()) return;
         const channel = ev.inputBuffer.getChannelData(0);
         let sumSq = 0;
         for (let i = 0; i < channel.length; i++) {
@@ -1459,11 +2059,13 @@ export function useContinuousVoiceCopilot(params: {
         }
         const threshold = Math.max(0.012, Math.min(0.14, noiseFloor * 2.4));
         const isVoiceFrame = rms >= threshold;
+        if (isVoiceFrame) lastVoiceFrameAt = performance.now();
 
         if (!inSpeech) {
           if (isVoiceFrame) {
             speechHoldMs += frameDurationMs;
             if (speechHoldMs >= 95) {
+              markVoiceTiming('vad_start');
               inSpeech = true;
               silenceMs = 0;
               utterancePeakRms = rms;
@@ -1475,17 +2077,23 @@ export function useContinuousVoiceCopilot(params: {
               const preRoll = readOrderedPreRoll();
               activeChunks = preRoll.length > 0 ? [preRoll, pcm16] : [pcm16];
               activeSampleCount = preRoll.length + pcm16.length;
+              sttStreamer.begin(activeChunks);
+              captureSpeechQuestion();
+              speechOnsetAtMs = performance.now();
+              if (answerFlushRequested) runAnswerFlush();
               return;
             }
           } else {
             speechHoldMs = Math.max(0, speechHoldMs - frameDurationMs * 0.5);
           }
           pushToPreRoll(pcm16);
+          if (answerFlushRequested) runAnswerFlush();
           return;
         }
 
         activeChunks.push(pcm16);
         activeSampleCount += pcm16.length;
+        sttStreamer.push(pcm16);
         utterancePeakRms = Math.max(utterancePeakRms, rms);
         utteranceMinRms = Math.min(utteranceMinRms, rms);
         const utteranceSec = activeSampleCount / TARGET_SAMPLE_RATE;
@@ -1496,7 +2104,9 @@ export function useContinuousVoiceCopilot(params: {
           silenceMs += frameDurationMs;
         }
 
-        if (
+        if (answerFlushRequested) {
+          runAnswerFlush();
+        } else if (
           (utteranceSec >= 0.42 && silenceMs >= NATURAL_PAUSE_SILENCE_MS) ||
           (utteranceSec >= BREATH_PAUSE_AFTER_SEC && silenceMs >= BREATH_PAUSE_SILENCE_MS)
         ) {
@@ -1505,6 +2115,128 @@ export function useContinuousVoiceCopilot(params: {
           sealCurrentUtterance(true);
         }
       };
+
+      // 3. Progressive in-speech recognition (desktop Chromium, online) for the instant tick of
+      //    the displayed question. The original recording above stays the source of truth.
+      const SpeechRecCtor = paramsRef.current.isOffline
+        ? null
+        : getDesktopChromiumSpeechRecognitionCtor();
+      if (SpeechRecCtor && paramsRef.current.getInstantQuestionTarget) {
+        try {
+          const recognition = new SpeechRecCtor();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.lang = 'de-DE';
+          recognition.maxAlternatives = 1;
+          let fatalError = false;
+          let lastInterimMs = 0;
+          let utteranceStartSec: number | null = null;
+          // An utterance that overlapped a field dictation is dropped as a whole (its final
+          // result can arrive after the hold ended and would still contain dictated words).
+          let utteranceTouchedDictation = false;
+          const isCurrent = () =>
+            audioResourcesRef.current.speechRecognition === recognition &&
+            isListeningRef.current &&
+            !paramsRef.current.isOffline;
+
+          // Safety net: if the browser ever mutes the recording track, recognition yields at once.
+          stream.getAudioTracks()[0]?.addEventListener(
+            'mute',
+            () => {
+              if (audioResourcesRef.current.speechRecognition !== recognition) return;
+              fatalError = true;
+              stopBrowserSpeechRecognition();
+            },
+            { once: true },
+          );
+
+          recognition.onresult = (ev) => {
+            if (!isCurrent()) return;
+            let interimText = '';
+            let finalText = '';
+            for (let i = ev.resultIndex; i < ev.results.length; i++) {
+              const item = ev.results[i];
+              const piece = item?.[0]?.transcript ?? '';
+              if (!piece) continue;
+              if (item.isFinal) finalText += ` ${piece}`;
+              else interimText += ` ${piece}`;
+            }
+            markVoiceTiming('speech_result', {
+              final: finalText.trim(),
+              interim: interimText.trim(),
+            });
+            const nowMs = Date.now();
+            if (isDictationHoldActive(nowMs)) utteranceTouchedDictation = true;
+            if (utteranceTouchedDictation) {
+              if (finalText.trim()) {
+                utteranceTouchedDictation = false;
+                utteranceStartSec = null;
+              }
+              return;
+            }
+            if (utteranceStartSec === null) {
+              utteranceStartSec = Math.max(sessionStartOffsetSec, getCurrentTimelineSec() - 0.8);
+            }
+            const startSec = utteranceStartSec;
+            const partId = audioResourcesRef.current.activeRecordingPartId;
+            if (finalText.trim()) {
+              utteranceStartSec = null;
+              lastInterimMs = nowMs;
+              applyBrowserSpeechSlice({
+                visitId: sessionVisitId,
+                text: finalText.trim(),
+                startSeconds: startSec,
+                durationSeconds: 1.2,
+                isInterim: false,
+                recordingPartId: partId,
+                offsetInPartSec: startSec - sessionStartOffsetSec,
+              });
+            } else if (interimText.trim() && nowMs - lastInterimMs >= 220) {
+              lastInterimMs = nowMs;
+              applyBrowserSpeechSlice({
+                visitId: sessionVisitId,
+                text: interimText.trim(),
+                startSeconds: startSec,
+                durationSeconds: 0.9,
+                isInterim: true,
+                recordingPartId: partId,
+                offsetInPartSec: startSec - sessionStartOffsetSec,
+              });
+            }
+          };
+
+          recognition.onerror = (ev) => {
+            const code = ev?.error ?? '';
+            if (
+              code === 'not-allowed' ||
+              code === 'service-not-allowed' ||
+              code === 'audio-capture' ||
+              code === 'language-not-supported' ||
+              code === 'network'
+            ) {
+              fatalError = true;
+            }
+          };
+
+          recognition.onend = () => {
+            if (fatalError || !isCurrent()) return;
+            // Chromium ends continuous recognition after a while; restart quietly.
+            audioResourcesRef.current.speechRestartTimer = window.setTimeout(() => {
+              if (fatalError || !isCurrent()) return;
+              try {
+                recognition.start();
+              } catch {
+                stopBrowserSpeechRecognition();
+              }
+            }, 240);
+          };
+
+          audioResourcesRef.current.speechRecognition = recognition;
+          recognition.start();
+        } catch {
+          stopBrowserSpeechRecognition();
+        }
+      }
     } catch {
       discardGestureAudioCtx();
       // Not a fake waveform: with a blocked microphone nothing is heard, so nothing may move.
@@ -1512,10 +2244,17 @@ export function useContinuousVoiceCopilot(params: {
       setIsListening(false);
       setWaveBars(IDLE_BARS);
       paramsRef.current.onNotify?.(
-        'Mikrofon blockiert — in Safari: Einstellungen für 127.0.0.1 → Mikrofon „Erlauben“',
+        'Mikrofon blockiert. In Safari: Einstellungen für 127.0.0.1 → Mikrofon „Erlauben“',
       );
     }
-  }, [getCurrentTimelineSec, handleSealedWavChunk, refreshVisitRecordingSummary, setVisitBadge]);
+  }, [
+    applyBrowserSpeechSlice,
+    getCurrentTimelineSec,
+    handleSealedWavChunk,
+    refreshVisitRecordingSummary,
+    setVisitBadge,
+    stopBrowserSpeechRecognition,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -1676,22 +2415,53 @@ export function useContinuousVoiceCopilot(params: {
     [flushActiveRecordingSlice, refreshVisitRecordingSummary],
   );
 
-  const deleteRecording = useCallback(async (): Promise<void> => {
+  /**
+   * Consent withdrawn: stops at once without sealing the current utterance and deletes the audio
+   * of this visit that was buffered but not processed yet. Returns the number of deleted chunks.
+   */
+  const stopAndDiscardPendingAudio = useCallback(async (): Promise<number> => {
     const targetVisitId = paramsRef.current.visitId;
     if (isListeningRef.current) {
-      stopListening();
+      isListeningRef.current = false;
+      setIsListening(false);
+      teardownAudio(false);
     }
     await lastRecorderStopRef.current;
-    await deleteVisitRecording(targetVisitId);
-    const empty = createEmptyRecordingSummary(targetVisitId);
-    if (paramsRef.current.visitId === targetVisitId) {
-      recordingSummaryRef.current = empty;
-      setRecordingSummary(empty);
-      elapsedRef.current = 0;
-      setElapsedSeconds(0);
-    }
-    paramsRef.current.onNotify?.('Aufnahme gelöscht');
-  }, [stopListening]);
+    const removed = await removeVoiceChunksForVisit(targetVisitId);
+    if (paramsRef.current.visitId === targetVisitId) setQueuedOfflineCount(0);
+    return removed;
+  }, [teardownAudio]);
+
+  /** Removes the live transcript lines ("Verlauf") of one visit. */
+  const clearVisitTranscript = useCallback((targetVisitId: string) => {
+    setAllTranscriptHistory((prev) => prev.filter((h) => h.visitId !== targetVisitId));
+    setStatusBadgeByVisit((prev) => {
+      if (!(targetVisitId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetVisitId];
+      return next;
+    });
+  }, []);
+
+  const deleteRecording = useCallback(
+    async (options?: { silent?: boolean }): Promise<void> => {
+      const targetVisitId = paramsRef.current.visitId;
+      if (isListeningRef.current) {
+        stopListening();
+      }
+      await lastRecorderStopRef.current;
+      await deleteVisitRecording(targetVisitId);
+      const empty = createEmptyRecordingSummary(targetVisitId);
+      if (paramsRef.current.visitId === targetVisitId) {
+        recordingSummaryRef.current = empty;
+        setRecordingSummary(empty);
+        elapsedRef.current = 0;
+        setElapsedSeconds(0);
+      }
+      if (!options?.silent) paramsRef.current.onNotify?.('Aufnahme gelöscht');
+    },
+    [stopListening],
+  );
 
   const recording = useMemo<VisitRecordingApi>(
     () => ({
@@ -1725,6 +2495,28 @@ export function useContinuousVoiceCopilot(params: {
     ],
   );
 
+  /**
+   * Final sync before the visit summary: seals an utterance waiting in a pause, then waits (bounded)
+   * until every locally buffered chunk has been evaluated, so pre-checked questions get their quote.
+   */
+  const flushAndSyncPendingAudio = useCallback(async (): Promise<void> => {
+    if (paramsRef.current.isOffline) return;
+    audioResourcesRef.current.flushReadyPauseUtterance?.();
+    await drainQueue();
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && !paramsRef.current.isOffline) {
+      const pending = await listPendingVoiceChunks(paramsRef.current.visitId);
+      if (pending.length === 0 && !drainingRef.current) break;
+      if (!drainingRef.current) await drainQueue();
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
+    }
+    // LLM verifications of already ticked answers (bounded, the early answers are applied already).
+    await Promise.race([
+      verifyChainRef.current,
+      new Promise((resolve) => window.setTimeout(resolve, Math.max(0, deadline - Date.now()))),
+    ]);
+  }, [drainQueue]);
+
   const visitTranscriptHistory = allTranscriptHistory.filter((h) => h.visitId === params.visitId);
   const lastStatusBadge = statusBadgeByVisit[params.visitId] ?? '';
 
@@ -1734,14 +2526,20 @@ export function useContinuousVoiceCopilot(params: {
     formattedTimer: formatDurationMmSs(elapsedSeconds),
     isProcessingChunk,
     queuedOfflineCount,
-    interimPreview: '',
+    interimPreview,
     waveBars,
     transcriptHistory: visitTranscriptHistory,
     lastStatusBadge,
     recording,
     startListening,
     stopListening,
+    flushAnswerNow,
     injectSimulatedUtterance,
+    /** Current position on the visit recording timeline in seconds. */
+    getCurrentTimelineSeconds: getCurrentTimelineSec,
+    flushAndSyncPendingAudio,
+    stopAndDiscardPendingAudio,
+    clearVisitTranscript,
   };
 }
 

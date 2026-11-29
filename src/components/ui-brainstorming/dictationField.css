@@ -1,0 +1,108 @@
+/* Diktat am Eingabefeld: ein runder Mikrofon-Knopf, ruhig und monochrom. */
+.ap-dictation-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-dictation-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ap-dictation-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ap-dictation-btn {
+  position: relative;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ap-ink) 20%, transparent);
+  background: #ffffff;
+  color: #09090b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    transform 140ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-dictation-btn:active {
+  transform: scale(0.95);
+}
+
+.ap-dictation-btn:focus-visible {
+  outline: 2px solid var(--ap-ink);
+  outline-offset: 2px;
+}
+
+.ap-dictation-btn.is-listening {
+  background: var(--ap-cta);
+  border-color: var(--ap-cta);
+  color: var(--ap-cta-fg);
+}
+
+/* Ruhiger Aktiv-Zustand: ein langsam atmender Ring, keine Farbe. */
+.ap-dictation-btn.is-listening::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  border: 1.5px solid var(--ap-cta);
+  opacity: 0.35;
+  pointer-events: none;
+  animation: ap-dictation-breathe 1.8s ease-in-out infinite;
+}
+
+.ap-dictation-btn.is-finishing {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.ap-dictation-status {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ap-ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.ap-dictation-status:empty {
+  display: none;
+}
+
+@keyframes ap-dictation-breathe {
+  0%,
+  100% {
+    opacity: 0.12;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-dictation-btn,
+  .ap-dictation-btn.is-listening::after {
+    animation: none;
+    transition: none;
+  }
+}

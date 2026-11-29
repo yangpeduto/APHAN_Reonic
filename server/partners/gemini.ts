@@ -24,6 +24,12 @@ function extractJsonPayload(raw: string): unknown {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Models that answered HTTP 400 to `thinkingLevel: MINIMAL` (e.g. gemini-3.8-flash). Later calls
+ * send LOW to them right away instead of paying one rejected roundtrip every time.
+ */
+const modelsWithoutMinimalThinking = new Set<string>();
+
+/**
  * Multimodal Gemini 3/4 JSON client:
  * - Uses `thinkingConfig: { thinkingLevel }` (NEVER `thinkingBudget`, NEVER Gemini 2.5!)
  * - Supports `mediaResolution` with targeted fallback that preserves `thinkingConfig`
@@ -39,13 +45,20 @@ export async function generateGeminiJson<T>(params: {
   responseJsonSchema?: Record<string, unknown>;
   timeoutMs?: number;
   useCache?: boolean;
+  /** Overrides the configured model order (e.g. a small model for speech-to-text). */
+  models?: string[];
+  /**
+   * Tries per model before the next one (default 2). Live calls use 1: an answer that comes
+   * after the person moved on is worth nothing, the next model is the better retry.
+   */
+  attemptsPerModel?: number;
 }): Promise<{ data: T; modelUsed: string; cached?: boolean }> {
   const cfg = getServerConfig();
   if (!cfg.geminiKey) {
     throw new Error('GEMINI_NOT_CONFIGURED');
   }
 
-  const thinkingLevel = params.thinkingLevel ?? 'LOW';
+  const requestedThinkingLevel: ThinkingLevel = params.thinkingLevel ?? 'LOW';
   const mediaResolution = params.mediaResolution;
   const cacheEnabled = params.useCache !== false;
   const cache = cacheEnabled
@@ -58,7 +71,9 @@ export async function generateGeminiJson<T>(params: {
     .createHash('sha256')
     .update('v2|')
     .update(params.systemInstruction)
-    .update(`|t:${thinkingLevel}|m:${mediaResolution ?? 'DEFAULT'}|`)
+    .update(`|t:${requestedThinkingLevel}|m:${mediaResolution ?? 'DEFAULT'}|`)
+    // Only calls with their own model list get it in the key, so existing cache entries stay valid.
+    .update(params.models?.length ? `models:${params.models.join(',')}|` : '')
     .update(JSON.stringify(params.responseJsonSchema ?? null));
   for (const part of params.parts) {
     if ('text' in part) {
@@ -86,8 +101,12 @@ export async function generateGeminiJson<T>(params: {
   const attemptTimeoutMs = params.timeoutMs ?? 18000;
   let lastErr: Error | null = null;
 
-  for (const model of cfg.geminiModels) {
+  for (const model of params.models?.length ? params.models : cfg.geminiModels) {
     if (/2\.5/i.test(model)) continue; // Hard rule: never use Gemini 2.5
+    const thinkingLevel: ThinkingLevel =
+      requestedThinkingLevel === 'MINIMAL' && modelsWithoutMinimalThinking.has(model)
+        ? 'LOW'
+        : requestedThinkingLevel;
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const baseGenConfig: Record<string, unknown> = {
@@ -96,7 +115,8 @@ export async function generateGeminiJson<T>(params: {
       ...(params.responseJsonSchema ? { responseJsonSchema: params.responseJsonSchema } : {}),
     };
 
-    for (let retry = 0; retry < 2; retry++) {
+    const attempts = Math.max(1, Math.min(2, params.attemptsPerModel ?? 2));
+    for (let retry = 0; retry < attempts; retry++) {
       try {
         let res = await fetch(url, {
           method: 'POST',
@@ -139,6 +159,7 @@ export async function generateGeminiJson<T>(params: {
               }),
             });
           } else if (/thinking/i.test(errBody) && thinkingLevel !== 'LOW') {
+            if (thinkingLevel === 'MINIMAL') modelsWithoutMinimalThinking.add(model);
             res = await fetch(url, {
               method: 'POST',
               headers: {
@@ -178,7 +199,10 @@ export async function generateGeminiJson<T>(params: {
           }
         }
 
-        if ((res.status === 429 || res.status === 502 || res.status === 503) && retry === 0) {
+        if (
+          (res.status === 429 || res.status === 502 || res.status === 503) &&
+          retry + 1 < attempts
+        ) {
           await sleep(600);
           continue;
         }
@@ -205,7 +229,7 @@ export async function generateGeminiJson<T>(params: {
         return { data: parsed, modelUsed: model };
       } catch (e) {
         lastErr = e instanceof Error ? e : new Error(String(e));
-        if (retry === 0) {
+        if (retry + 1 < attempts) {
           await sleep(400);
           continue;
         }

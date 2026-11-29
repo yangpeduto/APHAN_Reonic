@@ -15,6 +15,15 @@ export type QueuedVoiceChunk = {
   wavBlob: Blob;
   recordingPartId?: string;
   offsetInPartSec?: number;
+  /**
+   * Recording mode at capture time (`solo_notes` = only the consultant's own notes). Kept with the
+   * buffered chunk so a later offline-to-online sync still resolves the speaker as `Berater`.
+   */
+  recordingMode?: 'solo_notes' | 'conversation' | 'two_party';
+  /** Speech-to-text stream opened during speech (`liveSttStreamer.ts`); a hint, never required. */
+  sttStreamId?: string;
+  /** Own notes: the card question when the consultant began this note (`soloNotesTap.ts`). */
+  askedQuestion?: { itemId: string; label: string; question: string };
 };
 
 const DB_NAME = 'aphan-voice-queue-v1';
@@ -113,4 +122,14 @@ export async function removeVoiceChunk(id: string): Promise<void> {
       resolve();
     }
   });
+}
+
+/**
+ * Deletes every buffered, not yet processed audio chunk of one visit (consent withdrawn).
+ * Returns how many chunks were removed.
+ */
+export async function removeVoiceChunksForVisit(visitId: string): Promise<number> {
+  const pending = await listPendingVoiceChunks(visitId);
+  await Promise.all(pending.map((chunk) => removeVoiceChunk(chunk.id)));
+  return pending.length;
 }

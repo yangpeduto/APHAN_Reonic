@@ -153,6 +153,12 @@ export type PhotoTriageItem = {
   summary: string;
   /** Optional tight bounding box [ymin,xmin,ymax,xmax] around the main component in this photo. */
   focusBox2d?: BoundingBox2D;
+  /**
+   * Photo assigned to several slots (meter cabinet AND HAK side by side): a box and a short
+   * summary per slot id, so each point marks its own component.
+   */
+  slotBoxes?: Record<string, BoundingBox2D>;
+  slotSummaries?: Record<string, string>;
 };
 
 export type HazardTag =

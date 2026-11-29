@@ -33,6 +33,12 @@ export type ServerPartnerConfig = {
   forceMock: boolean;
   geminiKey: string | null;
   geminiModels: string[];
+  /** Models for speech-to-text of live answers (small and fast; MINIMAL thinking). */
+  geminiSttModels: string[];
+  /** Models for the live camera scan (`video-scan`): fast ones only, one try each. */
+  geminiLiveModels: string[];
+  /** Who writes down live answers: 'gemini' (default) or 'gradium' (streaming, 3 parallel sessions per account). */
+  liveSttEngine: 'gemini' | 'gradium';
   gradiumKey: string | null;
   gradiumVoiceId: string;
   tavilyKey: string | null;
@@ -64,6 +70,23 @@ export function getServerConfig(rootDir = process.cwd()): ServerPartnerConfig {
     forceMock,
     geminiKey: forceMock ? null : geminiRaw,
     geminiModels: models,
+    // Only fast models: a live answer after 20 s (measured with the default model as fallback)
+    // is worth nothing, the camera has moved on.
+    geminiLiveModels: Array.from(
+      new Set([
+        process.env.GEMINI_LIVE_MODEL?.trim() || 'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+      ]),
+    ),
+    geminiSttModels: Array.from(
+      new Set([
+        process.env.GEMINI_STT_MODEL?.trim() || 'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        ...models,
+      ]),
+    ),
+    liveSttEngine:
+      process.env.LIVE_STT_ENGINE?.trim().toLowerCase() === 'gradium' ? 'gradium' : 'gemini',
     gradiumKey: forceMock ? null : process.env.GRADIUM_API_KEY?.trim() || null,
     gradiumVoiceId: process.env.GRADIUM_VOICE_ID?.trim() || '3ZKKapPOvuWFcw9f',
     tavilyKey: forceMock ? null : process.env.TAVILY_API_KEY?.trim() || null,

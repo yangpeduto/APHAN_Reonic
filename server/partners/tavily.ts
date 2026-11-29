@@ -69,11 +69,19 @@ export async function lookupNormViaTavily(topic: NormTopic): Promise<NormCitatio
         return fallback;
       }
 
+      const cleanSnippetText = (s: string) =>
+        s
+          .replace(/\s+/g, ' ')
+          .replace(/^\s*-\s+/, '')
+          .replace(/\s+[—–]\s+|—/g, ': ')
+          .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, '; ')
+          .trim();
+
       const live: NormCitation = {
         normCode: fallback.normCode,
-        title: hit.title.slice(0, 140),
+        title: cleanSnippetText(hit.title).slice(0, 140),
         url: parsedUrl.toString(),
-        snippet: (hit.content ?? fallback.snippet).replace(/\s+/g, ' ').trim().slice(0, 240),
+        snippet: cleanSnippetText(hit.content ?? fallback.snippet).slice(0, 240),
         source: 'tavily-live',
       };
       normCache.set(topic, live);

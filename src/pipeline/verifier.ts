@@ -302,7 +302,7 @@ export function enforceItemGuardrails(
         confidence: 0,
         evidence: inlineEvidence,
         evidenceIds: validEvidenceIds,
-        note: `Vorschlag (${baseDraft.value.join(', ') || 'leer'}) entspricht keiner erlaubten Auswahloption — bitte manuell prüfen.`,
+        note: `Vorschlag (${baseDraft.value.join(', ') || 'leer'}) entspricht keiner erlaubten Auswahloption: bitte manuell prüfen.`,
       };
     }
     const status =
@@ -764,9 +764,9 @@ export function detectCrossFieldInconsistencies(params: {
       severity: 'high',
       itemIds: [solarThermalItem.id],
       title:
-        'Cross-Field-Widerspruch: Solarthermie verneint, aber Kollektoren auf Dachfoto sichtbar',
+        'Widerspruch zwischen Angaben: Solarthermie verneint, aber Kollektoren auf Dachfoto sichtbar',
       explanation:
-        'Checklistenfeld „Solarthermie“ steht auf „No“, jedoch zeigen Dachaufnahmen vorhandene Solarthermie-Kollektoren. Dachbelegungsfläche und Hydraulik-Einbindung vor Angebotsabgabe klären.',
+        'Checklistenfeld „Solarthermie“ steht auf „No“, jedoch zeigen Dachaufnahmen vorhandene Solarthermie-Kollektoren. Dachbelegungsfläche und hydraulische Einbindung vor Angebotsabgabe klären.',
       sources: [
         {
           kind: 'field',
@@ -851,7 +851,7 @@ export function detectCrossFieldInconsistencies(params: {
       severity: 'high',
       itemIds: relatedIds,
       title:
-        'Cross-Field-Widerspruch: Bestands-PV verneint trotz Balkonkraftwerk / 2.8.0-Einspeisung',
+        'Widerspruch zwischen Angaben: Bestands-PV verneint trotz Balkonkraftwerk / 2.8.0-Einspeisung',
       explanation:
         'Eine Bestands-PV wurde zunächst verneint, gleichzeitig ist ein Balkonkraftwerk bzw. eine 2.8.0-Einspeisung oder Bestandsanlage dokumentiert. Für VNB-Anmeldung, MaStR und Messkonzept zwingend anzugeben.',
       sources: [
@@ -895,9 +895,9 @@ export function detectCrossFieldInconsistencies(params: {
       severity: 'high',
       itemIds: [meterReplaceItem.id],
       title:
-        'Cross-Field-Widerspruch: Zählerschrank-Tausch verneint trotz Schraubsicherungen/Holztafel',
+        'Widerspruch zwischen Angaben: Zählerschranktausch verneint trotz Schraubsicherungen/Holztafel',
       explanation:
-        'Das Feld „Zählerschrank-Tausch“ steht auf „No“, während ein Foto eine veraltete Zählertafel mit Diazed-Schraubsicherungen ohne VDE-AR-N-4100-Ausstattung zeigt.',
+        'Das Feld „Zählerschranktausch“ steht auf „No“, während ein Foto eine veraltete Zählertafel mit Diazed-Schraubsicherungen ohne VDE-AR-N-4100-Ausstattung zeigt.',
       sources: [
         {
           kind: 'field',
@@ -929,7 +929,7 @@ export function detectCrossFieldInconsistencies(params: {
       severity: 'high',
       itemIds: [scaffItem.id],
       title:
-        'Cross-Field-Widerspruch: Gerüst als möglich markiert trotz Wintergarten unter der Traufe',
+        'Widerspruch zwischen Angaben: Gerüst als möglich markiert trotz Wintergarten unter der Traufe',
       explanation:
         'Das Feld „Gerüst stellbar“ steht auf „Yes“, während eine Aufnahme einen Wintergarten/Hindernis direkt unter der Traufe dokumentiert.',
       sources: [
@@ -963,7 +963,8 @@ export function detectCrossFieldInconsistencies(params: {
       kind: 'cross-field',
       severity: 'high',
       itemIds: [ownershipItem.id],
-      title: 'Cross-Field-Widerspruch: Eigentumsstatus passt nicht zum Selbstnutzer-/KfW-458-Bonus',
+      title:
+        'Widerspruch zwischen Angaben: Eigentumsstatus passt nicht zum Selbstnutzer-/KfW-458-Bonus',
       explanation:
         'Laut Eigentumsfeld liegt kein selbstgenutztes Eigentum vor, im Gespräch wurde jedoch der selbstnutzergebundene KfW-458-Geschwindigkeitsbonus angesprochen. Förderfähigkeit und Vertragsberechtigung vor Angebot klären.',
       sources: [

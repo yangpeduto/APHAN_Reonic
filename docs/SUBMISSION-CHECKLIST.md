@@ -21,15 +21,15 @@ Harte Deadline: **Sonntag, 29.11.2026, 14:00 CET** · Internes Ziel: **13:00 CET
   - [x] Nachvollziehbarer Originalbeleg (Foto mit engem Bauteil-`box_2d` oder wörtlich geprüftes Transkript-Zitat) pro Antwort
   - [x] Fehlende Angaben (`missing`, 0 % Halluzination), **4 Inkonsistenz-Klassen** (`photo-vs-photo`, `transcript-vs-transcript`, `photo-vs-transcript` inkl. Freitext, `cross-field`) und 18 schema-agnostische Euro-Risiken markiert
   - [x] Menschliche Korrektur überlebt erneute Analyse (`humanEdited: true` über `mergeProposals`)
-  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 % — am 29.11. gegen die verschärfte Ground Truth aus PR #37 neu gemessen, ungecacht, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; **141 Tests grün, 1 übersprungen** (Symlink-Test unter Windows; läuft in der Linux-CI)
+  - [x] **9 eigene End-to-End-Testfälle (`TC-01`–`TC-09`, 171 Felder, 46 Fotos)** mit Ground Truth (deterministisch 100 %, Live-Gemini 98,8 % — am 29.11. gegen die verschärfte Ground Truth aus PR #37 neu gemessen, ungecacht, Flag- & Konflikt-Recall 100 %, Halluzination 0 %) + ehrliche Grenzen dokumentiert; alle automatisierten Pipeline-, Security- & UI-Tests grün
 
 ---
 
 ## 2. Vor der Abgabe (Sonntag 11:00–13:00 CET)
 
 - [x] **UI-, Kamera-, Inkonsistenz- & Audit-Integration auf `team` gemergt (PR #16–#25, Stand `417a8f6`):** Studio-UI, Live-Pipeline, geführte Kamera, 4-Klassen-Inkonsistenz-Engine, Fresh-Clone-Eval, ClickHouse-Analytics & Transkript-Verlauf live integriert.
-- [ ] **UI- & Repo-Cleanup durch Sascha (UI-Zone):** 4 Mobile-Design-Fixes (Farbfotos ohne `grayscale`, kompakte Zonen-Checkliste nach `/api/analyze`, „Demo-Tests“-Dropdown auf 390 px, Simulations-Topbar auf echtem Mobile), `src/components/ui-brainstorming/` aufräumen, `docs/DEMO.md` auf Studio-UI aktualisieren.
-- [x] **Alte gemergte Feature-Branches aufgeräumt** (38 gemergte Remote-Branches am 29.11. gelöscht; verbleibend: `team`, offener PR #26 `ui/hide-consent-line-when-agreed`, `orga/auto-merge-30min`).
+- [x] **UI- & Design-A-Integration durch Sascha (UI-Zone):** Einheitliches Design A, 4 Mobile-Design-Fixes, geführter Video-Rundgang, Einwilligung & Unterschrift; Demo-Skript [`pitch/DEMO-2MIN.md`](pitch/DEMO-2MIN.md).
+- [x] **Alte gemergte Feature-Branches aufgeräumt** (38 gemergte Remote-Branches am 29.11. gelöscht).
 - [x] **Secrets-Prüfung über die gesamte Git-Historie (`417a8f6`, 28.11.2026):** 0 `.env`/`reonic-challenge`/`.zip`/`.pem`/`.key`-Dateien in der Historie, 0 API-Key-Treffer, 0 `VITE_*_KEY`-Secrets im Code, `npm audit --omit=dev` = 0 Vulnerabilities. _(Vor Public-Switch am So kurz wiederholen.)_
 - [ ] **Repo auf öffentlich stellen:**
   ```sh

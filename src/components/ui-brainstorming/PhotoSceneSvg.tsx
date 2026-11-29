@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   TransformWrapper,
   TransformComponent,
   type ReactZoomPanPinchRef,
 } from 'react-zoom-pan-pinch';
-import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, ImageOff, ScanSearch } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
+import { computeTagScreenPosition, shortenDetectionTag } from './detectionTagPlacement';
+import { localizePhotoObservation } from './visitCaseHelpers';
 import { isAccessCodeRequired } from '../../apiAccess';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
@@ -430,8 +432,9 @@ export function SceneThumbnail({
 
 function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = false): string {
   if (isRealImage && boxLabel) {
-    const cleaned = boxLabel.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
-    return cleaned.length > 42 ? `${cleaned.slice(0, 41)}…` : cleaned;
+    const localized = localizePhotoObservation(boxLabel) ?? boxLabel;
+    const cleaned = localized.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
+    return shortenDetectionTag(cleaned);
   }
   if (kind === 'tank') return '300 l Speicher';
   if (kind === 'nameplate') return 'Vitocal 200-A';
@@ -440,7 +443,7 @@ function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = 
   if (kind === 'roof') {
     return boxLabel?.toLowerCase().includes('pfanne') ? 'Frankfurter Pfanne' : 'Wellplatten prüfen';
   }
-  return boxLabel ?? 'Erkannt';
+  return localizePhotoObservation(boxLabel) ?? 'Markiert';
 }
 
 export function ZoomablePhotoStage({
@@ -448,15 +451,22 @@ export function ZoomablePhotoStage({
   customImageUrl,
   box2d,
   boxLabel,
+  slotLabel,
   evidenceKey,
+  onRetake,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
   box2d?: BoundingBox2D;
   boxLabel?: string;
+  slotLabel?: string;
   evidenceKey: string;
+  /** Shown as a camera button on the photo: take this photo again. */
+  onRetake?: () => void;
 }) {
   const zoomRef = useRef<ReactZoomPanPinchRef>(null);
+  // The magnifier toggles: first tap zooms onto the finding, second tap shows the whole photo.
+  const [focused, setFocused] = useState(false);
   const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -469,14 +479,135 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
+  const localizedCaption = localizePhotoObservation(boxLabel);
+
+  // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
+  // are relative to the photo itself, so the overlay must sit exactly on the drawn photo area.
+  const imgRef = useRef<HTMLImageElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  // Distance of the drawn photo's bottom-right corner from the shell's, so the buttons sit on
+  // the photo itself and not in the letterbox around it.
+  const [overlayInset, setOverlayInset] = useState<{ right: number; bottom: number } | null>(null);
+  const [photoRect, setPhotoRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    stageWidth: number;
+    stageHeight: number;
+  } | null>(null);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    const measure = () => {
+      const cw = img.clientWidth;
+      const ch = img.clientHeight;
+      const nw = img.naturalWidth;
+      const nh = img.naturalHeight;
+      if (!cw || !ch || !nw || !nh) return;
+      const ratio = nw / nh;
+      const width = cw / ch > ratio ? ch * ratio : cw;
+      const height = width / ratio;
+      setPhotoRect({
+        left: (cw - width) / 2,
+        top: (ch - height) / 2,
+        width,
+        height,
+        stageWidth: cw,
+        stageHeight: ch,
+      });
+      const shell = shellRef.current;
+      if (shell) {
+        const imgBox = img.getBoundingClientRect();
+        const shellBox = shell.getBoundingClientRect();
+        const photoRight = imgBox.left + (cw - width) / 2 + width;
+        const photoBottom = imgBox.top + (ch - height) / 2 + height;
+        setOverlayInset({
+          right: Math.max(0, shellBox.right - photoRight) + 10,
+          bottom: Math.max(0, shellBox.bottom - photoBottom) + 10,
+        });
+      }
+    };
+    measure();
+    img.addEventListener('load', measure);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(img);
+    return () => {
+      img.removeEventListener('load', measure);
+      ro?.disconnect();
+    };
+  }, [src]);
+
+  // On-screen tag: measured after every layout change and every zoom or drag step.
+  const tagRef = useRef<HTMLSpanElement>(null);
+  const [tagPos, setTagPos] = useState<{ left: number; top: number } | null>(null);
+  const tagFrameRef = useRef<number | null>(null);
+  const placeTag = useCallback(() => {
+    const shell = shellRef.current;
+    const tag = tagRef.current;
+    const boxEl = document.getElementById(`bbox-${evidenceKey}`);
+    if (!shell || !tag || !boxEl) return;
+    const shellBox = shell.getBoundingClientRect();
+    const b = boxEl.getBoundingClientRect();
+    if (!shellBox.width || !b.width) return;
+    const controls = shell.querySelector('.ap-stage-overlay-controls')?.getBoundingClientRect();
+    const next = computeTagScreenPosition({
+      box: {
+        left: b.left - shellBox.left,
+        top: b.top - shellBox.top,
+        right: b.right - shellBox.left,
+        bottom: b.bottom - shellBox.top,
+      },
+      stage: { width: shellBox.width, height: shellBox.height },
+      tag: { width: tag.offsetWidth, height: tag.offsetHeight },
+      avoid: controls
+        ? {
+            left: controls.left - shellBox.left,
+            top: controls.top - shellBox.top,
+            right: controls.right - shellBox.left,
+            bottom: controls.bottom - shellBox.top,
+          }
+        : null,
+    });
+    setTagPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+  }, [evidenceKey]);
+  const scheduleTagPlacement = useCallback(() => {
+    if (tagFrameRef.current !== null) return;
+    tagFrameRef.current = requestAnimationFrame(() => {
+      tagFrameRef.current = null;
+      placeTag();
+    });
+  }, [placeTag]);
+  useEffect(() => {
+    setTagPos(null);
+    scheduleTagPlacement();
+    const shell = shellRef.current;
+    const ro =
+      shell && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(scheduleTagPlacement)
+        : null;
+    if (shell) ro?.observe(shell);
+    // The zoom animation runs for a moment after the last transform event.
+    const settle = window.setTimeout(scheduleTagPlacement, 320);
+    return () => {
+      ro?.disconnect();
+      window.clearTimeout(settle);
+      if (tagFrameRef.current !== null) cancelAnimationFrame(tagFrameRef.current);
+      tagFrameRef.current = null;
+    };
+  }, [evidenceKey, detectionTag, photoRect, overlayInset, box2d, scheduleTagPlacement]);
 
   useEffect(() => {
+    setFocused(false);
     if (!zoomRef.current) return;
     zoomRef.current.resetTransform(160);
   }, [evidenceKey]);
 
+  const videoBadgeMatch = slotLabel?.trim().match(/^Video\s+\d{2}:\d{2}/i);
+  const videoBadge = videoBadgeMatch ? videoBadgeMatch[0] : undefined;
+  const isDemoStage = Boolean(slotLabel && /^Demo\b/i.test(slotLabel.trim()));
+
   if (realImageUnavailable) {
-    const fileName = customImageUrl?.split('/').pop();
     return (
       <div className="ap-stage-shell">
         <div className="ap-stage-offline" role="status">
@@ -489,15 +620,11 @@ export function ZoomablePhotoStage({
               ? 'Ohne Zugangscode lädt die Live-Demo keine Bilddateien. Bitte den Jury-Link öffnen.'
               : 'Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen werden.'}
           </p>
-          {(boxLabel || fileName) && (
-            <span className="ap-stage-offline-file">
-              {boxLabel ?? decodeURIComponent(fileName ?? '')}
-            </span>
-          )}
+          {localizedCaption && <span className="ap-stage-offline-file">{localizedCaption}</span>}
         </div>
         <div className="ap-stage-bar">
           <span className="ap-stage-caption">
-            {`${boxLabel ?? 'Originalfoto'} · ${isAccessCodeRequired() ? 'Zugangscode fehlt' : 'Server offline'}`}
+            {`${videoBadge ?? localizedCaption ?? 'Originalfoto'} · ${isAccessCodeRequired() ? 'Zugangscode fehlt' : 'Server offline'}`}
           </span>
         </div>
       </div>
@@ -505,9 +632,18 @@ export function ZoomablePhotoStage({
   }
 
   return (
-    <div className="ap-stage-shell">
-      <TransformWrapper ref={zoomRef} minScale={1} maxScale={4} centerOnInit>
-        {({ zoomIn, zoomOut, resetTransform }) => (
+    <div className="ap-stage-shell" ref={shellRef}>
+      <TransformWrapper
+        ref={zoomRef}
+        minScale={1}
+        maxScale={4}
+        centerOnInit
+        onInit={scheduleTagPlacement}
+        onTransform={scheduleTagPlacement}
+        onZoomStop={scheduleTagPlacement}
+        onPanningStop={scheduleTagPlacement}
+      >
+        {({ resetTransform }) => (
           <>
             <TransformComponent
               wrapperStyle={{ width: '100%', height: '100%' }}
@@ -515,8 +651,9 @@ export function ZoomablePhotoStage({
             >
               <div className="ap-stage-media">
                 <img
+                  ref={imgRef}
                   src={src}
-                  alt={boxLabel ?? 'Belegaufnahme'}
+                  alt={localizePhotoObservation(boxLabel) ?? 'Belegaufnahme'}
                   className="ap-stage-img"
                   onError={() => {
                     if (hasCustomImage) setImgFailed(true);
@@ -524,100 +661,137 @@ export function ZoomablePhotoStage({
                 />
                 {box2d && (
                   <>
-                    <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
-                      <rect
-                        id={`bbox-${evidenceKey}`}
-                        x={box2d[1]}
-                        y={box2d[0]}
-                        width={box2d[3] - box2d[1]}
-                        height={box2d[2] - box2d[0]}
-                        rx={24}
-                        fill="rgba(255, 255, 255, 0.06)"
-                        stroke="rgba(255, 255, 255, 0.92)"
-                        strokeWidth={2}
-                        strokeDasharray="8 6"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        top: `calc(${box2d[0] / 10}% + 8px)`,
-                        left: `calc(${box2d[1] / 10}% + 8px)`,
-                        maxWidth: `calc(${(box2d[3] - box2d[1]) / 10}% - 16px)`,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '4px 10px',
-                        borderRadius: 999,
-                        background: 'rgba(17, 17, 19, 0.86)',
-                        color: '#ffffff',
-                        border: '1px solid rgba(255, 255, 255, 0.24)',
-                        backdropFilter: 'blur(8px)',
-                        WebkitBackdropFilter: 'blur(8px)',
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        letterSpacing: '0.01em',
-                        lineHeight: 1.2,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        pointerEvents: 'none',
-                        boxSizing: 'border-box',
-                      }}
+                    <div
+                      className="ap-bbox-frame"
+                      style={
+                        photoRect
+                          ? {
+                              left: photoRect.left,
+                              top: photoRect.top,
+                              width: photoRect.width,
+                              height: photoRect.height,
+                            }
+                          : { inset: 0 }
+                      }
                     >
-                      <span
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          background: '#ffffff',
-                          flexShrink: 0,
-                        }}
-                      />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {detectionTag}
-                      </span>
-                    </span>
+                      <svg
+                        viewBox="0 0 1000 1000"
+                        preserveAspectRatio="none"
+                        className="ap-bbox-svg"
+                      >
+                        <rect
+                          id={`bbox-${evidenceKey}`}
+                          x={box2d[1]}
+                          y={box2d[0]}
+                          width={box2d[3] - box2d[1]}
+                          height={box2d[2] - box2d[0]}
+                          rx={18}
+                          fill="rgba(255, 255, 255, 0.08)"
+                          stroke="rgba(255, 255, 255, 0.95)"
+                          strokeWidth={2}
+                          strokeDasharray="8 6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    </div>
                   </>
                 )}
               </div>
             </TransformComponent>
 
-            <div className="ap-stage-bar">
-              <span className="ap-stage-caption">
-                {usingRealImage
-                  ? (boxLabel ?? 'Originalaufnahme')
-                  : `${boxLabel ?? 'Beispielbeleg'} · Demo-Illustration`}
+            {/* The tag lives outside the zoom layer: it keeps its size while the photo is zoomed
+                and is placed from measured positions, so it is always completely visible. */}
+            {box2d && (
+              <span
+                ref={tagRef}
+                aria-hidden="true"
+                className="ap-stage-tag"
+                style={
+                  tagPos
+                    ? { left: tagPos.left, top: tagPos.top }
+                    : { left: 12, top: 12, visibility: 'hidden' }
+                }
+              >
+                <span className="ap-stage-tag-dot" />
+                <span>{detectionTag}</span>
               </span>
-              <div className="ap-stage-controls">
+            )}
+
+            {/* Only a caption that tells something (video second, demo, illustration); a plain
+                original photo needs no "Originalaufnahme" line. */}
+            {(() => {
+              const caption = !usingRealImage
+                ? `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`
+                : videoBadge
+                  ? localizedCaption &&
+                    localizedCaption !== 'Originalaufnahme' &&
+                    localizedCaption !== 'Foto vorhanden' &&
+                    (!box2d || localizedCaption !== detectionTag)
+                    ? `${videoBadge} · ${localizedCaption}`
+                    : videoBadge
+                  : isDemoStage
+                    ? localizedCaption &&
+                      localizedCaption !== 'Originalaufnahme' &&
+                      (!box2d || localizedCaption !== detectionTag)
+                      ? `Demo · ${localizedCaption.replace(/^Demo\s*·\s*/i, '')}`
+                      : 'Demo · Testaufnahme'
+                    : null;
+              return caption ? (
+                <span
+                  className="ap-stage-chip"
+                  style={
+                    overlayInset && photoRect
+                      ? { bottom: overlayInset.bottom, left: overlayInset.right }
+                      : undefined
+                  }
+                >
+                  {caption}
+                </span>
+              ) : null;
+            })()}
+            {(box2d || onRetake) && (
+              <div
+                className="ap-stage-overlay-controls"
+                style={
+                  overlayInset
+                    ? { right: overlayInset.right, bottom: overlayInset.bottom }
+                    : undefined
+                }
+              >
+                {onRetake && (
+                  <button
+                    type="button"
+                    aria-label="Foto neu aufnehmen"
+                    title="Neu aufnehmen"
+                    onClick={onRetake}
+                  >
+                    <Camera size={16} strokeWidth={2} />
+                  </button>
+                )}
                 {box2d && (
                   <button
                     type="button"
-                    aria-label="Auf Markierung zoomen"
-                    title="Fokus"
+                    aria-label={focused ? 'Ganzes Foto zeigen' : 'Auf Markierung zoomen'}
+                    aria-pressed={focused}
+                    title={focused ? 'Ganzes Foto' : 'Fokus'}
                     onClick={() => {
+                      if (focused) {
+                        resetTransform(240);
+                        setFocused(false);
+                        return;
+                      }
                       const el = document.getElementById(`bbox-${evidenceKey}`);
                       if (el && zoomRef.current) {
                         zoomRef.current.zoomToElement(el, 1.65, 240, 'easeOut');
+                        setFocused(true);
                       }
                     }}
                   >
-                    <ScanSearch size={15} strokeWidth={2} />
+                    <ScanSearch size={16} strokeWidth={2} />
                   </button>
                 )}
-                <button type="button" onClick={() => zoomIn(0.4)} aria-label="Vergrößern">
-                  <ZoomIn size={15} strokeWidth={2} />
-                </button>
-                <button type="button" onClick={() => zoomOut(0.4)} aria-label="Verkleinern">
-                  <ZoomOut size={15} strokeWidth={2} />
-                </button>
-                <button type="button" onClick={() => resetTransform()} aria-label="Zurücksetzen">
-                  <RotateCcw size={14} strokeWidth={2} />
-                </button>
               </div>
-            </div>
+            )}
           </>
         )}
       </TransformWrapper>

@@ -732,6 +732,7 @@ import '../visit-case-mapping.test.ts';
 import './visit-recording.test.ts';
 import '../visit-handover.test.ts';
 import './question-card.test.ts';
+import '../dictation.test.ts';
 test('component box_2d guardrail keeps tight component boxes and marks oversized >76% frames as wholeImage', () => {
   const tight = normalizeComponentBox2d([240, 290, 560, 710]);
   assert.deepEqual(tight.box_2d, [240, 290, 560, 710]);
@@ -750,7 +751,7 @@ test('component box_2d guardrail keeps tight component boxes and marks oversized
 
 test('German TTS pronunciation replacement expands technical acronyms for Anton while keeping natural compound nouns and UI text intact', () => {
   const uiWarning =
-    'Achtung: HAK und ÜSS prüfen — am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
+    'Achtung: HAK und ÜSS prüfen: am Zählerschrank sind alte Schraubsicherungen für die Wärmepumpe.';
   const spoken = applyGermanTtsPronunciation(uiWarning);
   assert.ok(uiWarning.includes('HAK'));
   assert.ok(spoken.includes('Hausanschlusskasten'));
@@ -758,6 +759,74 @@ test('German TTS pronunciation replacement expands technical acronyms for Anton 
   assert.ok(spoken.includes('Zählerschrank'));
   assert.ok(spoken.includes('Schraubsicherungen'));
   assert.ok(spoken.includes('Wärmepumpe'));
+});
+
+test('visible German UI copy, risk cards, and Studio snapshots contain no em-dashes or spaced sentence dashes', async () => {
+  const { INITIAL_ITEMS, INITIAL_EVIDENCE, INITIAL_RISKS, formatEurRange } =
+    await import('../../src/components/ui-brainstorming/brainstormingData.ts');
+  const { adaptPipelineResultForUi } =
+    await import('../../src/components/ui-brainstorming/studioPipelineBridge.ts');
+  const tc03 = (
+    await import('../../data/test-cases/TC-03-old-meter-cabinet/live-result.json', {
+      with: { type: 'json' },
+    })
+  ).default;
+  const tc04 = (
+    await import('../../data/test-cases/TC-04-hot-water-conflict/live-result.json', {
+      with: { type: 'json' },
+    })
+  ).default;
+
+  assert.equal(formatEurRange(600, 1600), '600 bis 1.600 €');
+  assert.equal(formatEurRange(1200, 1200), '1.200 €');
+
+  const sentenceDashPattern = /—|\s–\s|\s-\s/;
+  for (const item of INITIAL_ITEMS) {
+    assert.doesNotMatch(item.label, sentenceDashPattern);
+    assert.doesNotMatch(item.shortValue, sentenceDashPattern);
+    assert.doesNotMatch(item.note, sentenceDashPattern);
+  }
+  for (const risk of INITIAL_RISKS) {
+    assert.doesNotMatch(risk.title, sentenceDashPattern);
+    assert.doesNotMatch(risk.explanation, sentenceDashPattern);
+    assert.doesNotMatch(risk.normSnippet, sentenceDashPattern);
+  }
+  for (const ev of Object.values(INITIAL_EVIDENCE)) {
+    assert.doesNotMatch(ev.title, sentenceDashPattern);
+    if (ev.boxLabel) assert.doesNotMatch(ev.boxLabel, sentenceDashPattern);
+  }
+
+  for (const [caseId, raw] of [
+    ['TC-03-old-meter-cabinet', tc03],
+    ['TC-04-hot-water-conflict', tc04],
+  ] as const) {
+    const mapped = adaptPipelineResultForUi(raw as never, {
+      testCaseId: caseId,
+      isSnapshot: true,
+    });
+    for (const item of mapped.items) {
+      assert.doesNotMatch(item.note, sentenceDashPattern, `${caseId} item ${item.id} note`);
+    }
+    for (const risk of mapped.risks) {
+      assert.doesNotMatch(risk.title, sentenceDashPattern, `${caseId} risk ${risk.id} title`);
+      assert.doesNotMatch(
+        risk.explanation,
+        sentenceDashPattern,
+        `${caseId} risk ${risk.id} explanation`,
+      );
+      assert.doesNotMatch(
+        risk.normSnippet,
+        sentenceDashPattern,
+        `${caseId} risk ${risk.id} normSnippet`,
+      );
+    }
+    for (const ev of Object.values(mapped.evidenceMap)) {
+      assert.doesNotMatch(ev.title, sentenceDashPattern, `${caseId} ev ${ev.id} title`);
+      if (ev.boxLabel) {
+        assert.doesNotMatch(ev.boxLabel, sentenceDashPattern, `${caseId} ev ${ev.id} boxLabel`);
+      }
+    }
+  }
 });
 
 test('required expanded ImagePart is never filled by parent/sibling aggregate photo assignment', async () => {
@@ -1169,6 +1238,55 @@ test('duplicate upload filenames map evidence by unique photoId and never displa
   });
   assert.equal(mappedNoId.evidenceMap['ev-roof'].customImageUrl, undefined);
   assert.equal(mappedNoId.evidenceMap['ev-meter'].customImageUrl, undefined);
+});
+
+test('a combo photo of meter cabinet and HAK marks each component on its own point', async () => {
+  // Media lab F-80 (29.11.2026): the HAK point showed the box around the meter cabinet.
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-combo',
+    schema: PV_HEATPUMP_SCHEMA,
+    photos: [
+      {
+        id: 'p-combo',
+        fileName: 'kombi.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'),
+      },
+    ],
+    transcript: [],
+    hooks: {
+      analyzePhotosWithGemini: async () => ({
+        modelUsed: 'mock-gemini',
+        triage: [
+          {
+            photoId: 'p-combo',
+            fileName: 'kombi.jpg',
+            assignedSlotItemIds: ['photos_meter_cabinet', 'photo_house_connection_box'],
+            qualityPassed: true,
+            qualityIssues: [],
+            summary: 'Zählerschrank und Hausanschlusskasten',
+            focusBox2d: [100, 100, 900, 500],
+            slotBoxes: { photo_house_connection_box: [300, 600, 700, 900] },
+            slotSummaries: {
+              photo_house_connection_box: 'Hausanschlusskasten 63 A, Plombe intakt',
+            },
+          },
+        ],
+        facts: [],
+      }),
+    },
+  });
+
+  const boxOf = (itemId: string) => {
+    const item = res.items.find((i) => i.id === itemId);
+    const ev = res.evidence.find((e) => item?.evidenceIds.includes(e.id));
+    return { box: ev?.box_2d, label: ev?.label };
+  };
+  const hak = boxOf('photo_house_connection_box');
+  assert.deepEqual(hak.box, [300, 600, 700, 900]);
+  assert.match(hak.label ?? '', /Hausanschlusskasten 63 A/);
+  // The meter cabinet keeps the shared box.
+  assert.deepEqual(boxOf('photos_meter_cabinet').box, [100, 100, 900, 500]);
 });
 
 test('collapsed multi-part Image item enforces required ImageParts while allowing empty optional parts', async () => {

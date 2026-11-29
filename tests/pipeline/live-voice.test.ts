@@ -19,6 +19,21 @@ import {
   expandTradeAbbreviations,
   shouldHoldSpokenPatchForConfirmation,
 } from '../../src/components/ui-brainstorming/spokenAnswerPolicy.ts';
+import { validateVoiceLiveTurnBody } from '../../server/security.ts';
+import type { BrainstormChecklistItem } from '../../src/components/ui-brainstorming/brainstormingData.ts';
+import { getQuestionCardState } from '../../src/components/ui-brainstorming/nextQuestion.ts';
+import {
+  canPreCheckQuestion,
+  finalizeUnresolvedPendingAudioEvidence,
+  markQuestionAnsweredPendingEvidence,
+  settlePendingAudioEvidence,
+} from '../../src/components/ui-brainstorming/pendingAudioEvidence.ts';
+import {
+  compareAcousticVoiceProfiles,
+  extractAcousticVoiceProfile,
+  resetVisitSpeakerMemory,
+  resolveTurnSpeaker,
+} from '../../src/components/ui-brainstorming/voiceSpeakerSplit.ts';
 
 function createSampleChecklist(): LiveChecklistTarget[] {
   return [
@@ -490,5 +505,332 @@ test('shouldHoldSpokenPatchForConfirmation ticks open questions immediately whil
       'heat-distribution',
     ),
     false,
+  );
+});
+
+function synthesizeHarmonicVoicePcm(
+  f0Hz: number,
+  durationSec = 1.1,
+  sampleRate = 16_000,
+): Int16Array {
+  const len = Math.floor(sampleRate * durationSec);
+  const out = new Int16Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sampleRate;
+    const env = 0.45 + 0.55 * Math.abs(Math.sin(2 * Math.PI * 3.5 * t));
+    const wave =
+      0.55 * Math.sin(2 * Math.PI * f0Hz * t) +
+      0.28 * Math.sin(2 * Math.PI * f0Hz * 2 * t) +
+      0.14 * Math.sin(2 * Math.PI * f0Hz * 3 * t);
+    out[i] = Math.round(Math.max(-1, Math.min(1, env * wave * 0.35)) * 0x7fff);
+  }
+  return out;
+}
+
+function makeUiItem(
+  id: string,
+  label: string,
+  overrides: Partial<BrainstormChecklistItem> = {},
+): BrainstormChecklistItem {
+  return {
+    id,
+    zoneId: 'wohnraum',
+    scopes: ['solar', 'heatpump'],
+    label,
+    shortValue: 'Offen',
+    value: [],
+    status: 'missing',
+    evidenceIds: [],
+    note: '',
+    humanEdited: false,
+    ...overrides,
+  };
+}
+
+test('Speaker stability: solo_notes locks strictly to Berater, and two_party never flip-flops when a single speaker pauses', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  process.env.DEMO_FORCE_MOCK = '1';
+  resetVisitSpeakerMemory();
+
+  try {
+    const items = createSampleChecklist();
+
+    // (a1) solo_notes: ALWAYS Berater, even with first-person "wir haben" / "bei uns"
+    const solo1 = await processLiveVoiceTurn({
+      visitId: 'visit-solo-1',
+      recordingMode: 'solo_notes',
+      segmentText: 'Im Erdgeschoss haben wir überall Fußbodenheizung.',
+      startSeconds: 29,
+      checklistItems: items,
+    });
+    const solo2 = await processLiveVoiceTurn({
+      visitId: 'visit-solo-1',
+      recordingMode: 'solo_notes',
+      segmentText: 'Bei uns im Keller sitzt der Hausanschlusskasten links.',
+      startSeconds: 42,
+      checklistItems: items,
+    });
+    assert.equal(solo1.segment?.speakerLabel, 'Berater (Solo-Notiz)');
+    assert.equal(solo2.segment?.speakerLabel, 'Berater (Solo-Notiz)');
+    assert.equal(solo1.patches[0]?.speakerRole, 'Berater (Solo-Notiz)');
+
+    // (a2) two_party with ONE speaker (~125 Hz) across 00:29, 00:36, 00:42: neutral follow-ups
+    //      stay on the same speaker instead of flipping Kunde -> Berater -> Kunde.
+    const wav = (f0: number) =>
+      Buffer.from(encodePcm16ToWavBytes(synthesizeHarmonicVoicePcm(f0, 1.1), 16_000)).toString(
+        'base64',
+      );
+    const turn29 = await processLiveVoiceTurn({
+      visitId: 'visit-single-tester',
+      recordingMode: 'two_party',
+      audioBase64: wav(125),
+      mimeType: 'audio/wav',
+      segmentText: 'Im Erdgeschoss haben wir überall Fußbodenheizung.',
+      startSeconds: 29,
+      checklistItems: items,
+    });
+    const turn36 = await processLiveVoiceTurn({
+      visitId: 'visit-single-tester',
+      recordingMode: 'two_party',
+      audioBase64: wav(128),
+      mimeType: 'audio/wav',
+      segmentText: 'Auf dem Garagendach liegen asbestfreie Trapezbleche.',
+      startSeconds: 36,
+      checklistItems: items,
+      recentSegments: [
+        { timestamp: '00:29', speaker: turn29.segment!.speakerLabel, text: turn29.transcript },
+      ],
+    });
+    const turn42 = await processLiveVoiceTurn({
+      visitId: 'visit-single-tester',
+      recordingMode: 'two_party',
+      audioBase64: wav(123),
+      mimeType: 'audio/wav',
+      segmentText: 'Der Hausanschlusskasten hat 63 Ampere.',
+      startSeconds: 42,
+      checklistItems: items,
+      recentSegments: [
+        { timestamp: '00:36', speaker: turn36.segment!.speakerLabel, text: turn36.transcript },
+      ],
+    });
+    assert.equal(turn29.segment?.speakerLabel, 'Kunde');
+    assert.equal(turn36.segment?.speakerLabel, 'Kunde');
+    assert.equal(turn42.segment?.speakerLabel, 'Kunde');
+
+    // (a3) A purely neutral monologue stays honestly neutral ('Gespräch') without alternating
+    const neutral1 = resolveTurnSpeaker({
+      visitId: 'visit-neutral-mono',
+      recordingMode: 'two_party',
+      text: 'Zählerschrank im Keller modernisiert mit SLS.',
+      acousticProfile: extractAcousticVoiceProfile(synthesizeHarmonicVoicePcm(135)),
+    });
+    const neutral2 = resolveTurnSpeaker({
+      visitId: 'visit-neutral-mono',
+      recordingMode: 'two_party',
+      text: 'Hauptdach mit Frankfurter Pfanne eingedeckt.',
+      acousticProfile: extractAcousticVoiceProfile(synthesizeHarmonicVoicePcm(138)),
+      recentSegments: [{ speaker: neutral1.speakerLabel, text: 'Zählerschrank modernisiert.' }],
+    });
+    assert.equal(neutral1.speakerLabel, 'Gespräch');
+    assert.equal(neutral2.speakerLabel, 'Gespräch');
+
+    // (a4) A real two-person switch (112 Hz question -> 215 Hz answer) is still recognised
+    const profConsultant = extractAcousticVoiceProfile(synthesizeHarmonicVoicePcm(112));
+    const profCustomer = extractAcousticVoiceProfile(synthesizeHarmonicVoicePcm(215));
+    assert.equal(compareAcousticVoiceProfiles(profConsultant, profCustomer), 'clear_change');
+    const dlg1 = resolveTurnSpeaker({
+      visitId: 'visit-real-two-party',
+      recordingMode: 'two_party',
+      text: 'Wie wird Warmwasser aktuell erzeugt?',
+      acousticProfile: profConsultant,
+    });
+    const dlg2 = resolveTurnSpeaker({
+      visitId: 'visit-real-two-party',
+      recordingMode: 'two_party',
+      text: 'Über einen Durchlauferhitzer im Bad.',
+      acousticProfile: profCustomer,
+      recentSegments: [
+        { speaker: dlg1.speakerLabel, text: 'Wie wird Warmwasser aktuell erzeugt?' },
+      ],
+    });
+    assert.equal(dlg1.speakerLabel, 'Berater (Solo-Notiz)');
+    assert.equal(dlg2.speakerLabel, 'Kunde');
+  } finally {
+    process.env.DEMO_FORCE_MOCK = prevMock;
+    resetVisitSpeakerMemory();
+  }
+});
+
+test('Pending audio evidence (✓ Frage abhaken) advances the card, attaches the later verbatim quote, and flags missing audio honestly', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  process.env.DEMO_FORCE_MOCK = '1';
+
+  try {
+    const initialUiItems: BrainstormChecklistItem[] = [
+      makeUiItem('smart-energy', 'Does the customer want smart energy management?'),
+      makeUiItem('heat-distribution', 'Wärmeverteilung'),
+      makeUiItem('hot-water', 'Warmwasser', { zoneId: 'keller' }),
+      makeUiItem('signature', 'Unterschrift Kunde', { itemType: 'Signature' }),
+    ];
+
+    assert.equal(getQuestionCardState(initialUiItems, 'all').item?.id, 'smart-energy');
+    assert.equal(canPreCheckQuestion(initialUiItems[0]!), true);
+    assert.equal(
+      canPreCheckQuestion(initialUiItems[3]!),
+      false,
+      'signatures are never pre-checked',
+    );
+
+    // 1. ✓ at 00:42: point leaves the card, value stays empty, timestamp is kept
+    const afterCheck1 = markQuestionAnsweredPendingEvidence(initialUiItems, 'smart-energy', 42);
+    const smartPending = afterCheck1.find((i) => i.id === 'smart-energy')!;
+    assert.equal(
+      smartPending.status,
+      'missing',
+      'must not fake a filled status before audio proof',
+    );
+    assert.deepEqual(smartPending.value, [], 'must never invent a fact value');
+    assert.equal(smartPending.pendingAudioEvidenceAtSeconds, 42);
+    assert.equal(smartPending.pendingAudioEvidenceState, 'pending');
+    assert.equal(smartPending.shortValue, 'Im Gespräch geklärt · Beleg folgt');
+    assert.match(smartPending.note, /00:42/);
+    assert.equal(getQuestionCardState(afterCheck1, 'all').item?.id, 'heat-distribution');
+    assert.deepEqual(
+      markQuestionAnsweredPendingEvidence(afterCheck1, 'signature', 50).find(
+        (i) => i.id === 'signature',
+      ),
+      initialUiItems[3],
+    );
+
+    const afterCheck2 = markQuestionAnsweredPendingEvidence(afterCheck1, 'hot-water', 75);
+    const toTargets = (list: BrainstormChecklistItem[]): LiveChecklistTarget[] =>
+      list.map((it) => ({
+        id: it.id,
+        label: it.label,
+        zoneId: it.zoneId,
+        status: it.status,
+        value: it.value,
+        pendingAudioEvidenceAtSeconds:
+          it.pendingAudioEvidenceState === 'pending' ? it.pendingAudioEvidenceAtSeconds : undefined,
+      }));
+
+    // 2. Offline chunk at 00:40 ("Ja, auf jeden Fall gerne.") is matched to the nearest pre-check
+    const turn40 = await processLiveVoiceTurn({
+      visitId: 'visit-pending-sync',
+      segmentText: 'Ja, auf jeden Fall gerne.',
+      startSeconds: 40,
+      checklistItems: toTargets(afterCheck2),
+    });
+    assert.equal(turn40.patches.length, 1);
+    const smartPatch = turn40.patches[0]!;
+    assert.equal(smartPatch.itemId, 'smart-energy');
+    assert.equal(smartPatch.nextStatus, 'filled');
+    assert.match(smartPatch.proposedValue, /^Ja/);
+    assert.ok(turn40.transcript.includes(smartPatch.verbatimQuote));
+    assert.equal(turn40.segment?.timestamp, '00:40');
+
+    const filled = afterCheck2.map((it) =>
+      it.id === 'smart-energy'
+        ? {
+            ...it,
+            status: 'filled' as const,
+            value: [smartPatch.proposedValue],
+            evidenceIds: ['ev-40'],
+          }
+        : it,
+    );
+    const settled = settlePendingAudioEvidence(filled, new Set(['smart-energy']));
+    const syncedSmart = settled.find((i) => i.id === 'smart-energy')!;
+    assert.equal(syncedSmart.pendingAudioEvidenceAtSeconds, undefined);
+    assert.equal(syncedSmart.pendingAudioEvidenceState, undefined);
+    assert.equal(settled.find((i) => i.id === 'hot-water')?.pendingAudioEvidenceState, 'pending');
+
+    // 3. Smalltalk at 01:16 must not be matched to the pending hot-water question
+    const turn76 = await processLiveVoiceTurn({
+      visitId: 'visit-pending-sync',
+      segmentText: 'Danke schön für den Kaffee.',
+      startSeconds: 76,
+      checklistItems: toTargets(settled),
+    });
+    assert.equal(turn76.patches.length, 0);
+
+    // 4. Final check before handover: hot-water honestly becomes "Beleg im Ton fehlt"
+    const finalized = finalizeUnresolvedPendingAudioEvidence(settled);
+    assert.deepEqual(finalized.missingAudioItemIds, ['hot-water']);
+    const missingHotWater = finalized.items.find((i) => i.id === 'hot-water')!;
+    assert.equal(missingHotWater.status, 'missing');
+    assert.deepEqual(missingHotWater.value, []);
+    assert.equal(missingHotWater.pendingAudioEvidenceState, 'missing_in_audio');
+    assert.equal(missingHotWater.shortValue, 'Beleg im Ton fehlt');
+    assert.equal(finalized.items.find((i) => i.id === 'smart-energy')?.status, 'filled');
+    assert.equal(
+      finalizeUnresolvedPendingAudioEvidence(finalized.items).items,
+      finalized.items,
+      'nothing pending left: unchanged reference',
+    );
+  } finally {
+    process.env.DEMO_FORCE_MOCK = prevMock;
+  }
+});
+
+test('Fast deterministic auto-check covers spoken Reonic fields, and the API validates recordingMode and pending timestamps', async () => {
+  const prevMock = process.env.DEMO_FORCE_MOCK;
+  process.env.DEMO_FORCE_MOCK = '1';
+  try {
+    const items: LiveChecklistTarget[] = [
+      { id: 'desired_kwp', label: 'Desired system size (kWp)', status: 'missing', value: [] },
+      { id: 'listed_building', label: 'Denkmalschutz?', status: 'missing', value: [] },
+    ];
+    const kwp = await processLiveVoiceTurn({
+      visitId: 'visit-fast-fields',
+      segmentText: 'Wir hätten gerne so ungefähr 10 kWp auf dem Dach.',
+      startSeconds: 12,
+      checklistItems: items,
+    });
+    const kwpPatch = kwp.patches.find((p) => p.itemId === 'desired_kwp');
+    assert.equal(kwpPatch?.nextStatus, 'filled');
+    assert.equal(kwpPatch?.proposedValue, '10 kWp');
+
+    const heritage = await processLiveVoiceTurn({
+      visitId: 'visit-fast-fields',
+      segmentText: 'Das Haus steht nicht unter Denkmalschutz.',
+      startSeconds: 20,
+      checklistItems: items,
+    });
+    const heritagePatch = heritage.patches.find((p) => p.itemId === 'listed_building');
+    assert.equal(heritagePatch?.nextStatus, 'filled');
+    assert.equal(heritagePatch?.proposedValue, 'Nein');
+  } finally {
+    process.env.DEMO_FORCE_MOCK = prevMock;
+  }
+
+  const body = validateVoiceLiveTurnBody({
+    visitId: 'visit-validate',
+    segmentText: 'Ja.',
+    recordingMode: 'solo_notes',
+    checklistItems: [
+      {
+        id: 'smart-energy',
+        label: 'Energiemanagement?',
+        status: 'missing',
+        value: [],
+        pendingAudioEvidenceAtSeconds: 42,
+      },
+      {
+        id: 'hot-water',
+        label: 'Warmwasser',
+        status: 'missing',
+        value: [],
+        pendingAudioEvidenceAtSeconds: -3,
+      },
+    ],
+  });
+  assert.equal(body.recordingMode, 'solo_notes');
+  assert.equal(body.checklistItems[0]?.pendingAudioEvidenceAtSeconds, 42);
+  assert.equal(body.checklistItems[1]?.pendingAudioEvidenceAtSeconds, undefined);
+  assert.equal(
+    validateVoiceLiveTurnBody({ visitId: 'v', recordingMode: 'evil', checklistItems: [] })
+      .recordingMode,
+    undefined,
   );
 });

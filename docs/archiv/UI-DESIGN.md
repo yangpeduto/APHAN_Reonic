@@ -25,8 +25,8 @@ Heller Bühnenmodus als Default (maximaler Kontrast auf Beamer/Leinwand und bei 
 
 :root {
   /* --- Schriftfamilien (offline-fähig, kein Webfont-Blocker) --- */
-  --font-sans: 'Inter Variable', 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system,
-    sans-serif;
+  --font-sans:
+    'Inter Variable', 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
 
   /* --- Typo-Skala (1rem = 16px, tight tracking auf Headlines) --- */

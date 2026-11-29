@@ -4,7 +4,9 @@ import type { LiveTranscriptEntry } from './useContinuousVoiceCopilot';
 import './transcriptHistory.css';
 
 function shortSpeaker(label: string): string {
-  return label.startsWith('Kunde') ? 'Kunde' : 'Berater';
+  if (label.startsWith('Kunde')) return 'Kunde';
+  if (label.startsWith('Gespräch')) return 'Gespräch';
+  return 'Berater';
 }
 
 /**
@@ -14,12 +16,21 @@ function shortSpeaker(label: string): string {
 export function TranscriptHistory({
   entries,
   offlineQueued,
+  consentLabel,
+  consentWithdrawn = false,
+  onOpenConsent,
 }: {
   entries: LiveTranscriptEntry[];
   offlineQueued: number;
+  /** "Einwilligung · 14:02": opens the signed consent (and its withdrawal). */
+  consentLabel?: string | null;
+  /** The lines stay visible but are marked until the consultant deletes them. */
+  consentWithdrawn?: boolean;
+  onOpenConsent?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (entries.length === 0 && offlineQueued === 0) return null;
+  const showConsent = Boolean(consentLabel && onOpenConsent);
+  if (entries.length === 0 && offlineQueued === 0 && !showConsent) return null;
 
   return (
     <div
@@ -41,20 +52,28 @@ export function TranscriptHistory({
         ) : (
           <span />
         )}
-        {offlineQueued > 0 && (
-          <span className="ap-history-offline">
-            <WifiOff size={12} aria-hidden="true" />
-            {offlineQueued} offline gesichert
-          </span>
-        )}
+        <span className="ap-history-end">
+          {offlineQueued > 0 && (
+            <span className="ap-history-offline">
+              <WifiOff size={12} aria-hidden="true" />
+              {offlineQueued} offline gesichert
+            </span>
+          )}
+          {showConsent && (
+            <button type="button" className="ap-consent-entry" onClick={onOpenConsent}>
+              {consentLabel}
+            </button>
+          )}
+        </span>
       </div>
 
       {open && entries.length > 0 && (
-        <ol className="ap-history-list">
+        <ol className={`ap-history-list ${consentWithdrawn ? 'is-withdrawn' : ''}`}>
           {entries.map((entry) => (
             <li key={entry.id}>
               <span className="ap-history-meta">
                 {entry.timestamp} · {shortSpeaker(entry.speakerLabel)}
+                {consentWithdrawn ? ' · Einwilligung widerrufen' : ''}
               </span>
               <span className="ap-history-text">{entry.text}</span>
               {entry.appliedLabels.length > 0 && (

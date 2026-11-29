@@ -40,7 +40,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: saturate(0.82) contrast(0.98);
 }
 
 .ap-example-badge {
@@ -81,7 +80,77 @@
   font-size: 12.5px;
   line-height: 1.38;
   color: var(--ap-ink-soft);
+  /* One line only; the full instruction stays in the title tooltip and the camera guide. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Beispielfoto als obere Bühne (ersetzt den leeren Kamera-Platzhalter) ---------- */
+.ap-example-stage {
+  position: relative;
+  margin: 0;
+  border-radius: 24px;
+  overflow: hidden;
+  background: #18181b;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ap-example-stage img {
+  display: block;
+  width: 100%;
+  height: clamp(190px, 34vh, 340px);
+  object-fit: cover;
+}
+
+.ap-example-stage .ap-example-badge {
+  top: 12px;
+  left: 12px;
+  font-size: 12px;
+  padding: 4px 10px;
+}
+
+.ap-example-stage figcaption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 34px 16px 14px;
+  background: linear-gradient(to top, rgba(9, 9, 11, 0.86), rgba(9, 9, 11, 0));
+  color: #ffffff;
+  text-align: left;
+}
+
+.ap-example-stage figcaption strong {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.ap-example-stage figcaption span {
+  font-size: 13px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.86);
   overflow-wrap: anywhere;
+}
+
+.ap-app.ap-mono-light .ap-example-stage {
+  border-color: rgba(0, 0, 0, 0.22);
+}
+
+.ap-app[data-device='handy'] .ap-example-stage img {
+  height: 200px;
+}
+
+@media (max-width: 767px) {
+  .ap-example-stage img {
+    height: 200px;
+  }
 }
 
 /* ---------- Ruhige Aktion & einzeiliger Editor ---------- */
@@ -96,8 +165,8 @@
 
 .ap-detail-manual-trigger {
   align-self: flex-start;
-  min-height: 34px;
-  padding: 4px 12px;
+  min-height: 40px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--ap-ink) 16%, transparent);
   background: transparent;
@@ -205,6 +274,16 @@
   color: var(--ap-ink-faint);
 }
 
+.ap-detail-manual-plausibility {
+  margin: -2px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ap-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ap-detail-manual-actions {
   display: flex;
   align-items: center;

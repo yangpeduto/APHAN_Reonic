@@ -21,7 +21,9 @@ import {
   checkLiveFrame,
   validateLiveFrameBody,
 } from './live-frame-check.ts';
+import { appendLiveSttChunk } from './live-stt-stream.ts';
 import { processLiveVoiceTurn, processLiveVoiceTurnBatch } from './live-voice-sync.ts';
+import { runVoiceReview } from './voice-review.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
   fetchAnalyticsSummaryFromClickHouse,
@@ -85,6 +87,8 @@ import {
   validateVoiceLiveBatchBody,
   validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
+  validateVoiceReviewBody,
+  validateVoiceSttStreamBody,
   validateVoiceWarningBody,
   type ValidatedPhotoQuality,
 } from './security.ts';
@@ -454,6 +458,18 @@ export function createApiServer(options?: {
 
   const server = http.createServer(async (req, res) => {
     let acquiredLargeBodySlot = false;
+    if (
+      process.env.LOG_VOICE_TURNS === '1' &&
+      req.url?.startsWith('/api/') &&
+      !req.url.startsWith('/api/health')
+    ) {
+      const startedAt = Date.now();
+      res.on('finish', () =>
+        console.log(
+          `[api] ${new Date().toLocaleTimeString('de-DE')} ${req.method} ${req.url?.split('?')[0]} ${res.statusCode} ${Date.now() - startedAt}ms`,
+        ),
+      );
+    }
     try {
       const rawUrl = req.url || '/';
       if (!rawUrl.startsWith('/')) {
@@ -942,9 +958,72 @@ export function createApiServer(options?: {
 
       if (req.method === 'POST' && url.pathname === '/api/voice-live-turn') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
-        const body = validateVoiceLiveTurnBody(rawBody);
-        const out = await processLiveVoiceTurn(body);
-        sendJson(res, 200, out);
+        const { stream, ...body } = validateVoiceLiveTurnBody(rawBody);
+        const turnStartedAt = Date.now();
+        // Local diagnosis of live answers (LOG_VOICE_TURNS=1): one line per phase in the server log.
+        const logTurn = (phase: string, turn: unknown) => {
+          if (process.env.LOG_VOICE_TURNS !== '1') return;
+          const t = turn as {
+            skipped?: boolean;
+            transcript?: string;
+            transcriptionMode?: string;
+            patches?: { itemId: string; nextStatus: string; proposedValue?: unknown }[];
+            segment?: { speakerLabel?: string };
+          };
+          const patches =
+            (t.patches ?? [])
+              .map((p) => `${p.itemId}=${p.nextStatus}:${String(p.proposedValue)}`)
+              .join(' | ') || 'keine';
+          console.log(
+            `[voice] ${new Date().toLocaleTimeString('de-DE')} ${phase} ${Date.now() - turnStartedAt}ms ` +
+              `frage=${body.activeQuestion?.itemId ?? '-'} ${t.skipped ? 'SKIPPED ' : ''}` +
+              `${t.transcriptionMode ?? ''} sprecher=${t.segment?.speakerLabel ?? '-'} ` +
+              `text=${JSON.stringify(t.transcript ?? '')} -> ${patches}`,
+          );
+        };
+        if (!stream) {
+          const out = await processLiveVoiceTurn(body);
+          logTurn('single', out);
+          sendJson(res, 200, out);
+          return;
+        }
+        // Two-phase NDJSON: line 1 = deterministic result right after STT, line 2 = LLM-verified
+        // result for the same segment. Headers go out with the first line, so errors before it
+        // still reach the normal JSON error path below.
+        const writeLine = (turn: unknown) => {
+          if (!res.headersSent) {
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Accel-Buffering': 'no',
+              ...SECURITY_HEADERS,
+            });
+          }
+          res.write(`${JSON.stringify(turn)}\n`);
+        };
+        try {
+          const out = await processLiveVoiceTurn({
+            ...body,
+            onEarlyResult: (early) => {
+              logTurn('early', early);
+              writeLine(early);
+            },
+          });
+          logTurn('final', out);
+          writeLine(out);
+          res.end();
+        } catch (err) {
+          if (!res.headersSent) throw err;
+          // The early answer is already applied on the client; the verification just ends here.
+          console.warn(`[voice-live-turn] verification failed after early result: ${String(err)}`);
+          res.end();
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/voice-stt-stream') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 128 * 1024);
+        sendJson(res, 200, appendLiveSttChunk(validateVoiceSttStreamBody(rawBody)));
         return;
       }
 
@@ -956,9 +1035,29 @@ export function createApiServer(options?: {
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/voice-review') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 512 * 1024);
+        const out = await runVoiceReview(validateVoiceReviewBody(rawBody));
+        if (process.env.LOG_VOICE_TURNS === '1') {
+          const changes = out.changes.map((c) => `${c.itemId}:${c.action}:${c.value ?? ''}`);
+          const rejected = out.rejected.map((r) => `${r.itemId}:${r.action}:${r.why}`);
+          console.log(
+            `[voice-review] ${out.latencyMs}ms ${out.modelUsed ?? out.mode} segmente=${out.segmentCount} ` +
+              `aenderungen=${changes.join(' | ') || 'keine'} verworfen=${rejected.join(' | ') || 'keine'}`,
+          );
+        }
+        sendJson(res, 200, out);
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/live-frame') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, LIVE_FRAME_MAX_BODY_BYTES);
-        const out = await checkLiveFrame(validateLiveFrameBody(rawBody));
+        const input = validateLiveFrameBody(rawBody);
+        const out = await checkLiveFrame(input);
+        // One line per frame, so the live latency can be read from the server log.
+        console.log(
+          `[live-frame] ${input.mode} ${out.latencyMs}ms ${out.modelUsed ?? out.mode} ${out.verdict} ${out.matchedItemId ?? '-'}`,
+        );
         sendJson(res, 200, out);
         return;
       }
@@ -1264,6 +1363,9 @@ export function createApiServer(options?: {
         return;
       }
       if (e instanceof InputError) {
+        if (process.env.LOG_VOICE_TURNS === '1') {
+          console.warn(`[api] 400 ${req.url?.split('?')[0]}: ${redactSecrets(e.message)}`);
+        }
         sendJson(res, 400, { error: e.message }, earlyCloseHeaders);
         return;
       }

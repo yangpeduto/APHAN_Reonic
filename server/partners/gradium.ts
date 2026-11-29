@@ -307,6 +307,105 @@ async function requestGradiumWords(
   });
 }
 
+/** One Gradium STT request whose WAV body is written while the person is still speaking. */
+export type GradiumWordStream = {
+  /** Appends raw PCM (format of the header given at open). */
+  write: (pcm: Uint8Array) => void;
+  /** Ends the body and waits for the words. */
+  finish: () => Promise<SttWord[]>;
+  /** Drops the request (the speech was too short, a hum, or the turn never came). */
+  abort: () => void;
+};
+
+/**
+ * Live answers: Gradium reads a request body while it arrives, so audio sent during speech is
+ * already transcribed when the person stops. Measured 29.11.2026 on a 3.4 s answer: 1.8 s from the
+ * end of the upload to the words with one WAV in one piece, 0.5 s when the same audio was written
+ * in real time. Shares the session limiter with every other Gradium call.
+ */
+export function openGradiumWordStream(opts: {
+  sampleRate: number;
+  language?: SttLanguage;
+  maxSeconds: number;
+}): GradiumWordStream {
+  const cfg = getServerConfig();
+  if (!cfg.gradiumKey) throw new Error('GRADIUM_NOT_CONFIGURED');
+  const apiKey = cfg.gradiumKey;
+
+  // Streaming WAV header: unknown length (Gradium and `parseWavPcm` accept 0xFFFFFFFF).
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(0xffffffff, 4);
+  header.write('WAVE', 8, 'latin1');
+  header.write('fmt ', 12, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(opts.sampleRate, 24);
+  header.writeUInt32LE(opts.sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(0xffffffff - 36, 40);
+
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  controller.enqueue(new Uint8Array(header));
+  let open = true;
+  const aborter = new AbortController();
+
+  const url = new URL('https://api.gradium.ai/api/speech/asr');
+  url.searchParams.set(
+    'json_config',
+    JSON.stringify({ language: opts.language ?? 'de', delay_in_frames: 16 }),
+  );
+  const timeoutMs = 12_000 + Math.round(opts.maxSeconds * 1000);
+  const words = gradiumSession(async () => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav', 'x-api-key': apiKey },
+      redirect: 'error',
+      signal: AbortSignal.any([aborter.signal, AbortSignal.timeout(timeoutMs)]),
+      body,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`Gradium STT HTTP ${res.status}`);
+    const parsed = parseGradiumAsrNdjson(text);
+    if (parsed.error) throw new Error(`Gradium STT stream error: ${parsed.error}`);
+    return parsed.words;
+  });
+  words.catch(() => {});
+
+  return {
+    write: (pcm) => {
+      if (open && pcm.byteLength > 0) controller.enqueue(pcm);
+    },
+    finish: () => {
+      if (open) {
+        open = false;
+        controller.close();
+      }
+      return words;
+    },
+    abort: () => {
+      if (open) {
+        open = false;
+        try {
+          controller.error(new Error('aborted'));
+        } catch {
+          // already closed
+        }
+      }
+      aborter.abort();
+    },
+  };
+}
+
 /**
  * Transcribes audio piece by piece in parallel and puts the words back on one time line.
  * `requestWords` returns words with times relative to its own piece. If one piece fails,
@@ -374,11 +473,11 @@ export function sanitizeModelTranscript(
 }
 
 const GEMINI_TRANSCRIBE_SYSTEM = [
-  'You are a strict speech-to-text transcriber for German or English site-visit voice notes.',
-  'Write down ONLY words that are clearly audible in the audio, verbatim, in the spoken language.',
-  'If the audio is silent, empty, only noise, hum, wind, music, or too quiet / too short to understand, return {"hasSpeech": false, "transcript": ""}.',
-  'NEVER describe a scene, NEVER guess, NEVER complete or invent sentences, NEVER translate. An empty transcript is the correct answer for audio without speech.',
-  'Return JSON {"hasSpeech": boolean, "transcript": string}.',
+  'You are a strict speech-to-text transcriber for German or English site-visit conversations.',
+  'Write down every clearly audible spoken word, verbatim, in the spoken language.',
+  'If nobody speaks (silence, noise, hum, wind, music), the transcript is an empty string.',
+  'NEVER describe a scene, NEVER guess, NEVER complete or invent sentences, NEVER translate.',
+  'Return JSON {"transcript": string}.',
 ].join('\n');
 
 const transcriptWords = (text: string): string[] =>
@@ -393,9 +492,23 @@ const transcriptWords = (text: string): string[] =>
  * Two honest transcriptions of the same audio agree almost word for word; two inventions do not.
  */
 export function transcriptAgreement(a: string, b: string): number {
+  const common = commonWordCount(a, b);
+  return common === null ? 0 : common.common / Math.max(common.lengthA, common.lengthB);
+}
+
+/** Share of the SHORTER transcript's words that the longer one also contains (0..1). */
+export function transcriptContainment(a: string, b: string): number {
+  const common = commonWordCount(a, b);
+  return common === null ? 0 : common.common / Math.min(common.lengthA, common.lengthB);
+}
+
+function commonWordCount(
+  a: string,
+  b: string,
+): { common: number; lengthA: number; lengthB: number } | null {
   const wordsA = transcriptWords(a);
   const wordsB = transcriptWords(b);
-  if (wordsA.length === 0 || wordsB.length === 0) return 0;
+  if (wordsA.length === 0 || wordsB.length === 0) return null;
   const counts = new Map<string, number>();
   for (const w of wordsA) counts.set(w, (counts.get(w) ?? 0) + 1);
   let common = 0;
@@ -406,11 +519,14 @@ export function transcriptAgreement(a: string, b: string): number {
       counts.set(w, left - 1);
     }
   }
-  return common / Math.max(wordsA.length, wordsB.length);
+  return { common, lengthA: wordsA.length, lengthB: wordsB.length };
 }
 
 /** Two independent model transcripts must share at least this share of words. */
 export const MIN_TRANSCRIPT_AGREEMENT = 0.6;
+
+/** The shorter of two transcripts counts when this share of its words is in the longer one. */
+export const MIN_TRANSCRIPT_CONTAINMENT = 0.85;
 
 /**
  * Accepts a model transcript only when two independent runs both heard speech and agree.
@@ -424,15 +540,23 @@ export function reconcileModelTranscripts(
   if (!first.text || !second.text) {
     return { text: '', rejected: first.rejected ?? second.rejected ?? 'no_speech_detected' };
   }
-  if (transcriptAgreement(first.text, second.text) < MIN_TRANSCRIPT_AGREEMENT) {
-    return { text: '', rejected: 'implausible_transcript' };
+  if (transcriptAgreement(first.text, second.text) >= MIN_TRANSCRIPT_AGREEMENT) {
+    return { text: first.text };
   }
-  return { text: first.text };
+  // One run heard a few words more (a quiet lead-in, a filler): the shorter transcript is fully
+  // confirmed by the other run, so it counts. Measured 29.11.2026: without this, about one live
+  // answer in five was dropped although both runs had the answer word for word.
+  if (transcriptContainment(first.text, second.text) >= MIN_TRANSCRIPT_CONTAINMENT) {
+    const firstWords = transcriptWords(first.text).length;
+    const secondWords = transcriptWords(second.text).length;
+    return { text: firstWords <= secondWords ? first.text : second.text };
+  }
+  return { text: '', rejected: 'implausible_transcript' };
 }
 
 /**
- * Gemini multimodal audio fallback. Two parallel runs with an "empty when no speech" prompt +
- * schema; the transcript counts only when both agree. Never cached.
+ * Gemini speech-to-text. Two parallel runs with an "empty when no speech" prompt + schema; the
+ * transcript counts only when two runs agree (a third run decides a split). Never cached.
  */
 async function transcribeViaGeminiAudio(params: {
   audioBase64: string;
@@ -440,28 +564,43 @@ async function transcribeViaGeminiAudio(params: {
   durationSeconds?: number;
 }): Promise<{ text: string; rejected?: TranscriptRejection }> {
   const run = async () => {
-    const out = await generateGeminiJson<{ hasSpeech?: boolean; transcript?: string }>({
+    // Transcript only: with an extra "hasSpeech" flag the small model answered "no speech" for
+    // about half of clearly spoken answers (measured 29.11.2026); empty text means no speech.
+    const out = await generateGeminiJson<{ transcript?: string }>({
       systemInstruction: GEMINI_TRANSCRIBE_SYSTEM,
       parts: [
         { inlineData: { mimeType: params.mimeType, data: params.audioBase64 } },
-        {
-          text: 'Transcribe verbatim. If there is no clearly audible speech, answer {"hasSpeech": false, "transcript": ""}.',
-        },
+        { text: 'Transcribe verbatim.' },
       ],
       responseJsonSchema: {
         type: 'object',
-        properties: { hasSpeech: { type: 'boolean' }, transcript: { type: 'string' } },
-        required: ['hasSpeech', 'transcript'],
+        properties: { transcript: { type: 'string' } },
+        required: ['transcript'],
       },
       thinkingLevel: 'MINIMAL',
-      timeoutMs: 18000,
+      // Small flash-lite model: measured 29.11.2026 at 0.8 to 1.4 s for a 3 to 6 s German answer,
+      // the big default model needed 4 to 8 s (it rejects MINIMAL and thinks on LOW).
+      models: getServerConfig().geminiSttModels,
+      timeoutMs: 6000,
       // Never cached: a transcript must always be produced fresh from exactly this audio.
       useCache: false,
     });
-    return sanitizeModelTranscript(out.data, params.durationSeconds);
+    const transcript = typeof out.data?.transcript === 'string' ? out.data.transcript : '';
+    return sanitizeModelTranscript(
+      { hasSpeech: transcript.trim().length > 0, transcript },
+      params.durationSeconds,
+    );
   };
   const [first, second] = await Promise.all([run(), run()]);
-  return reconcileModelTranscripts(first, second);
+  const agreed = reconcileModelTranscripts(first, second);
+  if (agreed.text || (!first.text && !second.text)) return agreed;
+  // One run heard words, the other nothing or something else (the small model now and then
+  // answers "" on clear speech): a third run decides, two of three must agree.
+  const third = await run();
+  const withFirst = reconcileModelTranscripts(third, first);
+  if (withFirst.text) return withFirst;
+  const withSecond = reconcileModelTranscripts(third, second);
+  return withSecond.text ? withSecond : agreed;
 }
 
 export type TranscriptionMode = VoiceTranscriptionMode;

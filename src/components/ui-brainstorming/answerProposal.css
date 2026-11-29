@@ -44,6 +44,21 @@
   overflow: hidden;
 }
 
+.ap-answer-reason {
+  margin: 5px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ap-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-question-card.is-recording .ap-answer-reason {
+  color: #ffffff;
+}
+
 .ap-answer-source {
   align-self: flex-start;
   max-width: 100%;
@@ -128,8 +143,57 @@
   outline-offset: 2px;
 }
 
+.ap-question-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ap-question-check-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid #111113;
+  background: #111113;
+  color: #ffffff;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    transform 140ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ap-question-check-btn:active {
+  transform: scale(0.93);
+}
+
+.ap-question-check-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.ap-question-check-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ap-question-card.is-recording .ap-question-check-btn {
+  border-color: #ffffff;
+  background: #ffffff;
+  color: #09090b;
+}
+
 .ap-answer-skip {
-  min-height: 28px;
+  min-height: 36px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(9, 9, 11, 0.16);
