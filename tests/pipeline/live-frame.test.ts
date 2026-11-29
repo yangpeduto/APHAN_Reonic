@@ -133,9 +133,13 @@ test('POST /api/live-frame without a Gemini key reports "unavailable" instead of
   const { port } = server.address() as { port: number };
 
   try {
+    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
+    assert.equal(sess.status, 200);
+    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+
     const res = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ imageBase64: IMAGE, mimeType: 'image/jpeg', targets: TARGETS }),
     });
     assert.equal(res.status, 200);
@@ -150,7 +154,7 @@ test('POST /api/live-frame without a Gemini key reports "unavailable" instead of
 
     const bad = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ imageBase64: IMAGE, targets: [] }),
     });
     assert.equal(bad.status, 400);

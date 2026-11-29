@@ -6,14 +6,38 @@ delete process.env.SMS_REDIRECT_TO;
 
 const {
   allowRequest,
+  allowScopedRequest,
   resetRateLimits,
   validateAnalyzeBody,
   validateCombinedPhotos,
   InputError,
   LIMITS,
 } = await import('../../server/security.ts');
-const { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA } =
-  await import('../../server/partners/vonage.ts');
+const {
+  createCustomerMissingItemRequest,
+  verifyCustomerFollowUp2FA,
+  hashRecipientTarget,
+  resetFollowUpState,
+  MAX_REQUESTS_PER_RECIPIENT,
+  MAX_REQUESTS_PER_SESSION,
+} = await import('../../server/partners/vonage.ts');
+
+/** Helper: obtains a valid HttpOnly session cookie pair (`aphan_session=...`) from `GET /api/session`. */
+async function openTestSession(
+  port: number,
+): Promise<{ cookie: string; setCookie: string; sessionId: string }> {
+  const res = await fetch(`http://127.0.0.1:${port}/api/session`);
+  assert.equal(res.status, 200);
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  const cookie = setCookie.split(';')[0] ?? '';
+  assert.ok(
+    cookie.startsWith('aphan_session='),
+    `expected aphan_session cookie, got: ${setCookie}`,
+  );
+  const body = (await res.json()) as { authenticated: boolean; sessionId: string };
+  assert.equal(body.authenticated, true);
+  return { cookie, setCookie, sessionId: body.sessionId };
+}
 
 test('rate limiter blocks after the configured number of requests', () => {
   resetRateLimits();
@@ -76,17 +100,21 @@ test('at most 3 customer requests per visit', async () => {
 });
 
 test('HTTP server blocks cross-site POST, path traversal on photo routes, and non-path URLs', async () => {
+  resetRateLimits();
   const { createApiServer } = await import('../../server/index.ts');
   const server = createApiServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
 
   try {
+    const { cookie } = await openTestSession(port);
+
     const crossSite = await fetch(`http://127.0.0.1:${port}/api/voice-warning`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Sec-Fetch-Site': 'cross-site',
+        Cookie: cookie,
       },
       body: JSON.stringify({ text: 'test' }),
     });
@@ -94,11 +122,13 @@ test('HTTP server blocks cross-site POST, path traversal on photo routes, and no
 
     const traversal = await fetch(
       `http://127.0.0.1:${port}/api/test-case-photo/TC-01-happy-path/..%2Fexpected.json`,
+      { headers: { Cookie: cookie } },
     );
     assert.equal(traversal.status, 404);
 
     const reonicTraversal = await fetch(
       `http://127.0.0.1:${port}/api/reonic-photo/..%2Fchecklist.example.en.json`,
+      { headers: { Cookie: cookie } },
     );
     assert.equal(reonicTraversal.status, 404);
 
@@ -184,13 +214,18 @@ test('customer photo upload checks magic bytes and never auto-accepts unmeasurab
   const { resetFollowUpState } = await import('../../server/partners/vonage.ts');
   resetFollowUpState();
   const { createApiServer } = await import('../../server/index.ts');
+  resetRateLimits();
   const server = createApiServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
-  const post = (route: string, body: unknown) =>
+  const { cookie } = await openTestSession(port);
+  const post = (route: string, body: unknown, withAuth = true) =>
     fetch(`http://127.0.0.1:${port}${route}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(withAuth ? { Cookie: cookie } : {}),
+      },
       body: JSON.stringify(body),
     });
   const verifiedToken = async (itemId: string) => {
@@ -199,30 +234,40 @@ test('customer photo upload checks magic bytes and never auto-accepts unmeasurab
       itemId,
       itemLabel: 'HAK',
     });
+    assert.equal(created.status, 200);
     const { token } = (await created.json()) as { token: string };
-    const ok = await post('/api/customer-request/verify', { token, code: '000000' });
+    // Homeowner calls /verify without consultant session cookie (authenticates via ticket token + 2FA code).
+    const ok = await post('/api/customer-request/verify', { token, code: '000000' }, false);
     assert.equal(ok.status, 200);
     return token;
   };
   try {
-    const fake = await post('/api/customer-request/upload', {
-      token: await verifiedToken('a'),
-      fileName: 'hak.jpg',
-      mimeType: 'image/jpeg',
-      base64Data: Buffer.from('this is not an image at all, just text').toString('base64'),
-    });
+    const fake = await post(
+      '/api/customer-request/upload',
+      {
+        token: await verifiedToken('a'),
+        fileName: 'hak.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: Buffer.from('this is not an image at all, just text').toString('base64'),
+      },
+      false,
+    );
     assert.equal(fake.status, 400);
 
     const png = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       Buffer.alloc(64),
     ]);
-    const pngRes = await post('/api/customer-request/upload', {
-      token: await verifiedToken('b'),
-      fileName: 'hak.png',
-      mimeType: 'image/png',
-      base64Data: png.toString('base64'),
-    });
+    const pngRes = await post(
+      '/api/customer-request/upload',
+      {
+        token: await verifiedToken('b'),
+        fileName: 'hak.png',
+        mimeType: 'image/png',
+        base64Data: png.toString('base64'),
+      },
+      false,
+    );
     assert.equal(pngRes.status, 200);
     const out = (await pngRes.json()) as { status: string };
     assert.equal(out.status, 'needs_human');
@@ -326,6 +371,7 @@ test('combined server-loaded + client photos enforce LIMITS (count and total bas
   try {
     const addr = server.address();
     assert.ok(addr && typeof addr === 'object');
+    const { cookie } = await openTestSession(addr.port);
     const clientPhotos = Array.from({ length: 34 }, (_, i) => ({
       id: `client-p-${i}`,
       fileName: `extra_${i}.jpg`,
@@ -333,7 +379,7 @@ test('combined server-loaded + client photos enforce LIMITS (count and total bas
     }));
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         testCaseId: 'TC-01',
         photos: clientPhotos,
@@ -401,9 +447,10 @@ test('caller-controlled transcript segments are tagged source="client" and never
   try {
     const addr = server.address();
     assert.ok(addr && typeof addr === 'object');
+    const { cookie } = await openTestSession(addr.port);
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'v-client-tr-tag',
         schemaId: 'reonic-pv-heatpump-v1',
@@ -477,7 +524,10 @@ test('Aikido retest #2: risk radar rejects 0 EUR baseline when required schema i
 
 test('Aikido retest #3: spoofed JPEG header without valid SOF/SOS/EOI structure lands as needs_human', async () => {
   const { inspectJpegBuffer } = await import('../../server/test-case-loader.ts');
-  const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('not a real jpeg payload at all')]);
+  const fakeJpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.from('not a real jpeg payload at all'),
+  ]);
   const info = inspectJpegBuffer(fakeJpeg);
   assert.equal(info.decodable, false);
   assert.equal(info.sharpness, 0);
@@ -609,5 +659,280 @@ test('Aikido retest #11/#12/#13/#14: safe-cache uses fd-based read/write and own
     }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Aikido server-auth #1: API routes require HttpOnly/SameSite=Strict session cookie; foreign origins are rejected', async () => {
+  resetRateLimits();
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+
+  try {
+    // 1. Public health works without session
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(healthRes.status, 200);
+
+    // 2. Protected GET and POST routes reject unauthenticated callers with 401
+    for (const route of ['/api/schemas', '/api/test-cases', '/api/analytics/summary']) {
+      const unauthGet = await fetch(`http://127.0.0.1:${port}${route}`);
+      assert.equal(unauthGet.status, 401, `GET ${route} must require session`);
+    }
+    const unauthPost = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ testCaseId: 'TC-01' }),
+    });
+    assert.equal(unauthPost.status, 401);
+
+    const unauthCustomerReq = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitId: 'v-unauth', itemId: 'hak', itemLabel: 'HAK' }),
+    });
+    assert.equal(unauthCustomerReq.status, 401);
+
+    // 3. Tampered or forged cookie is rejected with 401 (constant-time HMAC verification)
+    const forgedCookie = `aphan_session=${'a'.repeat(32)}.${'b'.repeat(64)}`;
+    const forgedRes = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: forgedCookie },
+    });
+    assert.equal(forgedRes.status, 401);
+
+    // 4. Foreign Origin / Referer / cross-site Sec-Fetch-Site / no-cors on /api/session are rejected with 403
+    const foreignSessionOrigin = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(foreignSessionOrigin.status, 403);
+
+    const nullSessionOrigin = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'null' },
+    });
+    assert.equal(nullSessionOrigin.status, 403);
+
+    const crossSiteSession = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossSiteSession.status, 403);
+
+    const http = await import('node:http');
+    const rawGetStatus = (reqPath: string, headers: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path: reqPath, headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on('error', reject);
+        r.end();
+      });
+
+    assert.equal(await rawGetStatus('/api/session', { 'Sec-Fetch-Mode': 'no-cors' }), 403);
+    assert.equal(await rawGetStatus('/api/session', { Referer: 'https://evil.example/page' }), 403);
+
+    // 5. Same-origin session bootstrap sets HttpOnly + SameSite=Strict cookie and never leaks token in body
+    const sessionRes = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'http://127.0.0.1:5173', 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.equal(sessionRes.status, 200);
+    const setCookie = sessionRes.headers.get('set-cookie') ?? '';
+    assert.match(setCookie, /aphan_session=[0-9a-f]{32}\.[0-9a-f]{64}/);
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /SameSite=Strict/i);
+    assert.match(setCookie, /Path=\//i);
+    const sessionBody = (await sessionRes.json()) as Record<string, unknown>;
+    assert.equal(sessionBody.authenticated, true);
+    assert.equal(sessionBody.token, undefined, 'HttpOnly token must never be echoed in JSON body');
+
+    const cookie = setCookie.split(';')[0];
+
+    // Calling /api/session again with a valid cookie is idempotent and keeps the same sessionId
+    const secondSessionRes = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(secondSessionRes.status, 200);
+    const secondBody = (await secondSessionRes.json()) as { sessionId: string };
+    assert.equal(secondBody.sessionId, sessionBody.sessionId);
+
+    // 6. Authenticated requests succeed; foreign Origin is STILL blocked even with valid cookie
+    const okSchemas = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(okSchemas.status, 200);
+
+    const okAnalyze = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ testCaseId: 'TC-01' }),
+    });
+    assert.equal(okAnalyze.status, 200);
+
+    const foreignWithCookie = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: cookie, Origin: 'https://attacker.example' },
+    });
+    assert.equal(foreignWithCookie.status, 403);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido server-auth #2: rate limits are scoped per authenticated session with a global ceiling and ignore X-Forwarded-For', async () => {
+  // Unit verification of dual-layer limiter: one noisy session cannot starve another session,
+  // while the global cap still bounds total traffic across all sessions.
+  resetRateLimits();
+  const now = 10_000;
+  const limit = { perSession: 2, global: 3, windowMs: 60_000 };
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), true);
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), true);
+  // Session A hits per-session cap; rejected calls must NOT drain the global budget!
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), false);
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), false);
+  // Session B still gets its turn (global count becomes 3)
+  assert.equal(allowScopedRequest('/api/test', 'session:b', limit, now), true);
+  // Global cap (3) now blocks Session C even though Session C has 0 requests
+  assert.equal(allowScopedRequest('/api/test', 'session:c', limit, now), false);
+
+  // HTTP verification: two sessions behind the same 127.0.0.1 proxy get separate buckets;
+  // spoofing X-Forwarded-For never resets a session's rate limit.
+  resetRateLimits();
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const sessionA = await openTestSession(port);
+    const sessionB = await openTestSession(port);
+    assert.notEqual(sessionA.sessionId, sessionB.sessionId);
+
+    // Exhaust /api/eval/run (perSession: 6) on Session A
+    for (let i = 0; i < 6; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionA.cookie },
+        body: JSON.stringify({ mode: 'deterministic' }),
+      });
+      assert.equal(r.status, 200, `Session A call ${i + 1} should succeed`);
+    }
+
+    // 7th call on Session A is 429 — even with spoofed X-Forwarded-For!
+    const blockedA = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: sessionA.cookie,
+        'X-Forwarded-For': '203.0.113.42',
+      },
+      body: JSON.stringify({ mode: 'deterministic' }),
+    });
+    assert.equal(blockedA.status, 429);
+
+    // Session B from the SAME loopback IP (shared proxy) is NOT blocked by Session A!
+    const allowedB = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionB.cookie },
+      body: JSON.stringify({ mode: 'deterministic' }),
+    });
+    assert.equal(allowedB.status, 200);
+  } finally {
+    resetRateLimits();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido server-auth #3: visitId rotation exhausts hashed per-recipient and per-session customer-request quotas', async () => {
+  const prevRedirect = process.env.SMS_REDIRECT_TO;
+  try {
+    // 1. Recipient phone numbers are hashed (HMAC-SHA-256 hex), never stored raw
+    const h1 = hashRecipientTarget('phone:491701234567');
+    const h2 = hashRecipientTarget('phone:491709999999');
+    assert.match(h1, /^[0-9a-f]{64}$/);
+    assert.notEqual(h1, h2);
+    assert.equal(h1.includes('491701234567'), false);
+
+    // 2. Rotating visitId across DIFFERENT sessions still exhausts the hashed per-recipient quota
+    resetFollowUpState();
+    process.env.SMS_REDIRECT_TO = '+49 170 1234567';
+    for (let i = 0; i < MAX_REQUESTS_PER_RECIPIENT; i++) {
+      await createCustomerMissingItemRequest({
+        visitId: `rotated-visit-${i}`,
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: `sess-recip-${i}`,
+      });
+    }
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'rotated-visit-bypass',
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'sess-recip-fresh',
+      }),
+      /Empfängernummer/,
+    );
+
+    // 3. Even across different recipient numbers, rotating visitId in ONE session exhausts per-session quota
+    resetFollowUpState();
+    for (let i = 0; i < MAX_REQUESTS_PER_SESSION; i++) {
+      process.env.SMS_REDIRECT_TO = `+49 170 200000${i}`;
+      await createCustomerMissingItemRequest({
+        visitId: `sess-rot-visit-${i}`,
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'single-session-1',
+      });
+    }
+    process.env.SMS_REDIRECT_TO = '+49 170 2999999';
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'sess-rot-visit-bypass',
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'single-session-1',
+      }),
+      /Sitzung/,
+    );
+
+    // 4. HTTP check: POST /api/customer-request with rotated visitIds hits recipient quota -> 400
+    resetFollowUpState();
+    resetRateLimits();
+    delete process.env.SMS_REDIRECT_TO;
+    const { createApiServer } = await import('../../server/index.ts');
+    const server = createApiServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      const { cookie } = await openTestSession(port);
+      for (let i = 0; i < MAX_REQUESTS_PER_RECIPIENT; i++) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({
+            visitId: `http-rot-${i}`,
+            itemId: 'hak',
+            itemLabel: 'HAK',
+          }),
+        });
+        assert.equal(res.status, 200);
+      }
+      const blocked = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          visitId: 'http-rot-bypass',
+          itemId: 'hak',
+          itemLabel: 'HAK',
+        }),
+      });
+      assert.equal(blocked.status, 400);
+      const errBody = (await blocked.json()) as { error?: string };
+      assert.match(errBody.error ?? '', /Empfängernummer|Kontingent/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    if (prevRedirect === undefined) delete process.env.SMS_REDIRECT_TO;
+    else process.env.SMS_REDIRECT_TO = prevRedirect;
+    resetFollowUpState();
+    resetRateLimits();
   }
 });

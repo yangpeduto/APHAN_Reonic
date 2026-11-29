@@ -37,16 +37,20 @@ import {
   resolveServerSchema,
 } from './reonic-loader.ts';
 import {
+  GET_ROUTE_LIMITS,
   InputError,
   LIMITS,
   ROUTE_LIMITS,
   SECURITY_HEADERS,
-  allowRequest,
+  allowScopedRequest,
   baseMimeType,
+  checkRequestOrigin,
+  checkSessionBootstrapRequest,
   checkStateChangingRequest,
-  clientKey,
+  createSessionManager,
   dropEmptyTranscriptSegments,
   isLoopbackHost,
+  rateLimitSubjectKey,
   redactSecrets,
   sniffImageMime,
   validateAnalyzeBody,
@@ -129,11 +133,17 @@ async function streamBodyToFile(
   if (total === 0) throw new InputError('Leerer Upload.');
 }
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: http.OutgoingHttpHeaders,
+): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     ...SECURITY_HEADERS,
+    ...extraHeaders,
   });
   res.end(body);
 }
@@ -151,7 +161,20 @@ function sendImageFile(res: http.ServerResponse, fullPath: string): void {
   res.end(buf);
 }
 
+/**
+ * Homeowner follow-up endpoints invoked via a shared follow-up link. They do not require a
+ * consultant session cookie because they enforce their own 128-bit single-use ticket token
+ * and timing-safe 6-digit 2FA verification in `server/partners/vonage.ts`.
+ */
+const HOMEOWNER_TOKEN_AUTH_POST_ROUTES = new Set([
+  '/api/customer-request/verify',
+  '/api/customer-request/upload',
+]);
+
 export function createApiServer(): http.Server {
+  // Fresh 256-bit random session signing secret generated per server instance.
+  const sessionManager = createSessionManager();
+
   const server = http.createServer(async (req, res) => {
     try {
       const rawUrl = req.url || '/';
@@ -161,7 +184,7 @@ export function createApiServer(): http.Server {
       }
       const url = new URL(rawUrl, 'http://127.0.0.1');
 
-      // Local single-user service: refuse DNS-rebinding requests that name a foreign host.
+      // Local service: refuse DNS-rebinding requests that name a foreign host.
       if (!isLoopbackHost(req.headers.host)) {
         sendJson(res, 403, { error: 'Unbekannter Host.' });
         return;
@@ -172,29 +195,22 @@ export function createApiServer(): http.Server {
         return;
       }
 
+      // Fail-closed origin / CSRF checks on all requests before authentication or routing.
       if (req.method === 'POST') {
         const csrfError = checkStateChangingRequest(req.headers);
         if (csrfError) {
           sendJson(res, 403, { error: csrfError });
           return;
         }
-        const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
-          ? ROUTE_LIMITS[url.pathname]
-          : undefined;
-        if (limit && !allowRequest(`${url.pathname}|${clientKey(req)}`, limit[0], limit[1])) {
-          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
-          return;
-        }
-      } else if (
-        req.method === 'GET' &&
-        (url.pathname === '/api/eval/history' || url.pathname === '/api/analytics/summary')
-      ) {
-        if (!allowRequest(`GET:${url.pathname}|${clientKey(req)}`, 30, 10 * 60_000)) {
-          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+      } else {
+        const originError = checkRequestOrigin(req.headers);
+        if (originError) {
+          sendJson(res, 403, { error: originError });
           return;
         }
       }
 
+      // Public liveness endpoint (exposes only boolean partner readiness flags, no visit data).
       if (req.method === 'GET' && url.pathname === '/api/health') {
         const cfg = getServerConfig();
         sendJson(res, 200, {
@@ -212,6 +228,79 @@ export function createApiServer(): http.Server {
           media: { ffmpeg: await isFfmpegAvailable() },
         });
         return;
+      }
+
+      // Same-origin session bootstrap: issues an HttpOnly, SameSite=Strict cookie signed with
+      // the server's random startup secret (verified with crypto.timingSafeEqual).
+      if (req.method === 'GET' && url.pathname === '/api/session') {
+        const bootstrapError = checkSessionBootstrapRequest(req.headers);
+        if (bootstrapError) {
+          sendJson(res, 403, { error: bootstrapError });
+          return;
+        }
+        const existingSession = sessionManager.authenticateRequest(req);
+        if (existingSession) {
+          sendJson(res, 200, {
+            authenticated: true,
+            sessionId: existingSession.sessionId,
+            expiresAt: existingSession.expiresAt,
+          });
+          return;
+        }
+        const sessionLimit = GET_ROUTE_LIMITS['/api/session'];
+        if (
+          sessionLimit &&
+          !allowScopedRequest('GET:/api/session', rateLimitSubjectKey(req), sessionLimit)
+        ) {
+          sendJson(res, 429, { error: 'Zu viele Sitzungsanfragen. Bitte kurz warten.' });
+          return;
+        }
+        const issued = sessionManager.issue();
+        const isTls = Boolean((req.socket as { encrypted?: boolean }).encrypted);
+        sendJson(
+          res,
+          200,
+          {
+            authenticated: true,
+            sessionId: issued.sessionId,
+            expiresAt: issued.expiresAt,
+          },
+          {
+            'Set-Cookie': sessionManager.buildSetCookieHeader(issued.token, isTls),
+          },
+        );
+        return;
+      }
+
+      // Authenticate every remaining `/api/*` route via the HttpOnly session cookie, except the
+      // two homeowner follow-up endpoints that use their own ticket token + 2FA verification.
+      const session = sessionManager.authenticateRequest(req);
+      const isHomeownerTokenRoute =
+        req.method === 'POST' && HOMEOWNER_TOKEN_AUTH_POST_ROUTES.has(url.pathname);
+      if (!isHomeownerTokenRoute && !session) {
+        sendJson(res, 401, {
+          error: 'Authentifizierung erforderlich. Bitte Sitzung über /api/session starten.',
+        });
+        return;
+      }
+
+      // Rate-limit per authenticated session (preventing shared-proxy bucket collapse) PLUS a
+      // global ceiling across all callers. X-Forwarded-For is never trusted.
+      const subjectKey = rateLimitSubjectKey(req, session?.sessionId);
+      if (req.method === 'POST') {
+        const limit = Object.hasOwn(ROUTE_LIMITS, url.pathname)
+          ? ROUTE_LIMITS[url.pathname]
+          : undefined;
+        if (limit && !allowScopedRequest(url.pathname, subjectKey, limit)) {
+          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+          return;
+        }
+      } else if (req.method === 'GET' && Object.hasOwn(GET_ROUTE_LIMITS, url.pathname)) {
+        const limit = GET_ROUTE_LIMITS[url.pathname];
+        if (!allowScopedRequest(`GET:${url.pathname}`, subjectKey, limit)) {
+          sendJson(res, 429, { error: 'Zu viele Anfragen. Bitte kurz warten.' });
+          return;
+        }
       }
 
       if (req.method === 'GET' && url.pathname === '/api/schemas') {
@@ -339,18 +428,17 @@ export function createApiServer(): http.Server {
         const existingBase64Chars =
           testCasePhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0) +
           clientPhotos.reduce((sum, p) => sum + (p.base64Data?.length ?? 0), 0);
-        if (existingBase64Chars + reonicBudget.estimatedBase64Chars > LIMITS.maxTotalPhotoBase64Chars) {
+        if (
+          existingBase64Chars + reonicBudget.estimatedBase64Chars >
+          LIMITS.maxTotalPhotoBase64Chars
+        ) {
           throw new InputError('Alle Fotos zusammen sind zu groß.');
         }
 
         const loadedPhotos = body.reonicPhotoFiles?.length
           ? loadOfficialReonicPhotoSubset(body.reonicPhotoFiles)
           : [];
-        const combinedPhotos: InputPhoto[] = [
-          ...testCasePhotos,
-          ...loadedPhotos,
-          ...clientPhotos,
-        ];
+        const combinedPhotos: InputPhoto[] = [...testCasePhotos, ...loadedPhotos, ...clientPhotos];
         validateCombinedPhotos(combinedPhotos);
         const schema = resolveServerSchema(body.schemaId ?? matchedTestCase?.schemaId);
         const result = await runSiteVisitPipeline({
@@ -450,7 +538,10 @@ export function createApiServer(): http.Server {
       if (req.method === 'POST' && url.pathname === '/api/customer-request') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 32 * 1024);
         const body = validateCustomerRequestBody(rawBody);
-        const ticket = await createCustomerMissingItemRequest(body);
+        const ticket = await createCustomerMissingItemRequest({
+          ...body,
+          sessionId: session!.sessionId,
+        });
         sendJson(res, 200, {
           token: ticket.token,
           visitId: ticket.visitId,

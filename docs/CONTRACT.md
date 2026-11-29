@@ -6,10 +6,11 @@ Frontend und lokale Offline-Speicherung verwenden `src/domain.ts`. IDs bleiben �
 
 Kern-Endpunkte (vollständige Tabelle im [`README.md`](../README.md)):
 
+- `GET /api/health` (öffentlich), `GET /api/session` (Same-Origin-Bootstrap für das `HttpOnly; SameSite=Strict`-Session-Cookie; alle übrigen `/api/*`-Routen verlangen diese authentifizierte Sitzung und vergleichen den HMAC per `crypto.timingSafeEqual`)
 - `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily)
 - `GET /api/schemas`, `GET /api/test-cases`, `GET /api/test-case-photo/:caseId/:file`
 - `POST /api/voice-note`, `POST /api/video-ingest`, `POST /api/voice-warning` (Gradium STT/TTS)
-- `POST /api/customer-request`, `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Vonage SMS + 2FA + Upload-Qualitätsprüfung)
+- `POST /api/customer-request` (erfordert Sitzung; Kontingente pro `visitId`, pro gehashter Empfängernummer, pro Sitzung und global), `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Homeowner-Link-Routen mit eigenem 128-Bit-Ticket-Token + 2FA-Prüfung ohne Berater-Session-Cookie)
 - `POST /api/eval/run`, `GET /api/eval/history`, `GET /api/analytics/summary` (Eval-Suite + ClickHouse-Aggregation)
 
 Invariante Regeln:

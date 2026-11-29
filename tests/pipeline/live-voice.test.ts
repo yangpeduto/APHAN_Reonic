@@ -179,11 +179,15 @@ test('POST /api/voice-live-turn HTTP endpoint validates input, ignores silence, 
   const { port } = server.address() as { port: number };
 
   try {
+    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
+    assert.equal(sess.status, 200);
+    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+
     // 1. Silent WAV chunk -> skipped with 0 model calls and 0 hallucinated patches
     const silentWav = encodePcm16ToWavBytes(new Int16Array(16_000), 16_000);
     const silentRes = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'http-voice-1',
         audioBase64: Buffer.from(silentWav).toString('base64'),
@@ -200,7 +204,7 @@ test('POST /api/voice-live-turn HTTP endpoint validates input, ignores silence, 
     // 2. Spoken turn -> returns verified patch
     const liveRes = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'http-voice-1',
         segmentText: 'Wir haben überall normale Plattenheizkörper im Haus.',
