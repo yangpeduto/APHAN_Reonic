@@ -14,6 +14,7 @@ import {
 } from './live-frame-check.ts';
 import { appendLiveSttChunk } from './live-stt-stream.ts';
 import { processLiveVoiceTurn, processLiveVoiceTurnBatch } from './live-voice-sync.ts';
+import { runVoiceReview } from './voice-review.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
   fetchAnalyticsSummaryFromClickHouse,
@@ -60,6 +61,7 @@ import {
   validateVoiceLiveBatchBody,
   validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
+  validateVoiceReviewBody,
   validateVoiceSttStreamBody,
   validateVoiceWarningBody,
 } from './security.ts';
@@ -454,6 +456,21 @@ export function createApiServer(): http.Server {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 12 * 1024 * 1024);
         const body = validateVoiceLiveBatchBody(rawBody);
         const out = await processLiveVoiceTurnBatch(body);
+        sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/voice-review') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 512 * 1024);
+        const out = await runVoiceReview(validateVoiceReviewBody(rawBody));
+        if (process.env.LOG_VOICE_TURNS === '1') {
+          const changes = out.changes.map((c) => `${c.itemId}:${c.action}:${c.value ?? ''}`);
+          const rejected = out.rejected.map((r) => `${r.itemId}:${r.action}:${r.why}`);
+          console.log(
+            `[voice-review] ${out.latencyMs}ms ${out.modelUsed ?? out.mode} segmente=${out.segmentCount} ` +
+              `aenderungen=${changes.join(' | ') || 'keine'} verworfen=${rejected.join(' | ') || 'keine'}`,
+          );
+        }
         sendJson(res, 200, out);
         return;
       }

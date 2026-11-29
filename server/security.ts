@@ -77,6 +77,8 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
   // ~3 pieces per second while someone speaks (live speech-to-text during speech)
   '/api/voice-stt-stream': [4000, 10 * 60_000],
   '/api/voice-live-turn-batch': [60, 10 * 60_000],
+  // Background re-check of the whole conversation: one call every ~45 s while recording.
+  '/api/voice-review': [40, 10 * 60_000],
   '/api/live-frame': [300, 10 * 60_000], // one still every ~2.5 s while the live check runs
   '/api/video-ingest': [10, 10 * 60_000],
   '/api/voice-warning': [30, 10 * 60_000],
@@ -638,3 +640,82 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
 };
+
+/**
+ * `POST /api/voice-review`: the transcript so far and the checklist state. Oversized transcripts
+ * keep their newest segments (the review is about what was said recently); bad shapes are rejected.
+ */
+export function validateVoiceReviewBody(body: Record<string, unknown>): {
+  visitId: string;
+  segments: { startSeconds: number; speaker: string; text: string }[];
+  items: {
+    id: string;
+    label: string;
+    status: 'filled' | 'missing' | 'conflict' | 'needs_human';
+    value: string[];
+    source: 'voice' | 'photo' | 'human' | 'none';
+    humanEdited: boolean;
+    pendingValue?: string;
+  }[];
+} {
+  const visitId = requiredString(body.visitId, LIMITS.maxIdChars, 'visitId');
+  const rawSegments = body.segments ?? [];
+  // 400 segments are kept; a client may send a few more than that while it catches up.
+  if (!Array.isArray(rawSegments) || rawSegments.length > LIMITS.maxTranscriptSegments) {
+    throw new InputError('segments muss eine Liste mit max. 600 Einträgen sein.');
+  }
+  let chars = 0;
+  const segments = rawSegments
+    .map((seg) => {
+      if (!seg || typeof seg !== 'object') throw new InputError('Ungültiges Segment.');
+      const s = seg as Record<string, unknown>;
+      const text = shortString(s.text, LIMITS.maxSegmentChars, 'segment.text') ?? '';
+      const rawSec = Number(s.startSeconds ?? 0);
+      return {
+        startSeconds: Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0,
+        speaker: shortString(s.speaker, 40, 'segment.speaker') || 'Sprecher',
+        text,
+      };
+    })
+    .filter((s) => s.text.trim().length > 0)
+    .reverse()
+    .filter((s) => {
+      chars += s.text.length;
+      return chars <= 60_000;
+    })
+    .slice(0, 400)
+    .reverse();
+
+  const rawItems = body.items ?? [];
+  if (!Array.isArray(rawItems) || rawItems.length > 100) {
+    throw new InputError('items muss eine Liste mit max. 100 Einträgen sein.');
+  }
+  const validStatuses = new Set(['filled', 'missing', 'conflict', 'needs_human']);
+  const validSources = new Set(['voice', 'photo', 'human', 'none']);
+  const items = rawItems.map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new InputError('Ungültiges Checklisten-Item.');
+    const r = raw as Record<string, unknown>;
+    const statusRaw = String(r.status ?? 'missing');
+    const sourceRaw = String(r.source ?? 'none');
+    const humanEdited = r.humanEdited === true;
+    const pendingValue = shortString(r.pendingValue, 240, 'item.pendingValue');
+    return {
+      id: requiredString(r.id, LIMITS.maxIdChars, 'item.id'),
+      label: clampText(requiredString(r.label, 2000, 'item.label'), LIMITS.maxLabelChars),
+      status: (validStatuses.has(statusRaw) ? statusRaw : 'missing') as
+        'filled' | 'missing' | 'conflict' | 'needs_human',
+      value: Array.isArray(r.value)
+        ? r.value
+            .slice(0, 12)
+            .map((x) => String(x).slice(0, 240))
+            .filter(Boolean)
+        : [],
+      // Unknown sources are treated like a human edit: never touched.
+      source: (humanEdited ? 'human' : validSources.has(sourceRaw) ? sourceRaw : 'human') as
+        'voice' | 'photo' | 'human' | 'none',
+      humanEdited,
+      ...(pendingValue ? { pendingValue } : {}),
+    };
+  });
+  return { visitId, segments, items };
+}
