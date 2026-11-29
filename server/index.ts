@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runSiteVisitPipeline } from '../src/pipeline/analyze.ts';
 import { runBenchmarkSuite } from '../src/pipeline/eval.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
@@ -65,7 +65,10 @@ import {
   dropEmptyTranscriptSegments,
   getAllowedOriginPorts,
   isGlobalRateLimitExhausted,
-  isLoopbackHost,
+  ACCESS_CODE_HEADER,
+  getPublicDeployment,
+  isAllowedHost,
+  verifyAccessCode,
   isSessionVisitRegistered,
   redactSecrets,
   registerSessionVisit,
@@ -95,7 +98,77 @@ import {
 } from './test-case-loader.ts';
 import { BusyError, ingestVideo } from './video-ingest.ts';
 
-const PORT = Number(process.env.API_PORT || 8787);
+const PORT = Number(process.env.API_PORT || process.env.PORT || 8787);
+
+// Public deployment only: the built frontend (`dist/`) is served by this same process so the
+// page and `/api` share one origin. Locally Vite serves the frontend and this stays unused.
+const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+const STATIC_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json',
+};
+const FRONTEND_SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(), payment=()',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+};
+
+/** Serves a file from `dist/` (SPA fallback to index.html). Never follows symlinks out of dist. */
+function serveFrontendFile(res: http.ServerResponse, pathname: string, headOnly: boolean): void {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    sendJson(res, 400, { error: 'Ungültige Anfrage-URL.' });
+    return;
+  }
+  if (decoded.includes('\0')) {
+    sendJson(res, 400, { error: 'Ungültige Anfrage-URL.' });
+    return;
+  }
+  const candidate = path.resolve(DIST_DIR, '.' + path.posix.normalize('/' + decoded));
+  const inDist = candidate === DIST_DIR || candidate.startsWith(DIST_DIR + path.sep);
+  let filePath = path.join(DIST_DIR, 'index.html');
+  if (inDist) {
+    try {
+      const st = fs.lstatSync(candidate);
+      if (st.isFile()) filePath = candidate;
+    } catch {
+      /* SPA fallback */
+    }
+  }
+  let body: Buffer;
+  try {
+    body = fs.readFileSync(filePath);
+  } catch {
+    sendJson(res, 404, { error: 'Frontend-Build fehlt (npm run build).' });
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const isHashedAsset = filePath.includes(path.sep + 'assets' + path.sep);
+  res.writeHead(200, {
+    'Content-Type': STATIC_TYPES[ext] ?? 'application/octet-stream',
+    'Content-Length': body.length,
+    'Cache-Control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+    ...FRONTEND_SECURITY_HEADERS,
+  });
+  res.end(headOnly ? undefined : body);
+}
 
 class RateLimitError extends Error {
   retryAfterSec?: number;
@@ -389,9 +462,27 @@ export function createApiServer(options?: {
       }
       const url = new URL(rawUrl, 'http://127.0.0.1');
 
-      // Local service: refuse DNS-rebinding requests that name a foreign host.
-      if (!isLoopbackHost(req.headers.host)) {
+      // Refuse DNS-rebinding requests that name a foreign host (loopback, or the exact
+      // configured public host when the optional public deployment is enabled).
+      const publicDeployment = getPublicDeployment();
+      // The hosting platform's health probe reaches the container under an internal host name;
+      // `/api/health` only returns boolean readiness flags, so it is exempt in public mode.
+      const isPublicHealthProbe =
+        Boolean(publicDeployment) && req.method === 'GET' && url.pathname === '/api/health';
+      if (!isAllowedHost(req.headers.host) && !isPublicHealthProbe) {
         sendJson(res, 403, { error: 'Unbekannter Host.' });
+        return;
+      }
+
+      // Public deployment: page navigations and static assets come from `dist/`. They carry no
+      // visit data, so they are served before the API origin/CSRF guards (a judge may arrive via
+      // a cross-site link). Everything under `/api/` still goes through every guard below.
+      if (
+        publicDeployment &&
+        (req.method === 'GET' || req.method === 'HEAD') &&
+        !url.pathname.startsWith('/api/')
+      ) {
+        serveFrontendFile(res, url.pathname, req.method === 'HEAD');
         return;
       }
 
@@ -454,7 +545,9 @@ export function createApiServer(options?: {
           sendJson(res, 403, { error: bootstrapError });
           return;
         }
-        if (!verifyLaunchSecret(req.headers[LAUNCH_SECRET_HEADER], launchSecret)) {
+        const launchOk = verifyLaunchSecret(req.headers[LAUNCH_SECRET_HEADER], launchSecret);
+        const accessOk = !launchOk && verifyAccessCode(req.headers[ACCESS_CODE_HEADER]);
+        if (!launchOk && !accessOk) {
           const invalidSessionLimit = GLOBAL_ROUTE_LIMITS['GET:/api/session:invalid'];
           if (
             invalidSessionLimit &&
@@ -466,7 +559,10 @@ export function createApiServer(options?: {
             return;
           }
           sendJson(res, 401, {
-            error: 'Sitzungsstart erfordert den lokalen Frontend-Proxy (Launch-Nachweis fehlt).',
+            error: publicDeployment
+              ? 'Live-Demo erfordert den Zugangscode.'
+              : 'Sitzungsstart erfordert den lokalen Frontend-Proxy (Launch-Nachweis fehlt).',
+            accessCodeRequired: Boolean(publicDeployment),
           });
           return;
         }
@@ -482,13 +578,21 @@ export function createApiServer(options?: {
         const sessionLimit = GET_ROUTE_LIMITS['/api/session'];
         if (
           sessionLimit &&
-          !allowScopedRequest('GET:/api/session', `launch:${launchSecretFingerprint}`, sessionLimit)
+          !allowScopedRequest(
+            'GET:/api/session',
+            accessOk ? 'public-access-code' : `launch:${launchSecretFingerprint}`,
+            sessionLimit,
+          )
         ) {
           sendJson(res, 429, { error: 'Zu viele Sitzungsanfragen. Bitte kurz warten.' });
           return;
         }
         const issued = sessionManager.issue();
-        const isTls = Boolean((req.socket as { encrypted?: boolean }).encrypted);
+        // Behind the hosting TLS proxy the socket itself is plain http; the configured public
+        // origin decides whether the cookie must be `Secure`.
+        const isTls =
+          Boolean((req.socket as { encrypted?: boolean }).encrypted) ||
+          Boolean(publicDeployment?.origin.startsWith('https://'));
         sendJson(
           res,
           200,
@@ -1209,7 +1313,14 @@ const isDirectRun =
 
 if (isDirectRun) {
   const server = createApiServer({ persistLaunchSecretPort: PORT });
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`APHAN Reonic API server listening on http://127.0.0.1:${PORT}`);
+  const publicDeployment = getPublicDeployment();
+  // Only the explicit public deployment (origin + access code) listens beyond loopback.
+  const bindHost = publicDeployment ? '0.0.0.0' : '127.0.0.1';
+  server.listen(PORT, bindHost, () => {
+    console.log(
+      publicDeployment
+        ? `APHAN Reonic public demo listening on ${bindHost}:${PORT} for ${publicDeployment.origin}`
+        : `APHAN Reonic API server listening on http://127.0.0.1:${PORT}`,
+    );
   });
 }

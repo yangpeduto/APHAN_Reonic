@@ -8,6 +8,26 @@ import './styles.css';
 
 const nativeFetch = window.fetch.bind(window);
 let sessionReady = false;
+
+// Public demo deployment: the judges' link carries the access code in the URL fragment
+// (`#access=...`, never sent to any server or Referer). It is kept for this tab only and the
+// fragment is removed from the address bar right away. Locally the Vite proxy handles sessions.
+const ACCESS_CODE_STORAGE_KEY = 'aphan-access-code';
+function readAccessCode(): string | null {
+  try {
+    const match = window.location.hash.match(/(?:^#|&)access=([^&]{12,128})/);
+    if (match) {
+      const code = decodeURIComponent(match[1]);
+      window.sessionStorage.setItem(ACCESS_CODE_STORAGE_KEY, code);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      return code;
+    }
+    return window.sessionStorage.getItem(ACCESS_CODE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+const accessCode = readAccessCode();
 let sessionInFlight: Promise<boolean> | null = null;
 
 function inspectSameOriginApi(input: RequestInfo | URL): { isApi: boolean; pathname: string } {
@@ -34,6 +54,7 @@ function ensureApiSession(force = false, timeoutMs = 4000): Promise<boolean> {
       const res = await nativeFetch('/api/session', {
         method: 'GET',
         credentials: 'same-origin',
+        headers: accessCode ? { 'X-Aphan-Access': accessCode } : undefined,
         cache: 'no-store',
         signal: controller.signal,
       });

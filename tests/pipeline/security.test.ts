@@ -3091,3 +3091,127 @@ test('Aikido retest3 #3: no remoteAddress rate-limit fallback exists; health, se
     resetRateLimits();
   }
 });
+
+test('Public demo mode: off without a strong access code; exact public host/origin only; access code opens a Secure session', async () => {
+  const { createApiServer } = await import('../../server/index.ts');
+  const { getPublicDeployment, isAllowedHost, isLoopbackOrigin, verifyAccessCode } =
+    await import('../../server/security.ts');
+  const saved = {
+    origin: process.env.APHAN_PUBLIC_ORIGIN,
+    code: process.env.APHAN_ACCESS_CODE,
+  };
+  const restore = () => {
+    if (saved.origin === undefined) delete process.env.APHAN_PUBLIC_ORIGIN;
+    else process.env.APHAN_PUBLIC_ORIGIN = saved.origin;
+    if (saved.code === undefined) delete process.env.APHAN_ACCESS_CODE;
+    else process.env.APHAN_ACCESS_CODE = saved.code;
+  };
+  try {
+    // 1. Public mode never turns on with a missing/short code, plain-http public origin or a path.
+    process.env.APHAN_PUBLIC_ORIGIN = 'https://aphan.example.com';
+    delete process.env.APHAN_ACCESS_CODE;
+    assert.equal(getPublicDeployment(), null);
+    process.env.APHAN_ACCESS_CODE = 'short';
+    assert.equal(getPublicDeployment(), null);
+    process.env.APHAN_ACCESS_CODE = 'a-strong-judge-code';
+    process.env.APHAN_PUBLIC_ORIGIN = 'http://aphan.example.com';
+    assert.equal(getPublicDeployment(), null, 'non-loopback http origin is refused');
+    process.env.APHAN_PUBLIC_ORIGIN = 'https://aphan.example.com/app';
+    assert.equal(getPublicDeployment(), null, 'origin with a path is refused');
+    process.env.APHAN_PUBLIC_ORIGIN = 'https://aphan.example.com';
+    assert.equal(getPublicDeployment()?.origin, 'https://aphan.example.com');
+
+    // 2. Host and origin: only the exact public host, never look-alikes.
+    assert.equal(isAllowedHost('aphan.example.com'), true);
+    assert.equal(isAllowedHost('127.0.0.1:8787'), true);
+    assert.equal(isAllowedHost('evil.example.com'), false);
+    assert.equal(isAllowedHost('aphan.example.com.evil.net'), false);
+    assert.equal(isLoopbackOrigin('https://aphan.example.com'), true);
+    assert.equal(isLoopbackOrigin('http://aphan.example.com'), false);
+    assert.equal(isLoopbackOrigin('https://aphan.example.com:8443'), false);
+    assert.equal(isLoopbackOrigin('https://evil.example.com'), false);
+    assert.equal(verifyAccessCode('a-strong-judge-code'), true);
+    assert.equal(verifyAccessCode('a-strong-judge-cod'), false);
+    assert.equal(verifyAccessCode(undefined), false);
+
+    // 3. HTTP (node:http, because fetch cannot override Host): frontend is served, traversal
+    //    never leaves dist, session needs the code, cookie is Secure, foreign hosts/origins blocked.
+    const http = await import('node:http');
+    resetRateLimits();
+    const server = createApiServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    const call = (pathName: string, headers: Record<string, string>) =>
+      new Promise<{ status: number; body: string; cookie: string }>((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port, path: pathName, method: 'GET', headers },
+          (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => (body += c));
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                body,
+                cookie: String(res.headers['set-cookie'] ?? ''),
+              }),
+            );
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+    const pubHeaders = { Host: 'aphan.example.com', Origin: 'https://aphan.example.com' };
+    try {
+      const page = await call('/', { Host: 'aphan.example.com' });
+      assert.ok(
+        page.status === 200 || page.status === 404,
+        'page served (404 only without a build)',
+      );
+
+      const traversal = await call('/..%2f..%2fserver%2fenv.ts', { Host: 'aphan.example.com' });
+      assert.equal(traversal.body.includes('process.env'), false, 'no source file leaks');
+
+      const foreignHostPage = await call('/', { Host: 'evil.example' });
+      assert.equal(foreignHostPage.status, 403);
+      const foreignHostApi = await call('/api/session', {
+        Host: 'evil.example',
+        Origin: 'https://aphan.example.com',
+        'X-Aphan-Access': 'a-strong-judge-code',
+      });
+      assert.equal(foreignHostApi.status, 403);
+      const probe = await call('/api/health', { Host: '10.0.0.7:8787' });
+      assert.equal(probe.status, 200, 'platform health probe works under an internal host');
+
+      const noCode = await call('/api/session', pubHeaders);
+      assert.equal(noCode.status, 401);
+      assert.equal(noCode.cookie, '');
+
+      const wrongCode = await call('/api/session', {
+        ...pubHeaders,
+        'X-Aphan-Access': 'not-the-right-code',
+      });
+      assert.equal(wrongCode.status, 401);
+
+      const ok = await call('/api/session', {
+        ...pubHeaders,
+        'X-Aphan-Access': 'a-strong-judge-code',
+      });
+      assert.equal(ok.status, 200);
+      assert.match(ok.cookie, /aphan_session=.*HttpOnly.*SameSite=Strict.*Secure/i);
+      assert.equal(ok.body.includes('a-strong-judge-code'), false);
+
+      const foreignOrigin = await call('/api/session', {
+        Host: 'aphan.example.com',
+        Origin: 'https://evil.example.com',
+        'X-Aphan-Access': 'a-strong-judge-code',
+      });
+      assert.equal(foreignOrigin.status, 403);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      resetRateLimits();
+    }
+  } finally {
+    restore();
+  }
+});
