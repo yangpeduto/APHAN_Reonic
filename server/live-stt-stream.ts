@@ -69,6 +69,10 @@ export function appendLiveSttChunk(
   sweep(now);
   const existing = streams.get(input.streamId);
   if (input.cancel) {
+    // Only the visit that opened a stream may cancel it.
+    if (existing && existing.visitId !== input.visitId) {
+      return { accepted: false, reason: 'visit_mismatch' };
+    }
     drop(input.streamId);
     return { accepted: true };
   }

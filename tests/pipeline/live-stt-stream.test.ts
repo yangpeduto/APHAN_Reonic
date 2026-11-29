@@ -116,6 +116,12 @@ test('stream: other visit, unknown stream, cancel and busy all fall back safely'
     { streamId: 'stream-cancel-1', visitId: 'v1', seq: 0, pcm: pcm([1]) },
     { open: g2.open },
   );
+  // Another visit cannot cancel this stream.
+  assert.equal(
+    appendLiveSttChunk({ streamId: 'stream-cancel-1', visitId: 'v2', seq: 0, cancel: true }).reason,
+    'visit_mismatch',
+  );
+  assert.equal(g2.state.aborted, false);
   appendLiveSttChunk({ streamId: 'stream-cancel-1', visitId: 'v1', seq: 0, cancel: true });
   assert.equal(g2.state.aborted, true);
   assert.equal(openLiveSttStreamCount(), 0);
