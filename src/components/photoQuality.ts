@@ -16,11 +16,241 @@ export type PhotoQualityReport = {
   };
 };
 
+export const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const MAX_IMAGE_DIMENSION_PX = 12_000;
+export const MAX_IMAGE_PIXELS = 40_000_000; // 40 MP
+
+const HEADER_SCAN_INITIAL_BYTES = 256 * 1024;
+const HEADER_SCAN_EXTENDED_BYTES = 2 * 1024 * 1024;
+
 const MIN_DIMENSION_PX = 480;
 const DARK_LUMA_THRESHOLD = 46;
 const GLARE_LUMA_THRESHOLD = 246;
 const GLARE_RATIO_THRESHOLD = 0.18;
 const BLUR_LAPLACIAN_THRESHOLD = 90;
+
+export type ImageDimensions = {
+  width: number;
+  height: number;
+};
+
+export type ImageLimitValidation =
+  { ok: true } | { ok: false; reason: string; width: number; height: number };
+
+function readUint16BE(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset] << 8) | bytes[offset + 1];
+}
+
+function readUint16LE(bytes: Uint8Array, offset: number): number {
+  return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+function readUint32BE(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3]) >>>
+    0
+  );
+}
+
+function readInt32LE(bytes: Uint8Array, offset: number): number {
+  return (
+    bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)
+  );
+}
+
+function isJpegSofMarker(marker: number): boolean {
+  return (
+    (marker >= 0xc0 && marker <= 0xc3) ||
+    (marker >= 0xc5 && marker <= 0xc7) ||
+    (marker >= 0xc9 && marker <= 0xcb) ||
+    (marker >= 0xcd && marker <= 0xcf)
+  );
+}
+
+/**
+ * Parses image dimensions directly from common binary headers (PNG IHDR, JPEG SOF,
+ * GIF, WebP, BMP) before passing untrusted files to browser image decoders.
+ */
+export function parseImageDimensionsFromHeader(bytes: Uint8Array): ImageDimensions | null {
+  if (bytes.length < 10) return null;
+
+  // PNG: 8-byte signature + IHDR chunk (width/height at bytes 16..23)
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a &&
+    bytes[12] === 0x49 &&
+    bytes[13] === 0x48 &&
+    bytes[14] === 0x44 &&
+    bytes[15] === 0x52
+  ) {
+    const width = readUint32BE(bytes, 16);
+    const height = readUint32BE(bytes, 20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // JPEG: SOI (FF D8) followed by marker segments up to SOF0..SOF15
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let pos = 2;
+    while (pos + 1 < bytes.length) {
+      if (bytes[pos] !== 0xff) {
+        pos += 1;
+        continue;
+      }
+      while (pos < bytes.length && bytes[pos] === 0xff) pos += 1;
+      if (pos >= bytes.length) break;
+      const marker = bytes[pos];
+      pos += 1;
+
+      if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+        continue;
+      }
+      if (pos + 1 >= bytes.length) break;
+      const segLength = readUint16BE(bytes, pos);
+      if (segLength < 2) break;
+
+      if (isJpegSofMarker(marker)) {
+        if (pos + 6 >= bytes.length) break;
+        const height = readUint16BE(bytes, pos + 3);
+        const width = readUint16BE(bytes, pos + 5);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      pos += segLength;
+    }
+    return null;
+  }
+
+  // GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    const width = readUint16LE(bytes, 6);
+    const height = readUint16LE(bytes, 8);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // WebP: RIFF....WEBP + VP8X / VP8L / VP8
+  if (
+    bytes.length >= 30 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8X') {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8L' && bytes[20] === 0x2f) {
+      const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8 ' && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = readUint16LE(bytes, 26) & 0x3fff;
+      const height = readUint16LE(bytes, 28) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+
+  // BMP: "BM" + DIB header
+  if (bytes.length >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    const dibSize = readInt32LE(bytes, 14);
+    if (dibSize >= 40) {
+      const width = Math.abs(readInt32LE(bytes, 18));
+      const height = Math.abs(readInt32LE(bytes, 22));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+
+  return null;
+}
+
+export function validateImageLimits(params: {
+  byteLength: number;
+  width?: number;
+  height?: number;
+}): ImageLimitValidation {
+  if (
+    !Number.isFinite(params.byteLength) ||
+    params.byteLength <= 0 ||
+    params.byteLength > MAX_IMAGE_BYTES
+  ) {
+    return {
+      ok: false,
+      width: params.width ?? 0,
+      height: params.height ?? 0,
+      reason: 'Bilddatei überschreitet das lokale Größenlimit (max. 15 MB)',
+    };
+  }
+  const width = params.width ?? 0;
+  const height = params.height ?? 0;
+  if (
+    width > MAX_IMAGE_DIMENSION_PX ||
+    height > MAX_IMAGE_DIMENSION_PX ||
+    width * height > MAX_IMAGE_PIXELS
+  ) {
+    return {
+      ok: false,
+      width,
+      height,
+      reason: 'Bildauflösung überschreitet das lokale Limit (max. 40 MP / 12.000 px)',
+    };
+  }
+  return { ok: true };
+}
+
+function oversizeReport(width = 0, height = 0, reason: string): PhotoQualityReport {
+  return {
+    status: 'warn',
+    issues: ['low_resolution'],
+    summary: reason,
+    guidance: 'Bitte ein normales Kamerafoto (max. 15 MB / 40 MP) aufnehmen oder verkleinern.',
+    metrics: { width, height, brightness: 0, sharpness: 0, glareRatio: 0 },
+  };
+}
+
+async function readBlobHeaderDimensions(blob: Blob): Promise<ImageDimensions | null> {
+  const initialLen = Math.min(blob.size, HEADER_SCAN_INITIAL_BYTES);
+  const initialBytes = new Uint8Array(await blob.slice(0, initialLen).arrayBuffer());
+  const parsed = parseImageDimensionsFromHeader(initialBytes);
+  if (parsed) return parsed;
+
+  // JPEG files with very large EXIF/ICC APP segments can place SOF beyond 256 KB.
+  if (
+    initialBytes.length >= 2 &&
+    initialBytes[0] === 0xff &&
+    initialBytes[1] === 0xd8 &&
+    blob.size > HEADER_SCAN_INITIAL_BYTES
+  ) {
+    const extendedLen = Math.min(blob.size, HEADER_SCAN_EXTENDED_BYTES);
+    const extendedBytes = new Uint8Array(await blob.slice(0, extendedLen).arrayBuffer());
+    return parseImageDimensionsFromHeader(extendedBytes);
+  }
+  return null;
+}
 
 const ISSUE_LABELS: Record<QualityIssueCode, string> = {
   too_dark: 'Zu dunkel',
@@ -171,6 +401,10 @@ async function decodeImageDimensionsAndDraw(
     try {
       const width = bitmap.width;
       const height = bitmap.height;
+      const limitCheck = validateImageLimits({ byteLength: blob.size, width, height });
+      if (!limitCheck.ok) {
+        return { rgba: new Uint8ClampedArray(0), sampleWidth: 0, sampleHeight: 0, width, height };
+      }
       const scale = Math.min(1, maxSide / Math.max(width, height, 1));
       const sampleWidth = Math.max(1, Math.round(width * scale));
       const sampleHeight = Math.max(1, Math.round(height * scale));
@@ -197,6 +431,10 @@ async function decodeImageDimensionsAndDraw(
     });
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
+    const limitCheck = validateImageLimits({ byteLength: blob.size, width, height });
+    if (!limitCheck.ok) {
+      return { rgba: new Uint8ClampedArray(0), sampleWidth: 0, sampleHeight: 0, width, height };
+    }
     const scale = Math.min(1, maxSide / Math.max(width, height, 1));
     const sampleWidth = Math.max(1, Math.round(width * scale));
     const sampleHeight = Math.max(1, Math.round(height * scale));
@@ -214,8 +452,30 @@ async function decodeImageDimensionsAndDraw(
 }
 
 export async function analyzeImageBlob(blob: Blob): Promise<PhotoQualityReport> {
+  const sizeCheck = validateImageLimits({ byteLength: blob.size });
+  if (!sizeCheck.ok) {
+    return oversizeReport(sizeCheck.width, sizeCheck.height, sizeCheck.reason);
+  }
+
+  // Inspect header dimensions before decoding so compressed pixel bombs never hit createImageBitmap/Canvas.
+  const headerDimensions = await readBlobHeaderDimensions(blob);
+  if (headerDimensions) {
+    const headerCheck = validateImageLimits({
+      byteLength: blob.size,
+      width: headerDimensions.width,
+      height: headerDimensions.height,
+    });
+    if (!headerCheck.ok) {
+      return oversizeReport(headerCheck.width, headerCheck.height, headerCheck.reason);
+    }
+  }
+
   const { rgba, sampleWidth, sampleHeight, width, height } =
     await decodeImageDimensionsAndDraw(blob);
+  const decodedCheck = validateImageLimits({ byteLength: blob.size, width, height });
+  if (!decodedCheck.ok) {
+    return oversizeReport(decodedCheck.width, decodedCheck.height, decodedCheck.reason);
+  }
   return assessRgbaPixels(rgba, sampleWidth, sampleHeight, width, height);
 }
 

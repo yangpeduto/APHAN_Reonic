@@ -6,6 +6,7 @@ import {
   filesToInputPhotos,
   mapPipelineResultToStudioView,
   type ServerTestCaseSummary,
+  type StudioChecklistItem,
   type StudioZoneId,
 } from '../../pipeline/client.ts';
 import type {
@@ -291,7 +292,7 @@ const UI_TO_SCHEMA_ID_ALIASES: Record<string, string[]> = {
 
 function findPreservedHumanEdit(
   pipelineId: string,
-  currentItems: BrainstormChecklistItem[],
+  currentItems: readonly BrainstormChecklistItem[],
 ): BrainstormChecklistItem | undefined {
   for (const existing of currentItems) {
     if (!existing.humanEdited) continue;
@@ -302,25 +303,101 @@ function findPreservedHumanEdit(
   return undefined;
 }
 
+function mapUiZoneToStudioZone(zoneId: ZoneId): StudioZoneId {
+  if (zoneId === 'dach') return 'dach';
+  if (zoneId === 'aussen') return 'aufstellort';
+  return 'heizung';
+}
+
+function buildExistingStudioItemsForBridge(
+  currentList: readonly BrainstormChecklistItem[],
+  rawById: ReadonlyMap<string, SiteVisitPipelineResult['items'][number]>,
+): StudioChecklistItem[] {
+  const studioItems: StudioChecklistItem[] = [];
+  for (const existing of currentList) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const matchedSchemaId = rawById.has(existing.id)
+      ? existing.id
+      : (aliases.find((alias) => rawById.has(alias)) ?? existing.id);
+    studioItems.push({
+      id: matchedSchemaId,
+      zoneId: mapUiZoneToStudioZone(existing.zoneId),
+      label: existing.label,
+      shortValue: existing.shortValue,
+      value: existing.value,
+      status: existing.status,
+      evidenceIds: existing.evidenceIds,
+      photoProposal: existing.photoProposal,
+      transcriptProposal: existing.transcriptProposal,
+      note: existing.note,
+      humanEdited: true,
+      required: existing.required,
+    });
+  }
+  return studioItems;
+}
+
+/**
+ * Merges freshly adapted studio items with live client items so that every `humanEdited: true`
+ * entry survives re-analysis — even when hiddenByCondition or edited while a request was in flight.
+ */
+export function mergeStudioItemsPreservingHumanEdits(
+  currentItems: readonly BrainstormChecklistItem[],
+  nextItems: readonly BrainstormChecklistItem[],
+): BrainstormChecklistItem[] {
+  const liveEditedById = new Map<string, BrainstormChecklistItem>();
+  for (const item of currentItems) {
+    if (item.humanEdited) liveEditedById.set(item.id, item);
+  }
+  const merged = nextItems.map((item) => {
+    const live = liveEditedById.get(item.id);
+    if (!live) return item;
+    return {
+      ...live,
+      evidenceIds: Array.from(new Set([...live.evidenceIds, ...item.evidenceIds])),
+    };
+  });
+  const presentIds = new Set(merged.map((item) => item.id));
+  for (const existing of currentItems) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const alreadyPresent =
+      presentIds.has(existing.id) || aliases.some((alias) => presentIds.has(alias));
+    if (!alreadyPresent) {
+      merged.push({ ...existing });
+      presentIds.add(existing.id);
+    }
+  }
+  return merged;
+}
+
 export function adaptPipelineResultForUi(
   result: SiteVisitPipelineResult,
   options?: {
     testCaseId?: string;
+    localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
     currentItems?: BrainstormChecklistItem[];
     sourceLabel?: string;
     isSnapshot?: boolean;
   },
 ): MappedUiPipelineState {
-  const studio = mapPipelineResultToStudioView(result, {
-    testCaseId: options?.testCaseId,
-    localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
-  });
-
   const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
   const currentList = options?.currentItems ?? [];
+  const existingStudioItems = buildExistingStudioItemsForBridge(currentList, rawById);
 
-  const items: BrainstormChecklistItem[] = studio.items.map((it) => {
+  const studio = mapPipelineResultToStudioView(result, {
+    testCaseId: options?.testCaseId,
+    localPhotoUrlsByPhotoId: options?.localPhotoUrlsByPhotoId,
+    localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
+    existingItems: existingStudioItems,
+  });
+
+  const emittedIds = new Set<string>();
+  const items: BrainstormChecklistItem[] = [];
+
+  for (const it of studio.items) {
     const rawItem = rawById.get(it.id);
     const rawType = rawItem?.type;
     const itemType = rawType && rawType !== 'Title' ? rawType : undefined;
@@ -330,23 +407,36 @@ export function adaptPipelineResultForUi(
     const preserved = findPreservedHumanEdit(it.id, currentList);
 
     if (preserved) {
-      return {
+      if (emittedIds.has(preserved.id)) continue;
+      emittedIds.add(preserved.id);
+      emittedIds.add(it.id);
+
+      const conflictFromReanalysis = it.status === 'conflict' || rawItem?.status === 'conflict';
+      const noteAlreadyHasNotice = it.note.includes('Hinweis aus Neu-Analyse:');
+      const nextNote = noteAlreadyHasNotice
+        ? it.note
+        : conflictFromReanalysis && !preserved.note.includes('Hinweis aus Neu-Analyse:')
+          ? `${preserved.note} (Hinweis aus Neu-Analyse: ${rawItem?.note || it.note})`
+          : preserved.note;
+
+      items.push({
         ...preserved,
         itemType: preserved.itemType ?? itemType,
         evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
-        note:
-          it.status === 'conflict'
-            ? `${preserved.note} (Hinweis aus Neu-Analyse: ${it.note})`
-            : preserved.note,
-      };
+        note: nextNote,
+      });
+      continue;
     }
+
+    if (emittedIds.has(it.id)) continue;
+    emittedIds.add(it.id);
 
     const shortValue =
       itemType === 'Signature' && it.status !== 'filled'
         ? 'Unterschrift manuell erforderlich'
         : it.shortValue;
 
-    return {
+    items.push({
       id: it.id,
       zoneId,
       scopes,
@@ -361,8 +451,21 @@ export function adaptPipelineResultForUi(
       note: it.note,
       humanEdited: it.humanEdited,
       required: it.required,
-    };
-  });
+    });
+  }
+
+  // Guarantee every protected human edit survives re-analysis even when hiddenByCondition or aliased.
+  const mappedIds = new Set(items.map((it) => it.id));
+  for (const existing of currentList) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const alreadyPresent =
+      mappedIds.has(existing.id) || aliases.some((alias) => mappedIds.has(alias));
+    if (!alreadyPresent) {
+      items.push({ ...existing });
+      mappedIds.add(existing.id);
+    }
+  }
 
   const evidenceMap: Record<string, BrainstormEvidence> = {};
   for (const [key, ev] of Object.entries(studio.evidenceMap)) {
@@ -463,6 +566,7 @@ export async function loadPipelineCaseForUi(params: {
 
 export async function analyzeUploadedPayloadsForUi(params: {
   photos: InputPhoto[];
+  localUrlsByPhotoId?: Record<string, string>;
   localUrlsByFileName: Record<string, string>;
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
@@ -490,6 +594,7 @@ export async function analyzeUploadedPayloadsForUi(params: {
   const result = (await res.json()) as SiteVisitPipelineResult;
   return adaptPipelineResultForUi(result, {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
+    localPhotoUrlsByPhotoId: params.localUrlsByPhotoId,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     currentItems: params.currentItems,
     sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
@@ -500,14 +605,23 @@ export async function analyzeUploadedPayloadsForUi(params: {
 export async function analyzeLocalCapturesForUi(params: {
   files: File[];
   localUrlsByFileName: Record<string, string>;
+  localUrlsByIndex?: readonly string[];
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
   testCaseId?: string;
   currentItems?: BrainstormChecklistItem[];
 }): Promise<MappedUiPipelineState> {
-  const photos = await filesToInputPhotos(params.files);
+  const imageFiles = params.files.filter((f) => f.type.startsWith('image/'));
+  const photos = await filesToInputPhotos(imageFiles);
+  const localUrlsByPhotoId: Record<string, string> = {};
+  photos.forEach((photo, idx) => {
+    const byIndex = params.localUrlsByIndex?.[idx];
+    const url = byIndex ?? params.localUrlsByFileName[photo.fileName];
+    if (url) localUrlsByPhotoId[photo.id] = url;
+  });
   return analyzeUploadedPayloadsForUi({
     photos,
+    localUrlsByPhotoId,
     localUrlsByFileName: params.localUrlsByFileName,
     transcriptNotes: params.transcriptNotes,
     visitId: params.visitId,

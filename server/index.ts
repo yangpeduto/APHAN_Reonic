@@ -12,7 +12,7 @@ import {
   checkLiveFrame,
   validateLiveFrameBody,
 } from './live-frame-check.ts';
-import { processLiveVoiceTurn } from './live-voice-sync.ts';
+import { processLiveVoiceTurn, processLiveVoiceTurnBatch } from './live-voice-sync.ts';
 import { MediaToolError, isFfmpegAvailable } from './media.ts';
 import {
   fetchAnalyticsSummaryFromClickHouse,
@@ -61,6 +61,7 @@ import {
   validateVideoIngestBody,
   validateVideoMeta,
   validateVideoMime,
+  validateVoiceLiveBatchBody,
   validateVoiceLiveTurnBody,
   validateVoiceNoteBody,
   validateVoiceWarningBody,
@@ -568,6 +569,14 @@ export function createApiServer(): http.Server {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, 8 * 1024 * 1024);
         const body = validateVoiceLiveTurnBody(rawBody);
         const out = await processLiveVoiceTurn(body);
+        sendJson(res, 200, out);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/voice-live-turn-batch') {
+        const rawBody = await readJsonBody<Record<string, unknown>>(req, 12 * 1024 * 1024);
+        const body = validateVoiceLiveBatchBody(rawBody);
+        const out = await processLiveVoiceTurnBatch(body);
         sendJson(res, 200, out);
         return;
       }

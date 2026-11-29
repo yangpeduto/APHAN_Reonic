@@ -15,6 +15,7 @@ import {
   type LoadedTourScene,
   type PhotoCheckDecision,
 } from './liveFrameCheck';
+import { isRecordingSessionActive, shouldDeliverRecordedVideo } from './mediaUploadGuard';
 import './cameraViewfinder.css';
 
 type CaptureMode = 'photo' | 'video';
@@ -519,6 +520,7 @@ export function CameraViewfinderModal({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recAudioStreamRef = useRef<MediaStream | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
+  const videoAbortedRef = useRef(false);
 
   // The checklist re-sorts itself when a point gets its photo. Inside the camera the points
   // keep the order they had when it was opened, so the dots never jump around.
@@ -640,6 +642,8 @@ export function CameraViewfinderModal({
     setLive({ kind: 'searching' });
     setBusy(false);
     updatePhotoReview(null);
+    videoAbortedRef.current = false;
+    recChunksRef.current = [];
     setRecordingVideo(false);
     setRecordSeconds(0);
     setFacingMode('environment');
@@ -746,12 +750,17 @@ export function CameraViewfinderModal({
     return () => {
       cancelled = true;
       sessionRef.current += 1;
+      videoAbortedRef.current = true;
+      recChunksRef.current = [];
       cancelAnimationFrame(raf);
       timersRef.current.forEach((id) => window.clearTimeout(id));
       timersRef.current = [];
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      if (recorderRef.current) {
+        recorderRef.current.ondataavailable = null;
         recorderRef.current.onstop = null;
-        recorderRef.current.stop();
+        if (recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
       }
       recorderRef.current = null;
       recAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -1035,16 +1044,28 @@ export function CameraViewfinderModal({
 
   /* ---------------- Captures ---------------- */
 
+  function handleCloseModal() {
+    sessionRef.current += 1;
+    stopVideoRecording(false);
+    updatePhotoReview(null);
+    latest.current.onClose();
+  }
+
   function stopVideoRecording(deliver = true) {
     const rec = recorderRef.current;
     recorderRef.current = null;
     setRecordingVideo(false);
+    if (!deliver) {
+      videoAbortedRef.current = true;
+      recChunksRef.current = [];
+    }
     if (!rec) {
       recAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
       recAudioStreamRef.current = null;
       return;
     }
     if (!deliver) {
+      rec.ondataavailable = null;
       rec.onstop = null;
       if (rec.state !== 'inactive') rec.stop();
       recAudioStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -1062,6 +1083,7 @@ export function CameraViewfinderModal({
       return;
     }
     const session = sessionRef.current;
+    videoAbortedRef.current = false;
     let videoTracks: MediaStreamTrack[] = [];
     let isDemoSource = false;
     if (latest.current.cameraState === 'live' && streamRef.current) {
@@ -1079,8 +1101,17 @@ export function CameraViewfinderModal({
     if (!isDemoSource && navigator.mediaDevices?.getUserMedia) {
       audioStream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
     }
-    if (session !== sessionRef.current) {
+    if (
+      !isRecordingSessionActive({
+        aborted: videoAbortedRef.current,
+        captureSession: session,
+        currentSession: sessionRef.current,
+      })
+    ) {
       audioStream?.getTracks().forEach((t) => t.stop());
+      if (isDemoSource) {
+        videoTracks.forEach((t) => t.stop());
+      }
       return;
     }
     recAudioStreamRef.current = audioStream;
@@ -1097,6 +1128,15 @@ export function CameraViewfinderModal({
         ? new MediaRecorder(combined, { mimeType: preferredMime })
         : new MediaRecorder(combined);
       rec.ondataavailable = (e) => {
+        if (
+          !isRecordingSessionActive({
+            aborted: videoAbortedRef.current,
+            captureSession: session,
+            currentSession: sessionRef.current,
+          })
+        ) {
+          return;
+        }
         if (e.data.size > 0) recChunksRef.current.push(e.data);
       };
       rec.onstop = () => {
@@ -1105,7 +1145,17 @@ export function CameraViewfinderModal({
         if (isDemoSource) {
           videoTracks.forEach((t) => t.stop());
         }
-        if (session !== sessionRef.current) return;
+        if (
+          !shouldDeliverRecordedVideo({
+            aborted: videoAbortedRef.current,
+            captureSession: session,
+            currentSession: sessionRef.current,
+            chunkCount: recChunksRef.current.length,
+          })
+        ) {
+          recChunksRef.current = [];
+          return;
+        }
         const mime = rec.mimeType || preferredMime || 'video/webm';
         const blob = new Blob(recChunksRef.current, { type: mime });
         recChunksRef.current = [];
@@ -1128,6 +1178,9 @@ export function CameraViewfinderModal({
     } catch {
       audioStream?.getTracks().forEach((t) => t.stop());
       recAudioStreamRef.current = null;
+      if (isDemoSource) {
+        videoTracks.forEach((t) => t.stop());
+      }
       showNotice('Videoaufnahme konnte nicht starten');
     }
   }
@@ -1304,13 +1357,13 @@ export function CameraViewfinderModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') latest.current.onClose();
+      if (e.key === 'Escape') handleCloseModal();
       else if (e.key === 'ArrowRight') stepSlot(1);
       else if (e.key === 'ArrowLeft') stepSlot(-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // stepSlot only reads refs and `mode`.
+    // stepSlot and handleCloseModal only read refs and `mode`.
   }, [open, mode]);
 
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1459,11 +1512,7 @@ export function CameraViewfinderModal({
           <button
             type="button"
             className="apc-icon-btn"
-            onClick={() => {
-              if (recordingVideo) stopVideoRecording(false);
-              updatePhotoReview(null);
-              onClose();
-            }}
+            onClick={handleCloseModal}
             aria-label="Kamera schließen"
           >
             <X size={18} strokeWidth={2.2} />
@@ -1702,7 +1751,7 @@ export function CameraViewfinderModal({
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       onCaptureFiles(e.target.files, currentSlot?.id);
-                      onClose();
+                      handleCloseModal();
                     }
                     e.target.value = '';
                   }}
@@ -1738,7 +1787,7 @@ export function CameraViewfinderModal({
                 <button
                   type="button"
                   className="apc-thumb"
-                  onClick={onClose}
+                  onClick={handleCloseModal}
                   aria-label={`Fertig, ${captureCount} ${captureCount === 1 ? 'Aufnahme' : 'Aufnahmen'} ansehen`}
                 >
                   <img src={lastThumbUrl} alt="" />
