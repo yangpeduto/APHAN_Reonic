@@ -287,7 +287,7 @@ const ENGLISH_LABEL_WORDS =
  */
 export function getGermanDisplayLabel(item: Pick<BrainstormChecklistItem, 'id' | 'label'>): string {
   const raw = item.label.replace(/\s+/g, ' ').trim();
-  if (!/^[\x00-\x7F]*$/.test(raw) || !ENGLISH_LABEL_WORDS.test(raw)) return item.label;
+  if (/[äöüß]/i.test(raw) || !ENGLISH_LABEL_WORDS.test(raw)) return item.label;
   return (
     KNOWN_QUESTION_BY_NORMALIZED_LABEL[raw.toLowerCase()] ??
     KNOWN_QUESTION_BY_ID[item.id] ??
