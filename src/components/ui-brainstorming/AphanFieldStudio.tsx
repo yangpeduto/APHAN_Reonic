@@ -200,7 +200,6 @@ import { withConversationQuestions } from './conversationQuestions';
 import './aphanFieldStudio.css';
 import './tabletLayout.css';
 import './designDirections.css';
-import { DESIGN_DIRECTIONS, useDesignDirection } from './designDirection';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 
@@ -271,7 +270,6 @@ export function AphanFieldStudio({
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
   const [deviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
-  const [designDirection, setDesignDirection] = useDesignDirection();
   const deviceLayout = useDeviceLayout(deviceView);
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
@@ -2045,7 +2043,8 @@ export function AphanFieldStudio({
 
   function openGuidedCamera(preferredItemId?: string, zoneOverride?: ZoneId | 'all') {
     const zone: ZoneId | 'all' =
-      zoneOverride ?? (preferredItemId ? (cameraZoneByItemId.get(preferredItemId) ?? 'all') : activeZone);
+      zoneOverride ??
+      (preferredItemId ? (cameraZoneByItemId.get(preferredItemId) ?? 'all') : activeZone);
     const slots = slotsOfZone(zone).length > 0 ? slotsOfZone(zone) : cameraTargetSlots;
     setCameraZone(slots === cameraTargetSlots ? 'all' : zone);
     const target =
@@ -3020,7 +3019,7 @@ export function AphanFieldStudio({
       <div
         className={`ap-app ap-${variant}`}
         data-device={deviceView}
-        data-design={designDirection === 'current' ? undefined : designDirection}
+        data-design="a"
         aria-busy="true"
       />
     );
@@ -3030,7 +3029,7 @@ export function AphanFieldStudio({
     <div
       className={`ap-app ap-${variant}`}
       data-device={deviceView}
-      data-design={designDirection === 'current' ? undefined : designDirection}
+      data-design="a"
       data-layout={deviceLayout.layout ?? undefined}
       data-framed={deviceLayout.framed ? '' : undefined}
       data-orientation={deviceLayout.orientation ?? undefined}
@@ -3043,20 +3042,6 @@ export function AphanFieldStudio({
           <span className="ap-toolbar-badge">
             {screenView === 'visit' && dataSourceLabel ? dataSourceLabel : homeBadgeLabel}
           </span>
-          <div className="ap-segmented ap-design-switch" role="group" aria-label="Design">
-            {DESIGN_DIRECTIONS.map((d) => (
-              <button
-                type="button"
-                key={d.id}
-                title={d.title}
-                aria-label={d.title}
-                aria-pressed={designDirection === d.id}
-                onClick={() => setDesignDirection(d.id)}
-              >
-                <span>{d.label}</span>
-              </button>
-            ))}
-          </div>
         </div>
 
         <div className="ap-toolbar-center">
