@@ -2190,7 +2190,9 @@ export function AphanFieldStudio({
           : `Vonage-SMS für „${getItemDisplayLabel(item)}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
       );
     } catch {
-      notify(`SMS-Anfrage für „${getItemDisplayLabel(item)}“ nicht gesendet: Server nicht erreichbar`);
+      notify(
+        `SMS-Anfrage für „${getItemDisplayLabel(item)}“ nicht gesendet: Server nicht erreichbar`,
+      );
     }
   }
 
@@ -2272,7 +2274,9 @@ export function AphanFieldStudio({
       ),
     );
     setActiveEvidenceId(fallbackEvId);
-    notify(`Demo: nachgereichtes Kundenfoto für „${getItemDisplayLabel(item)}“ übernommen (Beispielfall)`);
+    notify(
+      `Demo: nachgereichtes Kundenfoto für „${getItemDisplayLabel(item)}“ übernommen (Beispielfall)`,
+    );
   }
 
   const conflictSources = selectedItem
@@ -2641,11 +2645,10 @@ export function AphanFieldStudio({
                       {voiceCopilot.isListening ? (
                         <span className="ap-rec-indicator">
                           <span className="ap-rec-dot" aria-hidden="true" />
+                          {/* Minimal: dot, what the card asks, running time. No consent or how-to text. */}
                           <span>
-                            {isOffline
-                              ? 'Offline · wird lokal gespeichert'
-                              : formatActiveConsentMode(activeConsent?.mode)}{' '}
-                            · {voiceCopilot.formattedTimer}
+                            {currentProposal ? 'Antwort erkannt' : questionCard.eyebrow} ·{' '}
+                            {voiceCopilot.formattedTimer}
                           </span>
                         </span>
                       ) : simulatingVoice ? (
@@ -2683,14 +2686,7 @@ export function AphanFieldStudio({
                       </div>
                     ) : (
                       <div className="ap-question-top-actions">
-                        {/* Idle needs no label: the waveform and the card itself invite the tap. */}
-                        {(voiceCopilot.isListening || isOffline) && (
-                          <span className="ap-question-action-hint">
-                            {voiceCopilot.isListening
-                              ? 'Tippen zum Stoppen'
-                              : 'Offline · speichert lokal'}
-                          </span>
-                        )}
+                        {/* No how-to text on the card: the red dot shows recording, a tap stops it. */}
                         {questionCard.kind === 'question' &&
                           questionCard.item &&
                           !caseLoading &&
