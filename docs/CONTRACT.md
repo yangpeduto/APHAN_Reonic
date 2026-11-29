@@ -6,10 +6,11 @@ Frontend und lokale Offline-Speicherung verwenden `src/domain.ts`. IDs bleiben �
 
 Kern-Endpunkte (vollständige Tabelle im [`README.md`](../README.md)):
 
+- `GET /api/health` (öffentlich), `GET /api/session` (Same-Origin-Bootstrap für das `HttpOnly; SameSite=Strict`-Session-Cookie; alle übrigen `/api/*`-Routen verlangen diese authentifizierte Sitzung und vergleichen den HMAC per `crypto.timingSafeEqual`)
 - `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily)
 - `GET /api/schemas`, `GET /api/test-cases`, `GET /api/test-case-photo/:caseId/:file`
 - `POST /api/voice-note`, `POST /api/video-ingest`, `POST /api/voice-warning` (Gradium STT/TTS)
-- `POST /api/customer-request`, `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Vonage SMS + 2FA + Upload-Qualitätsprüfung)
+- `POST /api/customer-request` (erfordert Sitzung; Kontingente pro `visitId`, pro gehashter Empfängernummer, pro Sitzung und global), `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Homeowner-Link-Routen mit eigenem 128-Bit-Ticket-Token + 2FA-Prüfung ohne Berater-Session-Cookie)
 - `POST /api/eval/run`, `GET /api/eval/history`, `GET /api/analytics/summary` (Eval-Suite + ClickHouse-Aggregation)
 
 Invariante Regeln:
@@ -18,7 +19,7 @@ Invariante Regeln:
 - `filled` erfordert sachliche Belege oder eine nachvollziehbare menschliche Korrektur. Eine Konfidenzzahl ersetzt keinen Beleg.
 - `missing` enthält keinen geratenen Wert.
 - `conflict` bewahrt beide Quellen und erklärt, was zu klären ist.
-- Änderungen durch Menschen werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt sie. Ein späterer Konflikt muss zusätzlich angezeigt werden, nicht verborgen bleiben.
+- Änderungen durch Menschen (`humanEdited: true`) werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt den menschlichen Wert dauerhaft. Bringt eine erneute Analyse jedoch neue, bisher unbekannte `evidenceIds` mit abweichendem Wert oder `status: 'conflict'`, werden die neuen Belege angehängt, `status` auf `'conflict'` gesetzt und ein Konflikt-Hinweis im `note` ergänzt, statt den Konflikt zu verbergen.
 - Originalfoto und Video-Zeitstempel erhalten. Klassifikation nicht aus sprechenden Dateinamen ableiten.
 - Echte Signaturen werden ausschließlich durch Menschen vorgenommen.
 - API-Keys serverseitig. Keine `VITE_GEMINI_API_KEY`-Variable; Frontend-Builds sind öffentlich lesbar.

@@ -84,3 +84,79 @@ test('UI pipeline bridge maps real TC-04 snapshot to UI zones and protects human
   assert.deepEqual(afterMerge.value, ['Warmwasserspeicher vor Ort bestätigt']);
   assert.match(afterMerge.note, /Hinweis aus Neu-Analyse/);
 });
+
+test('mergeProposals surfaces later conflict from new unknown evidence without overwriting humanEdited value', () => {
+  const corrected = resolveHotWater(
+    createVisit(),
+    ['Warmwasserspeicher'],
+    'Vor Ort bestätigt: Speicher aktiv.',
+  );
+
+  // 1. New unknown evidence with a differing value -> human value stays protected, status becomes conflict, evidence appended
+  const contradictingProposal = corrected.answers.map((a) =>
+    a.id === 'hot-water'
+      ? {
+          ...a,
+          value: ['Durchlauferhitzer'],
+          status: 'filled' as const,
+          evidenceIds: ['tank', 'conversation', 'photo-under-sink-new'],
+          note: 'Neues Foto zeigt aktiven Durchlauferhitzer.',
+          humanEdited: false,
+        }
+      : a,
+  );
+  const mergedDiff = mergeProposals(corrected.answers, contradictingProposal);
+  const hwDiff = mergedDiff.find((a) => a.id === 'hot-water')!;
+  assert.equal(hwDiff.humanEdited, true);
+  assert.deepEqual(hwDiff.value, ['Warmwasserspeicher']);
+  assert.equal(hwDiff.status, 'conflict');
+  assert.deepEqual(hwDiff.evidenceIds, ['tank', 'conversation', 'photo-under-sink-new']);
+  assert.match(hwDiff.note, /Vor Ort bestätigt: Speicher aktiv\./);
+  assert.match(hwDiff.note, /Neuer Konflikt aus Re-Analyse/);
+  assert.match(hwDiff.note, /photo-under-sink-new/);
+
+  // 2. Re-running with the same now-known evidence is idempotent (no duplicate evidenceIds or notes)
+  const mergedAgain = mergeProposals(mergedDiff, contradictingProposal);
+  const hwAgain = mergedAgain.find((a) => a.id === 'hot-water')!;
+  assert.deepEqual(hwAgain.evidenceIds, ['tank', 'conversation', 'photo-under-sink-new']);
+  assert.equal(hwAgain.note, hwDiff.note);
+
+  // 3. New unknown evidence with status === 'conflict' even when primary value matches human value -> surfaces conflict
+  const conflictStatusProposal = corrected.answers.map((a) =>
+    a.id === 'hot-water'
+      ? {
+          ...a,
+          value: ['Warmwasserspeicher'],
+          status: 'conflict' as const,
+          evidenceIds: ['tank', 'conversation', 'transcript-followup-2'],
+          note: 'Neues Gesprächssegment widerspricht Speicher.',
+          humanEdited: false,
+        }
+      : a,
+  );
+  const mergedConflictStatus = mergeProposals(corrected.answers, conflictStatusProposal);
+  const hwConflictStatus = mergedConflictStatus.find((a) => a.id === 'hot-water')!;
+  assert.equal(hwConflictStatus.humanEdited, true);
+  assert.deepEqual(hwConflictStatus.value, ['Warmwasserspeicher']);
+  assert.equal(hwConflictStatus.status, 'conflict');
+  assert.deepEqual(hwConflictStatus.evidenceIds, ['tank', 'conversation', 'transcript-followup-2']);
+  assert.match(hwConflictStatus.note, /transcript-followup-2/);
+
+  // 4. New unknown evidence that agrees with the human value does NOT create a false conflict
+  const corroboratingProposal = corrected.answers.map((a) =>
+    a.id === 'hot-water'
+      ? {
+          ...a,
+          value: ['Warmwasserspeicher'],
+          status: 'filled' as const,
+          evidenceIds: ['tank', 'conversation', 'photo-boiler-2'],
+          note: 'Bestätigt Speicher.',
+          humanEdited: false,
+        }
+      : a,
+  );
+  const mergedCorroborating = mergeProposals(corrected.answers, corroboratingProposal);
+  const hwCorroborating = mergedCorroborating.find((a) => a.id === 'hot-water')!;
+  assert.equal(hwCorroborating.status, 'filled');
+  assert.deepEqual(hwCorroborating.value, ['Warmwasserspeicher']);
+});

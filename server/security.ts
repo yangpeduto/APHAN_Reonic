@@ -1,11 +1,13 @@
 /**
  * Small, dependency-free safety layer for the local API server.
  *
- * - Rate limits for routes that cost money (Gemini, Vonage SMS, eval runs).
- * - Bounded rate-limit buckets so changing client keys cannot exhaust RAM.
+ * - Authenticated per-process HttpOnly/SameSite=Strict cookie sessions (`crypto.randomBytes` + `timingSafeEqual`).
+ * - Per-session AND global fixed-window rate limits for cost-bearing routes (never trusting `X-Forwarded-For`).
+ * - Bounded rate-limit and session maps so rotating keys cannot exhaust RAM.
  * - Input caps so a single request cannot trigger hundreds of model calls or TypeError 500s.
  * - Hardened HTTP response headers & secret-redacted server logs.
  */
+import crypto from 'node:crypto';
 import type http from 'node:http';
 
 export const LIMITS = {
@@ -31,29 +33,80 @@ const MAX_BUCKETS = 4096;
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
 
-/** Fixed-window limiter keyed by route + client address. Returns true if allowed. */
+export type RouteRateLimit = {
+  perSession: number;
+  global: number;
+  windowMs: number;
+};
+
+function pruneBucketsIfNeeded(now: number): void {
+  if (buckets.size < MAX_BUCKETS) return;
+  for (const [k, v] of buckets) {
+    if (v.resetAt <= now) buckets.delete(k);
+  }
+  if (buckets.size >= MAX_BUCKETS) {
+    for (const k of buckets.keys()) {
+      if (!k.endsWith('|global')) {
+        buckets.delete(k);
+        break;
+      }
+    }
+    if (buckets.size >= MAX_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest !== undefined) buckets.delete(oldest);
+    }
+  }
+}
+
+function wouldExceedBucket(key: string, max: number, now: number): boolean {
+  const b = buckets.get(key);
+  if (!b || b.resetAt <= now) return false;
+  return b.count >= max;
+}
+
+function incrementBucket(key: string, windowMs: number, now: number): void {
+  const b = buckets.get(key);
+  if (!b || b.resetAt <= now) {
+    if (!b) pruneBucketsIfNeeded(now);
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return;
+  }
+  b.count += 1;
+}
+
+/** Fixed-window limiter keyed by an arbitrary bucket key. Returns true if allowed. */
 export function allowRequest(
   key: string,
   max: number,
   windowMs: number,
   now = Date.now(),
 ): boolean {
-  const b = buckets.get(key);
-  if (!b || b.resetAt <= now) {
-    if (!b && buckets.size >= MAX_BUCKETS) {
-      for (const [k, v] of buckets) {
-        if (v.resetAt <= now) buckets.delete(k);
-      }
-      if (buckets.size >= MAX_BUCKETS) {
-        const oldest = buckets.keys().next().value;
-        if (oldest !== undefined) buckets.delete(oldest);
-      }
-    }
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
+  if (wouldExceedBucket(key, max, now)) return false;
+  incrementBucket(key, windowMs, now);
+  return true;
+}
+
+/**
+ * Dual-layer rate limiter: enforces BOTH a per-session (or per-subject) limit AND a global
+ * ceiling across all callers. Checks both limits before incrementing either bucket so one
+ * throttled session cannot drain the global budget for other sessions.
+ */
+export function allowScopedRequest(
+  route: string,
+  subjectKey: string,
+  limit: RouteRateLimit,
+  now = Date.now(),
+): boolean {
+  const subjectBucketKey = `${route}|subject:${subjectKey}`;
+  const globalBucketKey = `${route}|global`;
+  if (
+    wouldExceedBucket(subjectBucketKey, limit.perSession, now) ||
+    wouldExceedBucket(globalBucketKey, limit.global, now)
+  ) {
+    return false;
   }
-  if (b.count >= max) return false;
-  b.count += 1;
+  incrementBucket(subjectBucketKey, limit.windowMs, now);
+  incrementBucket(globalBucketKey, limit.windowMs, now);
   return true;
 }
 
@@ -61,24 +114,168 @@ export function resetRateLimits(): void {
   buckets.clear();
 }
 
+/**
+ * Direct socket peer address only. `X-Forwarded-For` / `X-Real-IP` are NEVER trusted because
+ * callers can spoof them to bypass rate limits.
+ */
 export function clientKey(req: http.IncomingMessage): string {
   return req.socket.remoteAddress || 'unknown';
 }
 
-/** Route → [max requests, window ms]. Every cost-bearing or state-changing POST route MUST be listed here. */
-export const ROUTE_LIMITS: Record<string, [number, number]> = {
-  '/api/analyze': [30, 10 * 60_000],
-  '/api/eval/run': [6, 60 * 60_000],
-  '/api/customer-request': [10, 60 * 60_000],
-  '/api/customer-request/verify': [30, 10 * 60_000],
-  '/api/customer-request/upload': [20, 10 * 60_000],
-  '/api/voice-note': [30, 10 * 60_000],
-  '/api/voice-live-turn': [120, 10 * 60_000],
-  '/api/voice-live-turn-batch': [60, 10 * 60_000],
-  '/api/live-frame': [300, 10 * 60_000], // one still every ~2.5 s while the live check runs
-  '/api/video-ingest': [10, 10 * 60_000],
-  '/api/voice-warning': [30, 10 * 60_000],
+/**
+ * Rate-limit subject identifier: prefers the verified authenticated `sessionId` so distinct
+ * users behind a shared proxy (e.g. Vite dev proxy on 127.0.0.1) do not collapse into one bucket.
+ * Falls back to the direct socket peer address only for unauthenticated endpoints (never X-Forwarded-For).
+ */
+export function rateLimitSubjectKey(req: http.IncomingMessage, sessionId?: string | null): string {
+  if (sessionId) return `session:${sessionId}`;
+  return `addr:${clientKey(req)}`;
+}
+
+/** Route → per-session + global caps. Every cost-bearing or state-changing POST route MUST be listed here. */
+export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
+  '/api/analyze': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
+  '/api/eval/run': { perSession: 6, global: 18, windowMs: 60 * 60_000 },
+  '/api/customer-request': { perSession: 10, global: 20, windowMs: 60 * 60_000 },
+  '/api/customer-request/verify': { perSession: 30, global: 120, windowMs: 10 * 60_000 },
+  '/api/customer-request/upload': { perSession: 20, global: 80, windowMs: 10 * 60_000 },
+  '/api/voice-note': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
+  '/api/voice-live-turn': { perSession: 120, global: 360, windowMs: 10 * 60_000 },
+  '/api/voice-live-turn-batch': { perSession: 60, global: 180, windowMs: 10 * 60_000 },
+  '/api/live-frame': { perSession: 300, global: 900, windowMs: 10 * 60_000 }, // one still every ~2.5 s while the live check runs
+  '/api/video-ingest': { perSession: 10, global: 30, windowMs: 10 * 60_000 },
+  '/api/voice-warning': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
 };
+
+/** Rate-limited GET routes (session bootstrap + ClickHouse analytics queries). */
+export const GET_ROUTE_LIMITS: Record<string, RouteRateLimit> = {
+  '/api/session': { perSession: 30, global: 120, windowMs: 10 * 60_000 },
+  '/api/eval/history': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
+  '/api/analytics/summary': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
+};
+
+export const SESSION_COOKIE_NAME = 'aphan_session';
+const SESSION_TTL_MS = 12 * 60 * 60_000; // 12 hours
+const MAX_ACTIVE_SESSIONS = 512;
+const SESSION_TOKEN_PATTERN = /^[0-9a-f]{32}\.[0-9a-f]{64}$/;
+
+export type AuthenticatedSession = {
+  sessionId: string;
+  expiresAt: number;
+};
+
+export type IssuedSession = AuthenticatedSession & {
+  token: string;
+};
+
+export type SessionManager = {
+  issue(now?: number): IssuedSession;
+  verifyToken(token: string | undefined | null, now?: number): AuthenticatedSession | null;
+  authenticateRequest(req: http.IncomingMessage, now?: number): AuthenticatedSession | null;
+  buildSetCookieHeader(token: string, secure?: boolean): string;
+};
+
+/** Extracts a single cookie value from an HTTP `Cookie` header without regex backtracking. */
+export function parseCookieValue(
+  cookieHeader: string | string[] | undefined,
+  name: string,
+): string | null {
+  if (!cookieHeader) return null;
+  const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Per-server session manager backed by a 256-bit cryptographic signing secret (`crypto.randomBytes`).
+ * Tokens carry `<sessionId>.<hmac-sha256>` and are verified in constant time (`crypto.timingSafeEqual`)
+ * against both the signing secret and a bounded in-memory active session registry.
+ */
+export function createSessionManager(secret?: Buffer): SessionManager {
+  const signingSecret = secret ? Buffer.from(secret) : crypto.randomBytes(32);
+  const activeSessions = new Map<string, { mac: Buffer; expiresAt: number }>();
+
+  function signSessionId(sessionId: string): Buffer {
+    return crypto.createHmac('sha256', signingSecret).update(sessionId).digest();
+  }
+
+  function pruneSessions(now: number): void {
+    for (const [id, entry] of activeSessions) {
+      if (entry.expiresAt <= now) activeSessions.delete(id);
+    }
+    while (activeSessions.size >= MAX_ACTIVE_SESSIONS) {
+      const oldest = activeSessions.keys().next().value;
+      if (oldest === undefined) break;
+      activeSessions.delete(oldest);
+    }
+  }
+
+  function issue(now = Date.now()): IssuedSession {
+    pruneSessions(now);
+    const sessionId = crypto.randomBytes(16).toString('hex');
+    const mac = signSessionId(sessionId);
+    const expiresAt = now + SESSION_TTL_MS;
+    activeSessions.set(sessionId, { mac, expiresAt });
+    return {
+      sessionId,
+      token: `${sessionId}.${mac.toString('hex')}`,
+      expiresAt,
+    };
+  }
+
+  function verifyToken(
+    token: string | undefined | null,
+    now = Date.now(),
+  ): AuthenticatedSession | null {
+    if (typeof token !== 'string' || !SESSION_TOKEN_PATTERN.test(token)) return null;
+    const dot = token.indexOf('.');
+    const sessionId = token.slice(0, dot);
+    const providedHex = token.slice(dot + 1);
+    const providedMac = Buffer.from(providedHex, 'hex');
+    const expectedMac = signSessionId(sessionId);
+    if (
+      providedMac.length !== expectedMac.length ||
+      !crypto.timingSafeEqual(providedMac, expectedMac)
+    ) {
+      return null;
+    }
+    const record = activeSessions.get(sessionId);
+    if (!record) return null;
+    if (record.expiresAt <= now) {
+      activeSessions.delete(sessionId);
+      return null;
+    }
+    if (
+      providedMac.length !== record.mac.length ||
+      !crypto.timingSafeEqual(providedMac, record.mac)
+    ) {
+      return null;
+    }
+    return { sessionId, expiresAt: record.expiresAt };
+  }
+
+  function authenticateRequest(
+    req: http.IncomingMessage,
+    now = Date.now(),
+  ): AuthenticatedSession | null {
+    const cookieToken = parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+    return verifyToken(cookieToken, now);
+  }
+
+  function buildSetCookieHeader(token: string, secure = false): string {
+    const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+    return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+  }
+
+  return { issue, verifyToken, authenticateRequest, buildSetCookieHeader };
+}
 
 export class InputError extends Error {}
 
@@ -101,34 +298,85 @@ export function isLoopbackHost(hostHeader: string | undefined): boolean {
 }
 
 /**
+ * Validates that an `Origin` or `Referer` URL points strictly to an HTTP(S) loopback host.
+ */
+export function isLoopbackOrigin(rawOrigin: string): boolean {
+  const trimmed = rawOrigin.trim();
+  if (!trimmed || trimmed === 'null') return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  return isLoopbackHost(parsed.host);
+}
+
+/**
+ * Fail-closed origin and Fetch-Metadata guard applied to API requests.
+ * Rejects `Sec-Fetch-Site` values other than `same-origin`/`none` and any foreign or `null`
+ * `Origin` / `Referer` header.
+ */
+export function checkRequestOrigin(headers: {
+  'sec-fetch-site'?: string | string[];
+  origin?: string | string[];
+  referer?: string | string[];
+}): string | null {
+  const site = String(headers['sec-fetch-site'] ?? '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  if (headers.origin !== undefined) {
+    const origin = Array.isArray(headers.origin) ? headers.origin[0] : headers.origin;
+    if (!isLoopbackOrigin(origin)) {
+      return 'Cross-Site-Anfrage blockiert.';
+    }
+  }
+  if (headers.referer !== undefined) {
+    const referer = Array.isArray(headers.referer) ? headers.referer[0] : headers.referer;
+    if (referer && !isLoopbackOrigin(referer)) {
+      return 'Cross-Site-Anfrage blockiert.';
+    }
+  }
+  return null;
+}
+
+/**
+ * Guard for `GET /api/session`: requires loopback origin/fetch-metadata AND rejects `no-cors`
+ * subresource requests (such as cross-site `<img>` or `<script>` tags).
+ */
+export function checkSessionBootstrapRequest(headers: {
+  'sec-fetch-site'?: string | string[];
+  'sec-fetch-mode'?: string | string[];
+  origin?: string | string[];
+  referer?: string | string[];
+}): string | null {
+  const originError = checkRequestOrigin(headers);
+  if (originError) return originError;
+  const mode = String(headers['sec-fetch-mode'] ?? '').toLowerCase();
+  if (mode === 'no-cors') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  return null;
+}
+
+/**
  * Fail-closed CSRF guard for state-changing requests. Returns an error message or null.
  * - Browsers send `Sec-Fetch-Site`: only `same-origin` (our own page via the Vite proxy) and
  *   `none` (user-initiated) are accepted; `cross-site` *and* `same-site` are rejected.
- * - An `Origin` header, when present, must point at a loopback host.
+ * - An `Origin` or `Referer` header, when present, must point at a loopback host.
  * - The body type must be JSON or a raw video upload. Both force a CORS preflight for any
  *   cross-origin caller, which this server never approves (no CORS headers are sent).
  */
 export function checkStateChangingRequest(headers: {
   'sec-fetch-site'?: string | string[];
   origin?: string | string[];
+  referer?: string | string[];
   'content-type'?: string | string[];
 }): string | null {
-  const site = String(headers['sec-fetch-site'] ?? '').toLowerCase();
-  if (site && site !== 'same-origin' && site !== 'none') {
-    return 'Cross-Site-Anfrage blockiert.';
-  }
-  const origin = headers.origin === undefined ? '' : String(headers.origin);
-  if (origin && origin !== 'null') {
-    let originHost = '';
-    try {
-      originHost = new URL(origin).host;
-    } catch {
-      return 'Cross-Site-Anfrage blockiert.';
-    }
-    if (!isLoopbackHost(originHost)) return 'Cross-Site-Anfrage blockiert.';
-  } else if (origin === 'null') {
-    return 'Cross-Site-Anfrage blockiert.';
-  }
+  const originError = checkRequestOrigin(headers);
+  if (originError) return originError;
   const contentType = baseMimeType(String(headers['content-type'] ?? ''));
   if (contentType !== 'application/json' && !contentType.startsWith('video/')) {
     return 'Content-Type application/json erforderlich.';
@@ -205,14 +453,33 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
     if (typeof p.mimeType !== 'string' || !LIMITS.allowedImageMime.test(p.mimeType)) {
       throw new InputError('Nur JPEG, PNG, WebP oder HEIC erlaubt.');
     }
-    if (p.base64Data !== undefined) {
-      if (typeof p.base64Data !== 'string' || p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
-        throw new InputError('Foto zu groß (max. ca. 6 MB).');
-      }
-      totalBase64 += p.base64Data.length;
-      if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
-        throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
-      }
+    if (typeof p.base64Data !== 'string' || !p.base64Data.trim()) {
+      throw new InputError('Foto ohne gültige Bilddaten (base64Data) wird nicht akzeptiert.');
+    }
+    if (p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
+      throw new InputError('Foto zu groß (max. ca. 6 MB).');
+    }
+    const cleanBase64 = p.base64Data.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    if (
+      cleanBase64.length < 16 ||
+      cleanBase64.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)
+    ) {
+      throw new InputError('Foto enthält kein gültiges Base64.');
+    }
+    const buf = Buffer.from(cleanBase64, 'base64');
+    if (buf.length < 12) {
+      throw new InputError('Foto-Bilddaten sind zu kurz oder beschädigt.');
+    }
+    const sniffed = sniffImageMime(buf);
+    const declared =
+      p.mimeType.toLowerCase() === 'image/heif' ? 'image/heic' : p.mimeType.toLowerCase();
+    if (!sniffed || sniffed !== declared) {
+      throw new InputError('Foto-Bilddaten passen nicht zum angegebenen mimeType.');
+    }
+    totalBase64 += p.base64Data.length;
+    if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
+      throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
     }
   }
 

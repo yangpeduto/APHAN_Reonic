@@ -116,9 +116,60 @@ export function addExamplePhoto(visit: Visit): Visit {
   };
 }
 
-// Integration boundary: re-analysis must not silently replace a human correction.
+function normalizeAnswerValues(values: readonly string[]): string {
+  return JSON.stringify(
+    values
+      .map((v) => v.trim().toLowerCase().replace(/[–—]/g, '-'))
+      .filter(Boolean)
+      .sort(),
+  );
+}
+
+// Integration boundary: re-analysis must never silently overwrite a human correction,
+// but later conflicts introduced by new unknown evidence must surface visibly.
 export function mergeProposals(current: Answer[], proposals: Answer[]): Answer[] {
-  return current.map((a) => (a.humanEdited ? a : (proposals.find((p) => p.id === a.id) ?? a)));
+  return current.map((a) => {
+    const proposal = proposals.find((p) => p.id === a.id);
+    if (!a.humanEdited) return proposal ?? a;
+    if (!proposal) return a;
+
+    const knownEvidence = new Set(a.evidenceIds);
+    const newEvidenceIds = Array.from(
+      new Set(proposal.evidenceIds.filter((id) => id && !knownEvidence.has(id))),
+    );
+    if (newEvidenceIds.length === 0) {
+      return a;
+    }
+
+    const proposalHasDifferentValue =
+      proposal.value.length > 0 &&
+      normalizeAnswerValues(proposal.value) !== normalizeAnswerValues(a.value);
+    const hasLaterConflict = proposal.status === 'conflict' || proposalHasDifferentValue;
+
+    if (!hasLaterConflict) {
+      return a;
+    }
+
+    const proposalSummary =
+      proposal.value.length > 0
+        ? proposal.value.join(', ')
+        : proposal.note.trim() || 'Widersprüchlicher Befund';
+    const conflictNotice = `Neuer Konflikt aus Re-Analyse (${newEvidenceIds.join(', ')}): Vorschlag „${proposalSummary}“ weicht von menschlicher Korrektur ab — bitte erneut prüfen.`;
+    const trimmedNote = a.note.trim();
+    const note = trimmedNote.includes(conflictNotice)
+      ? a.note
+      : trimmedNote
+        ? `${trimmedNote} | ${conflictNotice}`
+        : conflictNotice;
+
+    return {
+      ...a,
+      status: 'conflict',
+      evidenceIds: [...a.evidenceIds, ...newEvidenceIds],
+      note,
+      humanEdited: true,
+    };
+  });
 }
 
 export function exportVisit(visit: Visit) {

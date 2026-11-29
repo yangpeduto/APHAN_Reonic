@@ -2,7 +2,86 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+const nativeFetch = window.fetch.bind(window);
+let sessionReady = false;
+let sessionInFlight: Promise<boolean> | null = null;
+
+function inspectSameOriginApi(input: RequestInfo | URL): { isApi: boolean; pathname: string } {
+  try {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const resolved = new URL(raw, window.location.origin);
+    return {
+      isApi: resolved.origin === window.location.origin && resolved.pathname.startsWith('/api/'),
+      pathname: resolved.pathname,
+    };
+  } catch {
+    return { isApi: false, pathname: '' };
+  }
+}
+
+function ensureApiSession(force = false, timeoutMs = 4000): Promise<boolean> {
+  if (sessionReady && !force) return Promise.resolve(true);
+  if (sessionInFlight) return sessionInFlight;
+
+  sessionInFlight = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await nativeFetch('/api/session', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      sessionReady = res.ok;
+      return res.ok;
+    } catch {
+      sessionReady = false;
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+      sessionInFlight = null;
+    }
+  })();
+
+  return sessionInFlight;
+}
+
+// Centralized same-origin fetch wrapper: transparently bootstraps and refreshes the HttpOnly
+// API session cookie for all `/api/*` calls without modifying UI component files.
+window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const { isApi, pathname } = inspectSameOriginApi(input);
+  if (!isApi || pathname === '/api/session' || pathname === '/api/health') {
+    return nativeFetch(input, init);
+  }
+
+  if (!sessionReady) {
+    await ensureApiSession(false);
+  }
+
+  const retryRequest = input instanceof Request ? input.clone() : null;
+  const mergedInit: RequestInit = init
+    ? { ...init, credentials: init.credentials ?? 'same-origin' }
+    : { credentials: 'same-origin' };
+
+  const res = await nativeFetch(input, mergedInit);
+  if (
+    res.status === 401 &&
+    pathname !== '/api/customer-request/verify' &&
+    pathname !== '/api/customer-request/upload'
+  ) {
+    const refreshed = await ensureApiSession(true);
+    if (refreshed) {
+      return nativeFetch(retryRequest ?? input, mergedInit);
+    }
+  }
+  return res;
+};
+
+// Bootstrap the HttpOnly session cookie before initial render (falls back cleanly when offline).
+void ensureApiSession(false, 1500).finally(() => {
+  createRoot(document.getElementById('root')!).render(<App />);
+});
 
 // Only the built app installs an offline shell, never the development server.
 if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol !== 'file:') {

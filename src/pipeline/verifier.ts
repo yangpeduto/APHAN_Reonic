@@ -165,9 +165,14 @@ export function enforceItemGuardrails(
   draft: PipelineItemResult,
   evidenceMap: Map<string, GroundedEvidence>,
 ): PipelineItemResult {
+  const baseDraft: PipelineItemResult = {
+    ...draft,
+    required: draft.required ?? item.required,
+  };
+
   if (item.type === 'Signature') {
     return {
-      ...draft,
+      ...baseDraft,
       value: [],
       selectedPartIds: undefined,
       partValues: undefined,
@@ -180,10 +185,13 @@ export function enforceItemGuardrails(
   }
 
   const validEvObjects: GroundedEvidence[] = [];
-  for (const id of draft.evidenceIds) {
+  for (const id of baseDraft.evidenceIds) {
     const ev = evidenceMap.get(id);
     if (!ev) continue;
-    if (ev.type === 'transcript' && ev.verbatimVerified === false) continue;
+    // Client-supplied or unverified transcripts are never accepted as verified evidence.
+    if (ev.type === 'transcript' && (ev.verbatimVerified !== true || ev.source === 'client')) {
+      continue;
+    }
     validEvObjects.push(ev);
   }
   const validEvidenceIds = validEvObjects.map((e) => e.id);
@@ -191,9 +199,9 @@ export function enforceItemGuardrails(
     .map(toInlineFieldEvidence)
     .filter((x): x is FieldEvidence => x !== null);
 
-  if (draft.status === 'missing') {
+  if (baseDraft.status === 'missing') {
     return {
-      ...draft,
+      ...baseDraft,
       value: [],
       selectedPartIds: undefined,
       evidence: inlineEvidence,
@@ -202,19 +210,19 @@ export function enforceItemGuardrails(
     };
   }
 
-  if (draft.status === 'needs_human') {
+  if (baseDraft.status === 'needs_human') {
     if (item.type === 'Image') {
       return {
-        ...draft,
+        ...baseDraft,
         evidence: inlineEvidence,
         evidenceIds: validEvidenceIds,
       };
     }
-    if ((item.type === 'Radio' || item.type === 'Checkbox') && draft.value.length > 0) {
-      const validated = matchAllowedOptions(draft.value, item.options, item.type === 'Radio');
+    if ((item.type === 'Radio' || item.type === 'Checkbox') && baseDraft.value.length > 0) {
+      const validated = matchAllowedOptions(baseDraft.value, item.options, item.type === 'Radio');
       if (validated) {
         return {
-          ...draft,
+          ...baseDraft,
           value: validated,
           selectedPartIds: mapSelectedPartIds(item, validated),
           evidence: inlineEvidence,
@@ -223,7 +231,7 @@ export function enforceItemGuardrails(
       }
     }
     return {
-      ...draft,
+      ...baseDraft,
       value: [],
       selectedPartIds: undefined,
       evidence: inlineEvidence,
@@ -233,7 +241,7 @@ export function enforceItemGuardrails(
 
   if (inlineEvidence.length === 0) {
     return {
-      ...draft,
+      ...baseDraft,
       value: [],
       selectedPartIds: undefined,
       status: item.required ? 'missing' : 'needs_human',
@@ -247,11 +255,11 @@ export function enforceItemGuardrails(
   // Image items can NEVER be marked `filled` solely from transcript quotes (especially client-supplied ones).
   if (
     item.type === 'Image' &&
-    draft.status === 'filled' &&
+    baseDraft.status === 'filled' &&
     !inlineEvidence.some((e) => e.type === 'photo')
   ) {
     return {
-      ...draft,
+      ...baseDraft,
       value: [],
       partValues: undefined,
       selectedPartIds: undefined,
@@ -263,24 +271,46 @@ export function enforceItemGuardrails(
     };
   }
 
+  // Image items with required ImageParts can NEVER be marked `filled` while any required part is empty.
+  if (item.type === 'Image' && baseDraft.status === 'filled' && item.optionParts?.length) {
+    const missingRequiredParts = item.optionParts.filter(
+      (part) => part.required && (baseDraft.partValues?.[part.id]?.length ?? 0) === 0,
+    );
+    if (missingRequiredParts.length > 0) {
+      const missingLabels = missingRequiredParts.map((p) => p.text).join(', ');
+      return {
+        ...baseDraft,
+        status: 'needs_human',
+        confidence: Math.min(baseDraft.confidence, 0.5),
+        evidence: inlineEvidence,
+        evidenceIds: validEvidenceIds,
+        note: baseDraft.note.includes(missingLabels)
+          ? baseDraft.note
+          : `${baseDraft.note ? `${baseDraft.note} ` : ''}Pflicht-Teilslot(s) fehlen noch (${missingLabels}) — bitte ergänzen.`,
+      };
+    }
+  }
+
   if (item.type === 'Radio' || item.type === 'Checkbox') {
-    const validated = matchAllowedOptions(draft.value, item.options, item.type === 'Radio');
+    const validated = matchAllowedOptions(baseDraft.value, item.options, item.type === 'Radio');
     if (!validated) {
       return {
-        ...draft,
+        ...baseDraft,
         value: [],
         selectedPartIds: undefined,
         status: 'needs_human',
         confidence: 0,
         evidence: inlineEvidence,
         evidenceIds: validEvidenceIds,
-        note: `Vorschlag (${draft.value.join(', ') || 'leer'}) entspricht keiner erlaubten Auswahloption — bitte manuell prüfen.`,
+        note: `Vorschlag (${baseDraft.value.join(', ') || 'leer'}) entspricht keiner erlaubten Auswahloption — bitte manuell prüfen.`,
       };
     }
     const status =
-      draft.status === 'filled' && isUncertainOptionValue(validated) ? 'needs_human' : draft.status;
+      baseDraft.status === 'filled' && isUncertainOptionValue(validated)
+        ? 'needs_human'
+        : baseDraft.status;
     return {
-      ...draft,
+      ...baseDraft,
       status,
       value: validated,
       selectedPartIds: mapSelectedPartIds(item, validated),
@@ -290,7 +320,7 @@ export function enforceItemGuardrails(
   }
 
   return {
-    ...draft,
+    ...baseDraft,
     evidence: inlineEvidence,
     evidenceIds: validEvidenceIds,
   };
@@ -584,7 +614,12 @@ export function detectTranscriptInconsistency(
   sharpPhotoFacts: PhotoFactObservation[] = [],
 ): TranscriptInconsistencyMatch | null {
   const verified = tFacts
-    .filter((f) => f.verbatimVerified && f.proposedValues.length > 0)
+    .filter(
+      (f) =>
+        f.verbatimVerified &&
+        segById.get(f.segmentId)?.source !== 'client' &&
+        f.proposedValues.length > 0,
+    )
     .sort((a, b) => (segIndexById.get(a.segmentId) ?? 0) - (segIndexById.get(b.segmentId) ?? 0));
   if (verified.length < 2) return null;
 

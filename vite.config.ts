@@ -28,12 +28,20 @@ function isPortListening(port: number, host = '127.0.0.1'): Promise<boolean> {
   });
 }
 
+const API_PORT = Number(process.env.API_PORT || 8787);
+const API_PROXY = {
+  '/api': {
+    target: `http://127.0.0.1:${API_PORT}`,
+    changeOrigin: true,
+  },
+};
+
 function autoStartLocalApiPlugin(): Plugin {
   let apiProc: ChildProcess | null = null;
   return {
     name: 'aphan-auto-api-server',
     configureServer(viteServer) {
-      void isPortListening(8787).then((alreadyUp) => {
+      void isPortListening(API_PORT).then((alreadyUp) => {
         if (alreadyUp || apiProc) return;
         apiProc = spawn(process.execPath, ['--experimental-strip-types', 'server/index.ts'], {
           cwd: process.cwd(),
@@ -59,14 +67,10 @@ export default defineConfig({
   plugins: [autoStartLocalApiPlugin()],
   server: {
     headers: FRONTEND_HEADERS,
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:8787',
-        changeOrigin: true,
-      },
-    },
+    proxy: API_PROXY,
   },
   preview: {
     headers: FRONTEND_HEADERS,
+    proxy: API_PROXY,
   },
 });

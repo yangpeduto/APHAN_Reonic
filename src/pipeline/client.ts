@@ -1,4 +1,4 @@
-import { type Answer, type Media, type Status, type Visit } from '../domain.ts';
+import { mergeProposals, type Answer, type Media, type Status, type Visit } from '../domain.ts';
 import type {
   BoundingBox2D,
   ChecklistSchema,
@@ -302,7 +302,8 @@ export function mapPipelineResultToStudioView(
       };
     });
 
-  // Preserve protected human-edited studio items across conditional re-analysis even if hiddenByCondition.
+  // Preserve protected human-edited studio items across conditional re-analysis even if hiddenByCondition,
+  // while surfacing later conflicts from newly arrived evidence via `mergeProposals`.
   if (options?.existingItems?.length) {
     const mappedById = new Map(items.map((it, idx) => [it.id, idx]));
     for (const prev of options.existingItems) {
@@ -310,13 +311,44 @@ export function mapPipelineResultToStudioView(
       const existingIdx = mappedById.get(prev.id);
       if (existingIdx !== undefined) {
         const next = items[existingIdx];
+        const [mergedAnswer] = mergeProposals(
+          [
+            {
+              id: prev.id,
+              label: prev.label,
+              value: prev.value,
+              status: prev.status,
+              evidenceIds: prev.evidenceIds,
+              note: prev.note,
+              humanEdited: prev.humanEdited,
+            },
+          ],
+          [
+            {
+              id: next.id,
+              label: next.label,
+              value: next.value,
+              status: next.status,
+              evidenceIds: next.evidenceIds,
+              note: next.note,
+              humanEdited: next.humanEdited,
+            },
+          ],
+        );
         items[existingIdx] = {
           ...prev,
-          evidenceIds: Array.from(new Set([...prev.evidenceIds, ...next.evidenceIds])),
-          note:
-            next.status === 'conflict'
-              ? `${prev.note} (Hinweis aus Neu-Analyse: ${next.note})`
-              : prev.note,
+          status: mergedAnswer.status,
+          evidenceIds: mergedAnswer.evidenceIds,
+          note: mergedAnswer.note,
+          ...(mergedAnswer.status === 'conflict'
+            ? {
+                shortValue: `Widerspruch (${prev.value.join(', ') || 'prüfen'})`,
+                photoProposal: next.photoProposal ?? prev.photoProposal,
+                transcriptProposal: next.transcriptProposal ?? prev.transcriptProposal,
+                conflictKind: next.conflictKind ?? prev.conflictKind,
+                conflictOptions: next.conflictOptions ?? prev.conflictOptions,
+              }
+            : {}),
         };
       } else {
         items.push({ ...prev });
