@@ -4,7 +4,7 @@ import {
   TransformComponent,
   type ReactZoomPanPinchRef,
 } from 'react-zoom-pan-pinch';
-import { ImageOff, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, ImageOff, ScanSearch } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
 import { localizePhotoObservation } from './visitCaseHelpers';
 
@@ -474,6 +474,7 @@ export function ZoomablePhotoStage({
   boxLabel,
   slotLabel,
   evidenceKey,
+  onRetake,
 }: {
   kind?: SceneKind;
   customImageUrl?: string;
@@ -481,8 +482,12 @@ export function ZoomablePhotoStage({
   boxLabel?: string;
   slotLabel?: string;
   evidenceKey: string;
+  /** Shown as a camera button on the photo: take this photo again. */
+  onRetake?: () => void;
 }) {
   const zoomRef = useRef<ReactZoomPanPinchRef>(null);
+  // The magnifier toggles: first tap zooms onto the finding, second tap shows the whole photo.
+  const [focused, setFocused] = useState(false);
   const generatedSrc = useMemo(() => getRealisticSceneDataUrl(kind), [kind]);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -500,6 +505,10 @@ export function ZoomablePhotoStage({
   // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
   // are relative to the photo itself, so the overlay must sit exactly on the drawn photo area.
   const imgRef = useRef<HTMLImageElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  // Distance of the drawn photo's bottom-right corner from the shell's, so the buttons sit on
+  // the photo itself and not in the letterbox around it.
+  const [overlayInset, setOverlayInset] = useState<{ right: number; bottom: number } | null>(null);
   const [photoRect, setPhotoRect] = useState<{
     left: number;
     top: number;
@@ -519,6 +528,17 @@ export function ZoomablePhotoStage({
       const width = cw / ch > ratio ? ch * ratio : cw;
       const height = width / ratio;
       setPhotoRect({ left: (cw - width) / 2, top: (ch - height) / 2, width, height });
+      const shell = shellRef.current;
+      if (shell) {
+        const imgBox = img.getBoundingClientRect();
+        const shellBox = shell.getBoundingClientRect();
+        const photoRight = imgBox.left + (cw - width) / 2 + width;
+        const photoBottom = imgBox.top + (ch - height) / 2 + height;
+        setOverlayInset({
+          right: Math.max(0, shellBox.right - photoRight) + 10,
+          bottom: Math.max(0, shellBox.bottom - photoBottom) + 10,
+        });
+      }
     };
     measure();
     img.addEventListener('load', measure);
@@ -531,6 +551,7 @@ export function ZoomablePhotoStage({
   }, [src]);
 
   useEffect(() => {
+    setFocused(false);
     if (!zoomRef.current) return;
     zoomRef.current.resetTransform(160);
   }, [evidenceKey]);
@@ -567,9 +588,9 @@ export function ZoomablePhotoStage({
   }
 
   return (
-    <div className="ap-stage-shell">
+    <div className="ap-stage-shell" ref={shellRef}>
       <TransformWrapper ref={zoomRef} minScale={1} maxScale={4} centerOnInit>
-        {({ zoomIn, zoomOut, resetTransform }) => (
+        {({ resetTransform }) => (
           <>
             <TransformComponent
               wrapperStyle={{ width: '100%', height: '100%' }}
@@ -664,54 +685,72 @@ export function ZoomablePhotoStage({
               </div>
             </TransformComponent>
 
-            <div className="ap-stage-bar">
-              <span className="ap-stage-caption">
-                {usingRealImage
-                  ? videoBadge
+            {/* Only a caption that tells something (video second, demo, illustration); a plain
+                original photo needs no "Originalaufnahme" line. */}
+            {(() => {
+              const caption = !usingRealImage
+                ? `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`
+                : videoBadge
+                  ? localizedCaption &&
+                    localizedCaption !== 'Originalaufnahme' &&
+                    localizedCaption !== 'Foto vorhanden' &&
+                    (!box2d || localizedCaption !== detectionTag)
+                    ? `${videoBadge} · ${localizedCaption}`
+                    : videoBadge
+                  : isDemoStage
                     ? localizedCaption &&
                       localizedCaption !== 'Originalaufnahme' &&
-                      localizedCaption !== 'Foto vorhanden' &&
                       (!box2d || localizedCaption !== detectionTag)
-                      ? `${videoBadge} · ${localizedCaption}`
-                      : videoBadge
-                    : isDemoStage
-                      ? localizedCaption &&
-                        localizedCaption !== 'Originalaufnahme' &&
-                        (!box2d || localizedCaption !== detectionTag)
-                        ? `Demo · ${localizedCaption.replace(/^Demo\s*·\s*/i, '')}`
-                        : 'Demo · Testaufnahme'
-                      : box2d && localizedCaption === detectionTag
-                        ? 'Originalaufnahme'
-                        : (localizedCaption ?? 'Originalaufnahme')
-                  : `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`}
-              </span>
-              <div className="ap-stage-controls">
+                      ? `Demo · ${localizedCaption.replace(/^Demo\s*·\s*/i, '')}`
+                      : 'Demo · Testaufnahme'
+                    : null;
+              return caption ? (
+                <span
+                  className="ap-stage-chip"
+                  style={
+                    overlayInset && photoRect
+                      ? { bottom: overlayInset.bottom, left: overlayInset.right }
+                      : undefined
+                  }
+                >
+                  {caption}
+                </span>
+              ) : null;
+            })()}
+            {(box2d || onRetake) && (
+              <div
+                className="ap-stage-overlay-controls"
+                style={overlayInset ? { right: overlayInset.right, bottom: overlayInset.bottom } : undefined}
+              >
+                {onRetake && (
+                  <button type="button" aria-label="Foto neu aufnehmen" title="Neu aufnehmen" onClick={onRetake}>
+                    <Camera size={16} strokeWidth={2} />
+                  </button>
+                )}
                 {box2d && (
                   <button
                     type="button"
-                    aria-label="Auf Markierung zoomen"
-                    title="Fokus"
+                    aria-label={focused ? 'Ganzes Foto zeigen' : 'Auf Markierung zoomen'}
+                    aria-pressed={focused}
+                    title={focused ? 'Ganzes Foto' : 'Fokus'}
                     onClick={() => {
+                      if (focused) {
+                        resetTransform(240);
+                        setFocused(false);
+                        return;
+                      }
                       const el = document.getElementById(`bbox-${evidenceKey}`);
                       if (el && zoomRef.current) {
                         zoomRef.current.zoomToElement(el, 1.65, 240, 'easeOut');
+                        setFocused(true);
                       }
                     }}
                   >
-                    <ScanSearch size={15} strokeWidth={2} />
+                    <ScanSearch size={16} strokeWidth={2} />
                   </button>
                 )}
-                <button type="button" onClick={() => zoomIn(0.4)} aria-label="Vergrößern">
-                  <ZoomIn size={15} strokeWidth={2} />
-                </button>
-                <button type="button" onClick={() => zoomOut(0.4)} aria-label="Verkleinern">
-                  <ZoomOut size={15} strokeWidth={2} />
-                </button>
-                <button type="button" onClick={() => resetTransform()} aria-label="Zurücksetzen">
-                  <RotateCcw size={14} strokeWidth={2} />
-                </button>
               </div>
-            </div>
+            )}
           </>
         )}
       </TransformWrapper>

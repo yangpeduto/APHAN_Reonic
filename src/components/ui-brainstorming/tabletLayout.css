@@ -585,11 +585,12 @@
 }
 
 .ap-app[data-layout] .ap-stage-media {
-  max-width: min(100%, calc(46dvh * 4 / 3));
+  /* No caption bar under the photo any more: the photo gets that height. */
+  max-width: min(100%, calc(52dvh * 16 / 10));
 }
 
 .ap-app[data-layout] .ap-stage-img {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 10;
 }
 
 .ap-app[data-layout] .ap-stage-bar {

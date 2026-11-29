@@ -2739,6 +2739,20 @@ export function AphanFieldStudio({
         !selectedItem.humanEdited &&
         (selectedExamplePhotoKey !== null || isStrictPhotoOnlySlot(selectedItem)))),
   );
+  // Camera on the photo stage: the selected photo slot itself, or (for a value read from a
+  // photo, e.g. tile type) the photo slot that holds the same picture.
+  const retakeSlotId = (() => {
+    if (!selectedItem || isSignatureItem(selectedItem)) return null;
+    if (cameraTargetSlots.some((slot) => slot.id === selectedItem.id)) return selectedItem.id;
+    const photoUrl = activeEvidence?.type === 'photo' ? activeEvidence.customImageUrl : undefined;
+    if (!photoUrl) return null;
+    const holder = cameraTargetSlots.find((slot) =>
+      scopedItems
+        .find((it) => it.id === slot.id)
+        ?.evidenceIds.some((id) => evidenceMap[id]?.customImageUrl === photoUrl),
+    );
+    return holder?.id ?? null;
+  })();
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -3669,6 +3683,7 @@ export function AphanFieldStudio({
                     boxLabel={activeEvidence.boxLabel}
                     slotLabel={activeEvidence.slotLabel}
                     evidenceKey={activeEvidence.id}
+                    onRetake={retakeSlotId ? () => openGuidedCamera(retakeSlotId) : undefined}
                   />
                 ) : activeEvidence?.type === 'transcript' ? (
                   <div className="ap-quote-stage">
