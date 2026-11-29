@@ -2,6 +2,7 @@ import type { Status } from '../src/domain.ts';
 import type { InputTranscriptSegment, VoiceTranscriptionMode } from '../src/pipeline/types.ts';
 import { verifyQuoteIsVerbatim } from '../src/pipeline/verifier.ts';
 import { getServerConfig } from './env.ts';
+import { isSentenceFragment, judgeAnswerFit } from './answer-type.ts';
 import { generateGeminiJson } from './partners/gemini.ts';
 import { discardLiveSttStream, takeLiveSttStream } from './live-stt-stream.ts';
 import { transcribeAudioBuffer, transcribeWavViaGradiumStt } from './partners/gradium.ts';
@@ -1503,13 +1504,17 @@ async function applyVerifiedCandidateExtraction(params: {
     recordingMode: params.recordingMode,
   });
 
-  for (const rawUpd of rawExtracted?.updates ?? []) {
+  // A cut-off piece of a sentence ("zum äh", "Wie ist es noch mal von") answers nothing alone;
+  // the next turn sees it as context.
+  const fragmentOnly = isSentenceFragment(transcript);
+
+  for (const rawUpd of fragmentOnly ? [] : (rawExtracted?.updates ?? [])) {
     const itemId = String(rawUpd.itemId ?? '').trim();
     if (!itemId || seenItemIds.has(itemId)) continue;
     const target = itemById.get(itemId);
     if (!target) continue;
 
-    const proposedValue = String(rawUpd.proposedValue ?? '')
+    const rawProposedValue = String(rawUpd.proposedValue ?? '')
       .replace(/\s+[—–]\s+|—/g, ': ')
       .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
       .trim();
@@ -1525,9 +1530,17 @@ async function applyVerifiedCandidateExtraction(params: {
         .toLowerCase()
         .replace(/[„“”"‚‘’']/g, '')
         .includes(normQuote);
-    if (!proposedValue || !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)) {
+    if (
+      !rawProposedValue ||
+      !(verifyQuoteIsVerbatim(quote, segmentForVerifier) || isShortVerbatim)
+    ) {
       continue;
     }
+    // The answer must have the shape the question asks for (number, year, date, yes/no); only
+    // the value itself is kept ("16.06.2006", not "Ja, mein Geburtsdatum ist der 16.06.2006").
+    const fit = judgeAnswerFit(target, rawProposedValue, quote);
+    if (!fit.ok) continue;
+    const proposedValue = fit.value;
     const selfAskedVerdict = judgeQuoteInSelfAskedScope(selfAskedScope, itemId, quote);
     if (selfAskedVerdict === 'drop') {
       continue;
