@@ -126,3 +126,16 @@ test('tag never ends on a joining word (F-11 runde 3)', () => {
     'Buderus Heizkessel',
   );
 });
+
+test('a lone area word gets the part it is about (F-15 runde 3)', () => {
+  assert.equal(
+    shortenDetectionTag(
+      'Außenbereich mit neu gegossenem Betonfundament und Elektroanschlüssen für die Wärmepumpe an der Hauswand.',
+    ),
+    'Außenbereich mit Betonfundament',
+  );
+  assert.equal(
+    shortenDetectionTag('Heizungsraum mit Buderus Gastherme und Viessmann Warmwasserspeicher.'),
+    'Heizungsraum mit Buderus Gastherme',
+  );
+});

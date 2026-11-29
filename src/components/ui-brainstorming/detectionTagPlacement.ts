@@ -119,6 +119,9 @@ export function computeTagStageStyle(
   return { ...vertical, ...horizontal, maxWidth };
 }
 
+const GENERIC_AREA =
+  /^(?:außenbereich|heizungsraum|heizungskeller|keller|kellerraum|nebengebäude|garten|hof|raum|innenraum)$/i;
+
 /**
  * The tag on the box names the part, not the whole sentence (that stays in the caption under
  * the photo). Cut at a clause or relation word, never mid-word, no ellipsis. A first clause
@@ -158,6 +161,13 @@ export function shortenDetectionTag(text: string): string {
       if ((tag + ' ' + w).trim().length > 40) break;
       tag = (tag + ' ' + w).trim();
     }
+  }
+  // A lone area word says nothing about the part: "Außenbereich mit neu gegossenem
+  // Betonfundament …" -> "Außenbereich mit Betonfundament" (nouns are capitalised).
+  if (GENERIC_AREA.test(tag)) {
+    const after = text.match(/\smit\s+(.+)/i)?.[1] ?? '';
+    const nouns = after.match(/(?:^|\s)((?:[A-ZÄÖÜ][\wäöüß-]*)(?:\s+[A-ZÄÖÜ0-9][\wäöüß-]*)?)/);
+    if (nouns) tag = `${tag} mit ${nouns[1]}`;
   }
   // Never end on a joining word: "Buderus Heizkessel und" -> "Buderus Heizkessel" (F-11).
   tag = tag
