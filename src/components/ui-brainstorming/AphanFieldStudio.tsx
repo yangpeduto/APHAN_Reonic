@@ -2085,7 +2085,6 @@ export function AphanFieldStudio({
     } else {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
-      notify('Aufnahme lokal geprüft: scharf & gut ausgeleuchtet');
       void runAutoPipelineSync();
     }
   }
@@ -2111,7 +2110,6 @@ export function AphanFieldStudio({
     );
     itemsRef.current = nextItems;
     setItems(nextItems);
-    notify(`Geklärt & geschützt: ${choiceLabel}`);
   }
 
   /** The only way a signature gets filled: real human strokes from the SignaturePad. */
@@ -2125,7 +2123,6 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setResigningItemId(null);
-    notify(`Unterschrift gespeichert: ${getItemDisplayLabel(updated)}`);
     // Signed means done: close the sheet on the phone and move on to the next open point.
     setMobileDrawerOpen(false);
     const nextOpen = nextItems.find(
@@ -2144,11 +2141,6 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setAskAgainItemId((id) => (id === updated.id ? null : id));
-    notify(
-      updated.status === 'needs_human'
-        ? `Vermerk gespeichert: ${updated.label}`
-        : `Antwort gespeichert: ${updated.shortValue}`,
-    );
   }
 
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
