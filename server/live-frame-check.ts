@@ -31,7 +31,13 @@ export type LiveFrameTarget = {
   requirement?: string;
   /** The chips of this point: the model judges exactly these instead of choosing its own. */
   elements?: LiveFrameElement[];
+  /** Which shot of the point the camera asks for, when a part needs more than one photo. */
+  shot?: LiveFrameShot;
 };
+
+/** Roof: overview from the ground, then a tile close-up (one point or two). */
+export type LiveFrameShot = 'roof_overview' | 'roof_tile';
+const LIVE_FRAME_SHOTS: readonly LiveFrameShot[] = ['roof_overview', 'roof_tile'];
 
 export type LiveFrameElementResult = { name: string; visible: boolean };
 
@@ -167,11 +173,13 @@ export function validateLiveFrameBody(body: Record<string, unknown>): {
         ? singleLine(r.requirement).slice(0, LIVE_FRAME_LIMITS.maxRequirementChars)
         : undefined;
     const elements = validateElements(r.elements);
+    const shot = LIVE_FRAME_SHOTS.find((x) => x === r.shot);
     targets.push({
       id: r.id,
       label: singleLine(r.label),
       requirement,
       ...(elements.length ? { elements } : {}),
+      ...(shot ? { shot } : {}),
     });
   }
 
@@ -253,22 +261,25 @@ function clip(text: string, max: number): string {
 export function componentCriteria(target: LiveFrameTarget): string | undefined {
   const s = `${target.id} ${target.label}`.toLowerCase();
   if (/nameplate|typenschild/.test(s)) {
-    return 'Das Typenschild ist das Hauptmotiv und seine Schrift ist waagerecht lesbar. Es muss nicht das ganze Foto füllen, solange alles lesbar ist. Ein ganzes Gerät aus der Entfernung mit unlesbarem Schild zählt nicht (wrong_subject).';
+    return 'Das Typenschild ist das Hauptmotiv und seine Schrift ist waagerecht lesbar. Es muss nicht das ganze Foto füllen, solange alles lesbar ist. Leicht schräg gegen Spiegelung ist gut. Steht kein Baujahr drauf, zählt ein ganz lesbares Schild. Ein ganzes Gerät aus der Entfernung mit unlesbarem Schild zählt nicht (wrong_subject).';
   }
   if (isSealedConnectionBox(target)) {
-    return 'Geschlossenes Gehäuse ganz im Bild, Aufdruck mit dem Sicherungswert lesbar und nicht überstrahlt. Ein offener Kasten oder ein Zählerschrank zählt nicht.';
+    return 'Geschlossenes Gehäuse ganz im Bild, auch leicht schräg von unten, Plombe zu sehen (klein reicht). Ein vorhandener Aufdruck mit dem Sicherungswert ist lesbar und nicht überstrahlt; hat der Kasten außen gar keinen Aufdruck, zählt das Foto trotzdem, der Wert wird nie geraten. Ein offener Kasten oder ein Zählerschrank zählt nicht.';
   }
   if (/meter|zähler|cabinet/.test(s)) {
-    return 'Tür offen, Blick von vorn oder leicht schräg: Zähler und Sicherungen sind von vorn zu sehen. Fast seitliche Ansicht, bei der Seitenwand oder Tür Teile verdecken, zählt nicht (obstructed).';
+    return 'Tür offen, Blick von vorn oder leicht schräg: Zähler und Sicherungen sind von vorn zu sehen, ihre Beschriftung muss nicht lesbar sein. Fast seitliche Ansicht, bei der Seitenwand oder Tür Teile verdecken, zählt nicht (obstructed).';
   }
   if (/hp_location|outdoor|aufstellort/.test(s)) {
-    return 'Ein bestimmter Platz für das Gerät ist zu erkennen (Kiesbett, Platten, Fundament oder Markierung am Boden) UND die Hauswand daneben. Nur Boden ohne Hauswand ist cropped. Eine Totale von Haus und Garten ohne einen solchen bestimmten Platz ist kein Aufstellort-Foto (wrong_subject), auch wenn Rasen oder Terrasse zu sehen sind.';
+    return 'Ein bestimmter Platz für das Gerät ist zu erkennen (Rasen, Kiesbett, Platten, Fundament oder Markierung am Boden direkt an der Hauswand) UND die Hauswand daneben. Die Richtung zur Nachbargrenze darf nur am Bildrand zu sehen sein. Nur Boden ohne Hauswand ist cropped. Eine Totale von Haus und Garten ohne einen solchen bestimmten Platz ist kein Aufstellort-Foto (wrong_subject), auch wenn Rasen oder Terrasse zu sehen sind.';
   }
-  if (/roof|dach/.test(s)) {
-    return 'Die Dachfläche ist das Hauptmotiv und füllt einen großen Teil des Fotos, die Eindeckung ist erkennbar. Fassade, Wintergarten oder Garten mit nur angeschnittenem Dach zählt nicht (wrong_subject). Lage prüfen: Ziegel überlappen wie ablaufendes Wasser, die obere Reihe liegt über der unteren, First und Himmel sind oben, die Dachrinne unten. Liegt die Überlappung umgekehrt oder ist der Himmel unten, steht das Foto auf dem Kopf: upright=false.';
+  if (target.shot === 'roof_tile' || /roof[\s_-]*tile|dachziegel|ziegel nah/.test(s)) {
+    return 'Nahaufnahme der Eindeckung: einzelne Ziegel oder Platten füllen einen großen Teil des Fotos und ihr Profil ist erkennbar. Zoom vom Boden, Blick aus dem Fenster, von der Leiter oder ein lose liegender Ersatzziegel zählen. Leichte Zoom-Unschärfe ist in Ordnung, solange das Profil erkennbar ist. Eine Dachübersicht aus der Entfernung mit winzigen Ziegeln ist cropped mit dem Element "Ziegel nah" visible=false, kein wrong_subject. Lage prüfen: die obere Ziegelreihe liegt über der unteren; liegt die Überlappung umgekehrt, steht das Foto auf dem Kopf: upright=false.';
+  }
+  if (target.shot === 'roof_overview' || /roof|dach/.test(s)) {
+    return 'Die Dachfläche ist das Hauptmotiv, fotografiert vom Boden oder von der Straße. Eine Teilansicht schräg von unten zählt, das ganze Dach muss nicht drauf sein, Fassade, Rinne oder Bäume am Rand sind normal. Das Ziegelprofil muss hier nicht erkennbar sein. Nur Fassade, Wintergarten oder Garten ohne sichtbare Dachfläche zählt nicht (wrong_subject). Lage prüfen: First und Himmel sind oben, die Dachrinne unten. Ist der Himmel unten, steht das Foto auf dem Kopf: upright=false.';
   }
   if (/heating|heizung|boiler|kessel|speicher/.test(s)) {
-    return 'Heizkessel oder Therme (und vorhandener Speicher) komplett im Bild. Nur Heizkörper oder Rohre zählen nicht.';
+    return 'Heizkessel oder Therme (und vorhandener Speicher) als Hauptmotiv mit Rohranschlüssen. In engen Heizräumen darf ein Rand fehlen. Nur Heizkörper oder Rohre zählen nicht.';
   }
   return undefined;
 }
@@ -805,10 +816,15 @@ export async function checkLiveFrame(input: {
       ? `\nElemente: Bewerte genau diese Elemente, in dieser Reihenfolge, name wörtlich übernehmen (statt selbst zu zerlegen):\n${elementLines(focusTarget)}`
       : `\n\nElemente des AKTUELLEN ZIELS (für das Feld elements, name wörtlich übernehmen):\n${elementLines(focusTarget)}`
     : '';
+  // Video: the point being aimed at is judged with the same tolerance as the photo check.
+  const focusCriteria =
+    focusTarget && componentCriteria(focusTarget)
+      ? `\n\nPrüfmerkmale des AKTUELLEN ZIELS: ${componentCriteria(focusTarget)}`
+      : '';
   const promptPrefix =
     mode === 'photo-verify' && focusTarget
       ? `Gefordertes Ziel-Feld (focusItemId="${focusTarget.id}"): ${focusTarget.label}${focusTarget.requirement ? `, Anforderung: ${focusTarget.requirement}` : ''}${componentCriteria(focusTarget) ? `\nPrüfmerkmale: ${componentCriteria(focusTarget)}` : ''}${chips}\n\nAlle Checklisten-Punkte:\n${targetLines}\n\nAufgenommenes Foto:`
-      : `Checklisten-Punkte:\n${targetLines}${chips}\n\nStandbild:`;
+      : `Checklisten-Punkte:\n${targetLines}${focusCriteria}${chips}\n\nStandbild:`;
 
   // photo-verify: a second, independent question only about the rotation runs alongside: the
   // photo in four quarter turns, which one is upright? Measured 29.11.2026 on 13 photos: all
