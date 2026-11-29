@@ -20,10 +20,17 @@ export type SyntheticBenchmarkCase = {
 };
 
 /**
+ * Minimal valid 1x1 JPEG base64 stub for built-in synthetic benchmark fixtures so they carry
+ * image bytes (metadata-only photos without `base64Data` are rejected in all modes).
+ */
+const SYNTHETIC_FIXTURE_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
+/**
  * Built-in unit-test fixtures for `src/pipeline/eval.ts`.
  * External synthetic visits from `data/test-cases/` (`pipeline/test-cases` branch) are passed via `runBenchmarkSuite({ cases })` once merged.
  */
-export const DEFAULT_BENCHMARK_FIXTURES: SyntheticBenchmarkCase[] = [
+const RAW_BENCHMARK_FIXTURES: SyntheticBenchmarkCase[] = [
   {
     id: 'case-01-hotwater-conflict-screwfuses',
     title:
@@ -283,3 +290,13 @@ export const DEFAULT_BENCHMARK_FIXTURES: SyntheticBenchmarkCase[] = [
     expectedMinRisks: 1,
   },
 ];
+
+export const DEFAULT_BENCHMARK_FIXTURES: SyntheticBenchmarkCase[] = RAW_BENCHMARK_FIXTURES.map(
+  (tc) => ({
+    ...tc,
+    photos: tc.photos.map((p) => ({
+      ...p,
+      base64Data: p.base64Data ?? SYNTHETIC_FIXTURE_JPEG_BASE64,
+    })),
+  }),
+);

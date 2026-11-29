@@ -85,7 +85,8 @@ export function getServerConfig(rootDir = process.cwd()): ServerPartnerConfig {
         ...models,
       ]),
     ),
-    liveSttEngine: process.env.LIVE_STT_ENGINE?.trim().toLowerCase() === 'gradium' ? 'gradium' : 'gemini',
+    liveSttEngine:
+      process.env.LIVE_STT_ENGINE?.trim().toLowerCase() === 'gradium' ? 'gradium' : 'gemini',
     gradiumKey: forceMock ? null : process.env.GRADIUM_API_KEY?.trim() || null,
     gradiumVoiceId: process.env.GRADIUM_VOICE_ID?.trim() || '3ZKKapPOvuWFcw9f',
     tavilyKey: forceMock ? null : process.env.TAVILY_API_KEY?.trim() || null,

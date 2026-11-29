@@ -1,4 +1,11 @@
-import { type Answer, type Media, type Status, type Visit } from '../domain.ts';
+import {
+  mergeProposals,
+  type Answer,
+  type ConflictingProposal,
+  type Media,
+  type Status,
+  type Visit,
+} from '../domain.ts';
 import type {
   BoundingBox2D,
   ChecklistSchema,
@@ -46,6 +53,7 @@ export type StudioChecklistItem = {
   transcriptProposal?: string;
   conflictKind?: ConflictKind;
   conflictOptions?: string[];
+  conflictingProposal?: ConflictingProposal;
   note: string;
   humanEdited: boolean;
   required?: boolean;
@@ -77,38 +85,160 @@ export type ServerTestCaseSummary = {
   expectedFlags: string[];
 };
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
+/**
+ * Client-side photo batch limits aligned with `server/security.ts` LIMITS
+ * (base64 expands binary bytes by 4/3). Enforced BEFORE any `arrayBuffer()` / base64 conversion
+ * so oversized batches cannot exhaust browser memory and are clearly reported instead of sliced.
+ */
+export const CLIENT_PHOTO_LIMITS = {
+  maxPhotosPerVisit: 40,
+  maxPhotoBase64Chars: 8 * 1024 * 1024, // ~6 MiB raw per photo
+  maxTotalPhotoBase64Chars: 24 * 1024 * 1024, // ~18 MiB raw total across all photos
+  maxAudioBase64Chars: 6 * 1024 * 1024, // ~4.5 MiB raw audio
+  maxPhotoBytes: Math.floor((8 * 1024 * 1024) / 4) * 3,
+  maxTotalPhotoBytes: Math.floor((24 * 1024 * 1024) / 4) * 3,
+} as const;
+
+export type PhotoBatchLimitCheck =
+  | { ok: true; photoCount: number; estimatedTotalBase64Chars: number; totalBytes: number }
+  | {
+      ok: false;
+      code: 'TOO_MANY_PHOTOS' | 'PHOTO_TOO_LARGE' | 'TOTAL_SIZE_EXCEEDED';
+      error: string;
+      photoCount: number;
+      estimatedTotalBase64Chars: number;
+      totalBytes: number;
+    };
+
+export function estimateBase64Chars(byteLength: number): number {
+  if (!Number.isFinite(byteLength) || byteLength <= 0) return 0;
+  return Math.ceil(byteLength / 3) * 4;
 }
 
-export async function mediaToInputPhotos(mediaList: Media[]): Promise<InputPhoto[]> {
+function formatMegabytesDe(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+}
+
+export function validatePhotoBatchLimits(
+  items: readonly { name?: string; size: number }[],
+  existing?: { photoCount?: number; base64Chars?: number },
+): PhotoBatchLimitCheck {
+  const existingCount = Math.max(0, existing?.photoCount ?? 0);
+  const existingBase64 = Math.max(0, existing?.base64Chars ?? 0);
+  const photoCount = existingCount + items.length;
+  let totalBytes = 0;
+  let batchBase64Chars = 0;
+
+  for (const item of items) {
+    const size = Number.isFinite(item.size) && item.size > 0 ? item.size : 0;
+    totalBytes += size;
+    batchBase64Chars += estimateBase64Chars(size);
+  }
+  const estimatedTotalBase64Chars = existingBase64 + batchBase64Chars;
+
+  if (photoCount > CLIENT_PHOTO_LIMITS.maxPhotosPerVisit) {
+    return {
+      ok: false,
+      code: 'TOO_MANY_PHOTOS',
+      error: `Zu viele Fotos ausgewählt (${photoCount} von maximal ${CLIENT_PHOTO_LIMITS.maxPhotosPerVisit} Fotos pro Besuch). Bitte Auswahl verkleinern.`,
+      photoCount,
+      estimatedTotalBase64Chars,
+      totalBytes,
+    };
+  }
+
+  for (const item of items) {
+    const size = Number.isFinite(item.size) && item.size > 0 ? item.size : 0;
+    if (estimateBase64Chars(size) > CLIENT_PHOTO_LIMITS.maxPhotoBase64Chars) {
+      const label = item.name ? ` „${item.name}“` : '';
+      return {
+        ok: false,
+        code: 'PHOTO_TOO_LARGE',
+        error: `Foto${label} überschreitet das Einzel-Limit (${formatMegabytesDe(size)} MB; maximal 6,0 MB je Foto). Bitte verkleinern oder entfernen.`,
+        photoCount,
+        estimatedTotalBase64Chars,
+        totalBytes,
+      };
+    }
+  }
+
+  if (estimatedTotalBase64Chars > CLIENT_PHOTO_LIMITS.maxTotalPhotoBase64Chars) {
+    const totalApproxBytes = totalBytes + Math.floor((existingBase64 * 3) / 4);
+    return {
+      ok: false,
+      code: 'TOTAL_SIZE_EXCEEDED',
+      error: `Gesamtgröße der Fotos überschreitet das Limit (${formatMegabytesDe(totalApproxBytes)} MB; maximal 18,0 MB gesamt / 24 MB Base64). Bitte weniger oder kleinere Fotos auswählen.`,
+      photoCount,
+      estimatedTotalBase64Chars,
+      totalBytes,
+    };
+  }
+
+  return { ok: true, photoCount, estimatedTotalBase64Chars, totalBytes };
+}
+
+async function blobToBase64(
+  blob: Blob,
+  maxBase64Chars: number = CLIENT_PHOTO_LIMITS.maxPhotoBase64Chars,
+): Promise<string> {
+  if (estimateBase64Chars(blob.size) > maxBase64Chars) {
+    const maxMb = formatMegabytesDe(Math.floor((maxBase64Chars * 3) / 4));
+    throw new Error(
+      `Datei überschreitet das lokale Größenlimit (${formatMegabytesDe(blob.size)} MB; maximal ${maxMb} MB vor Base64-Kodierung).`,
+    );
+  }
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const chunks: string[] = [];
+  const CHUNK_SIZE = 8192;
+  for (let i = 0; i < bytes.byteLength; i += CHUNK_SIZE) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + CHUNK_SIZE)));
+  }
+  return btoa(chunks.join(''));
+}
+
+export async function mediaToInputPhotos(
+  mediaList: Media[],
+  existing?: { photoCount?: number; base64Chars?: number },
+): Promise<InputPhoto[]> {
   const images = mediaList.filter((m) => m.type.startsWith('image/'));
+  const check = validatePhotoBatchLimits(
+    images.map((m) => ({ name: m.name, size: m.blob.size })),
+    existing,
+  );
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
   return Promise.all(
     images.map(async (m) => ({
       id: m.id,
       fileName: m.name,
       mimeType: m.type,
-      base64Data: await blobToBase64(m.blob),
+      base64Data: await blobToBase64(m.blob, CLIENT_PHOTO_LIMITS.maxPhotoBase64Chars),
     })),
   );
 }
 
 let uploadPhotoSeq = 0;
 
-export async function filesToInputPhotos(files: File[]): Promise<InputPhoto[]> {
+export async function filesToInputPhotos(
+  files: File[],
+  existing?: { photoCount?: number; base64Chars?: number },
+): Promise<InputPhoto[]> {
   const images = files.filter((f) => f.type.startsWith('image/'));
+  const check = validatePhotoBatchLimits(
+    images.map((f) => ({ name: f.name, size: f.size })),
+    existing,
+  );
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
   return Promise.all(
     images.map(async (f) => ({
       id: `upload-${++uploadPhotoSeq}-${f.name.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
       fileName: f.name,
       mimeType: f.type || 'image/jpeg',
-      base64Data: await blobToBase64(f),
+      base64Data: await blobToBase64(f, CLIENT_PHOTO_LIMITS.maxPhotoBase64Chars),
     })),
   );
 }
@@ -192,6 +322,7 @@ export function mapPipelineResultToStudioView(
     testCaseId?: string;
     localPhotoUrlsByPhotoId?: Record<string, string>;
     localPhotoUrlsByFileName?: Record<string, string>;
+    existingItems?: StudioChecklistItem[];
   },
 ): {
   items: StudioChecklistItem[];
@@ -314,6 +445,74 @@ export function mapPipelineResultToStudioView(
       };
     });
 
+  // Preserve protected human-edited studio items across conditional re-analysis even if hiddenByCondition,
+  // while surfacing later conflicts from newly arrived evidence via `mergeProposals`.
+  if (options?.existingItems?.length) {
+    const mappedById = new Map(items.map((it, idx) => [it.id, idx]));
+    for (const prev of options.existingItems) {
+      if (!prev.humanEdited) continue;
+      const existingIdx = mappedById.get(prev.id);
+      if (existingIdx !== undefined) {
+        const next = items[existingIdx];
+        const [mergedAnswer] = mergeProposals(
+          [
+            {
+              id: prev.id,
+              label: prev.label,
+              value: prev.value,
+              status: prev.status,
+              evidenceIds: prev.evidenceIds,
+              note: prev.note,
+              humanEdited: prev.humanEdited,
+            },
+          ],
+          [
+            {
+              id: next.id,
+              label: next.label,
+              value: next.value,
+              status: next.status,
+              evidenceIds: next.evidenceIds,
+              note: next.note,
+              humanEdited: next.humanEdited,
+            },
+          ],
+        );
+        const humanText = prev.value.join(', ');
+        const proposalText =
+          mergedAnswer.conflictingProposal?.value.join(', ') ||
+          next.value.join(', ') ||
+          next.note.trim();
+        const fallbackOptions = [humanText, proposalText].filter(Boolean);
+        items[existingIdx] = {
+          ...prev,
+          status: mergedAnswer.status,
+          evidenceIds: mergedAnswer.evidenceIds,
+          note: mergedAnswer.note,
+          humanEdited: true,
+          ...(mergedAnswer.status === 'conflict'
+            ? {
+                shortValue: `Widerspruch (${humanText || 'prüfen'})`,
+                photoProposal: next.photoProposal ?? prev.photoProposal ?? (humanText || undefined),
+                transcriptProposal:
+                  next.transcriptProposal ?? prev.transcriptProposal ?? (proposalText || undefined),
+                conflictKind: next.conflictKind ?? prev.conflictKind,
+                conflictOptions:
+                  next.conflictOptions ??
+                  prev.conflictOptions ??
+                  (fallbackOptions.length >= 2 ? fallbackOptions : undefined),
+                ...(mergedAnswer.conflictingProposal
+                  ? { conflictingProposal: mergedAnswer.conflictingProposal }
+                  : {}),
+              }
+            : {}),
+        };
+      } else {
+        items.push({ ...prev });
+      }
+    }
+  }
+
   const risks: StudioRiskItem[] = result.risks.map((r) => ({
     id: r.id,
     code: r.code,
@@ -331,6 +530,43 @@ export function mapPipelineResultToStudioView(
   }));
 
   return { items, evidenceMap, risks };
+}
+
+let lastAnalyzedVisitId: string | null = null;
+
+/** Records the server-registered `visitId` returned by a successful `/api/analyze` call. */
+export function rememberAnalyzedVisitId(visitId: string | undefined | null): void {
+  const clean = typeof visitId === 'string' ? visitId.trim() : '';
+  lastAnalyzedVisitId = clean || null;
+}
+
+/** Returns the most recent server-registered `visitId` for this browser session, if any. */
+export function getLastAnalyzedVisitId(): string | null {
+  return lastAnalyzedVisitId;
+}
+
+/**
+ * Rewrites a `/api/customer-request` fetch body to use the server-registered `visitId` from the
+ * latest `/api/analyze` call so UI callers that build synthetic client suffixes still target the
+ * active session-bound visit.
+ */
+export function bindCustomerRequestInitToRegisteredVisit(
+  init?: RequestInit,
+): RequestInit | undefined {
+  if (!lastAnalyzedVisitId || !init || typeof init.body !== 'string') return init;
+  try {
+    const parsed = JSON.parse(init.body) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return init;
+    return {
+      ...init,
+      body: JSON.stringify({
+        ...parsed,
+        visitId: lastAnalyzedVisitId,
+      }),
+    };
+  } catch {
+    return init;
+  }
 }
 
 /**
@@ -361,6 +597,7 @@ export async function analyzeVisitViaServer(params: {
     throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
   const mergedAnswers = mergePipelineAnswersPreservingEdits(params.visit.answers, result.items);
 
   return { result, mergedAnswers };
@@ -395,6 +632,7 @@ export async function analyzeTestCaseViaServer(params: {
     throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
   return {
     result,
     studio: mapPipelineResultToStudioView(result, { testCaseId: result.visitId }),
@@ -412,7 +650,9 @@ export async function transcribeVoiceNoteViaServer(params: {
   fallbackText?: string;
   language?: SttLanguageCode;
 }): Promise<VoiceNoteResponse> {
-  const audioBase64 = params.audioBlob ? await blobToBase64(params.audioBlob) : undefined;
+  const audioBase64 = params.audioBlob
+    ? await blobToBase64(params.audioBlob, CLIENT_PHOTO_LIMITS.maxAudioBase64Chars)
+    : undefined;
   const res = await fetch('/api/voice-note', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

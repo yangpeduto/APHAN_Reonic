@@ -1,12 +1,15 @@
 import { withConversationQuestions } from './conversationQuestions.ts';
 import tc03Snapshot from '../../../data/test-cases/TC-03-old-meter-cabinet/live-result.json' with { type: 'json' };
 import tc04Snapshot from '../../../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
+import { mergeProposals, type Answer } from '../../domain.ts';
 import {
   analyzeTestCaseViaServer,
   fetchTestCasesViaServer,
   filesToInputPhotos,
   mapPipelineResultToStudioView,
+  rememberAnalyzedVisitId,
   type ServerTestCaseSummary,
+  type StudioChecklistItem,
   type StudioZoneId,
 } from '../../pipeline/client.ts';
 import type {
@@ -35,6 +38,7 @@ import {
   sanitizeUiRiskExplanation,
   sanitizeUiRiskTitle,
 } from './visitCaseHelpers.ts';
+import { OFFLINE_SNAPSHOT_LABEL_PREFIX } from './visitStateStore.ts';
 
 export type ConnectedCasePreset = {
   id: string;
@@ -331,7 +335,7 @@ export type MappedUiPipelineState = {
 
 function findPreservedHumanEdit(
   pipelineId: string,
-  currentItems: BrainstormChecklistItem[],
+  currentItems: readonly BrainstormChecklistItem[],
 ): BrainstormChecklistItem | undefined {
   for (const existing of currentItems) {
     if (!existing.humanEdited) continue;
@@ -340,6 +344,173 @@ function findPreservedHumanEdit(
     if (aliases?.includes(pipelineId)) return existing;
   }
   return undefined;
+}
+
+function mapUiZoneToStudioZone(zoneId: ZoneId): StudioZoneId {
+  if (zoneId === 'dach') return 'dach';
+  if (zoneId === 'aussen') return 'aufstellort';
+  return 'heizung';
+}
+
+function buildExistingStudioItemsForBridge(
+  currentList: readonly BrainstormChecklistItem[],
+  rawById: ReadonlyMap<string, SiteVisitPipelineResult['items'][number]>,
+): StudioChecklistItem[] {
+  const studioItems: StudioChecklistItem[] = [];
+  for (const existing of currentList) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const matchedSchemaId = rawById.has(existing.id)
+      ? existing.id
+      : (aliases.find((alias) => rawById.has(alias)) ?? existing.id);
+    studioItems.push({
+      id: matchedSchemaId,
+      zoneId: mapUiZoneToStudioZone(existing.zoneId),
+      label: existing.label,
+      shortValue: existing.shortValue,
+      value: existing.value,
+      status: existing.status,
+      evidenceIds: existing.evidenceIds,
+      photoProposal: existing.photoProposal,
+      transcriptProposal: existing.transcriptProposal,
+      ...(existing.conflictKind ? { conflictKind: existing.conflictKind } : {}),
+      ...(existing.conflictOptions ? { conflictOptions: existing.conflictOptions } : {}),
+      ...(existing.conflictingProposal
+        ? { conflictingProposal: existing.conflictingProposal }
+        : {}),
+      note: existing.note,
+      humanEdited: true,
+      required: existing.required,
+    });
+  }
+  return studioItems;
+}
+
+function mergeHumanEditedStudioItem(
+  live: BrainstormChecklistItem,
+  incoming: Pick<
+    BrainstormChecklistItem,
+    | 'id'
+    | 'label'
+    | 'value'
+    | 'status'
+    | 'evidenceIds'
+    | 'note'
+    | 'photoProposal'
+    | 'transcriptProposal'
+    | 'conflictKind'
+    | 'conflictOptions'
+    | 'conflictingProposal'
+  >,
+): BrainstormChecklistItem {
+  const proposalAnswer: Answer = incoming.conflictingProposal
+    ? {
+        id: live.id,
+        label: incoming.label,
+        value: incoming.conflictingProposal.value,
+        status: incoming.conflictingProposal.status,
+        evidenceIds: Array.from(
+          new Set([...incoming.evidenceIds, ...incoming.conflictingProposal.evidenceIds]),
+        ),
+        note: incoming.conflictingProposal.note,
+        humanEdited: false,
+      }
+    : {
+        id: live.id,
+        label: incoming.label,
+        value: incoming.value,
+        status: incoming.status,
+        evidenceIds: incoming.evidenceIds,
+        note: incoming.note,
+        humanEdited: false,
+      };
+
+  const [mergedAnswer] = mergeProposals(
+    [
+      {
+        id: live.id,
+        label: live.label,
+        value: live.value,
+        status: live.status,
+        evidenceIds: live.evidenceIds,
+        note: live.note,
+        humanEdited: true,
+      },
+    ],
+    [proposalAnswer],
+  );
+
+  if (mergedAnswer.status === 'conflict') {
+    const humanText = live.value.join(', ');
+    const proposalText =
+      mergedAnswer.conflictingProposal?.value.join(', ') ||
+      incoming.transcriptProposal ||
+      incoming.photoProposal ||
+      incoming.note.trim();
+    const fallbackOptions = [humanText, proposalText].filter(Boolean);
+    return {
+      ...live,
+      status: 'conflict',
+      shortValue: `Widerspruch (${humanText || 'prüfen'})`,
+      evidenceIds: mergedAnswer.evidenceIds,
+      note: mergedAnswer.note,
+      humanEdited: true,
+      photoProposal: incoming.photoProposal ?? live.photoProposal ?? (humanText || undefined),
+      transcriptProposal:
+        incoming.transcriptProposal ?? live.transcriptProposal ?? (proposalText || undefined),
+      ...((incoming.conflictKind ?? live.conflictKind)
+        ? { conflictKind: incoming.conflictKind ?? live.conflictKind }
+        : {}),
+      ...((incoming.conflictOptions ?? live.conflictOptions)
+        ? { conflictOptions: incoming.conflictOptions ?? live.conflictOptions }
+        : fallbackOptions.length >= 2
+          ? { conflictOptions: fallbackOptions }
+          : {}),
+      ...(mergedAnswer.conflictingProposal
+        ? { conflictingProposal: mergedAnswer.conflictingProposal }
+        : {}),
+    };
+  }
+
+  return {
+    ...live,
+    status: mergedAnswer.status,
+    evidenceIds: mergedAnswer.evidenceIds,
+    note: mergedAnswer.note,
+    humanEdited: true,
+  };
+}
+
+/**
+ * Merges freshly adapted studio items with live client items so that every `humanEdited: true`
+ * value survives re-analysis — even when hiddenByCondition or edited while a request was in flight —
+ * while visibly surfacing any conflicting proposal from the new analysis.
+ */
+export function mergeStudioItemsPreservingHumanEdits(
+  currentItems: readonly BrainstormChecklistItem[],
+  nextItems: readonly BrainstormChecklistItem[],
+): BrainstormChecklistItem[] {
+  const liveEditedById = new Map<string, BrainstormChecklistItem>();
+  for (const item of currentItems) {
+    if (item.humanEdited) liveEditedById.set(item.id, item);
+  }
+  const merged = nextItems.map((item) => {
+    const live = liveEditedById.get(item.id) ?? findPreservedHumanEdit(item.id, currentItems);
+    if (!live) return item;
+    return mergeHumanEditedStudioItem(live, item);
+  });
+  const presentIds = new Set(merged.map((item) => item.id));
+  for (const existing of currentItems) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const alreadyPresent =
+      presentIds.has(existing.id) || aliases.some((alias) => presentIds.has(alias));
+    if (!alreadyPresent) {
+      merged.push({ ...existing });
+      presentIds.add(existing.id);
+    }
+  }
+  return merged;
 }
 
 export function adaptPipelineResultForUi(
@@ -354,17 +525,22 @@ export function adaptPipelineResultForUi(
     isSnapshot?: boolean;
   },
 ): MappedUiPipelineState {
+  const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
+  const rawEvById = new Map(result.evidence.map((ev) => [ev.id, ev]));
+  const currentList = options?.currentItems ?? [];
+  const existingStudioItems = buildExistingStudioItemsForBridge(currentList, rawById);
+
   const studio = mapPipelineResultToStudioView(result, {
     testCaseId: options?.testCaseId,
     localPhotoUrlsByPhotoId: options?.localPhotoUrlsByPhotoId,
     localPhotoUrlsByFileName: options?.localPhotoUrlsByFileName,
+    existingItems: existingStudioItems,
   });
 
-  const rawById = new Map(result.items.map((raw) => [raw.id, raw]));
-  const rawEvById = new Map(result.evidence.map((ev) => [ev.id, ev]));
-  const currentList = options?.currentItems ?? [];
+  const emittedIds = new Set<string>();
+  const items: BrainstormChecklistItem[] = [];
 
-  const items: BrainstormChecklistItem[] = studio.items.map((it) => {
+  for (const it of studio.items) {
     const rawItem = rawById.get(it.id);
     const rawType = rawItem?.type;
     const itemType = rawType && rawType !== 'Title' ? rawType : undefined;
@@ -374,16 +550,29 @@ export function adaptPipelineResultForUi(
     const preserved = findPreservedHumanEdit(it.id, currentList);
 
     if (preserved) {
-      return {
-        ...preserved,
+      if (emittedIds.has(preserved.id)) continue;
+      emittedIds.add(preserved.id);
+      emittedIds.add(it.id);
+
+      if (rawItem?.hiddenByCondition) {
+        items.push({
+          ...preserved,
+          itemType: preserved.itemType ?? itemType,
+          evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
+        });
+        continue;
+      }
+
+      const mergedPreserved = mergeHumanEditedStudioItem(preserved, it);
+      items.push({
+        ...mergedPreserved,
         itemType: preserved.itemType ?? itemType,
-        evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
-        note:
-          it.status === 'conflict'
-            ? `${preserved.note} (Hinweis aus Neu-Analyse: ${sanitizeUiPipelineNote(it.note)})`
-            : preserved.note,
-      };
+      });
+      continue;
     }
+
+    if (emittedIds.has(it.id)) continue;
+    emittedIds.add(it.id);
 
     const shouldResolvePhotoValue =
       (itemType === 'Image' || (it.value.length > 0 && it.value.every(isRawImageFilename))) &&
@@ -399,7 +588,7 @@ export function adaptPipelineResultForUi(
           ? resolvedPhotoValue.shortValue
           : it.shortValue;
 
-    return {
+    items.push({
       id: it.id,
       zoneId,
       scopes,
@@ -411,11 +600,27 @@ export function adaptPipelineResultForUi(
       evidenceIds: it.evidenceIds,
       photoProposal: it.photoProposal,
       transcriptProposal: it.transcriptProposal,
+      ...(it.conflictKind ? { conflictKind: it.conflictKind } : {}),
+      ...(it.conflictOptions ? { conflictOptions: it.conflictOptions } : {}),
+      ...(it.conflictingProposal ? { conflictingProposal: it.conflictingProposal } : {}),
       note: sanitizeUiPipelineNote(it.note),
       humanEdited: it.humanEdited,
       required: it.required,
-    };
-  });
+    });
+  }
+
+  // Guarantee every protected human edit survives re-analysis even when hiddenByCondition or aliased.
+  const mappedIds = new Set(items.map((it) => it.id));
+  for (const existing of currentList) {
+    if (!existing.humanEdited) continue;
+    const aliases = UI_TO_SCHEMA_ID_ALIASES[existing.id] ?? [];
+    const alreadyPresent =
+      mappedIds.has(existing.id) || aliases.some((alias) => mappedIds.has(alias));
+    if (!alreadyPresent) {
+      items.push({ ...existing });
+      mappedIds.add(existing.id);
+    }
+  }
 
   const evidenceMap: Record<string, BrainstormEvidence> = {};
   for (const [key, ev] of Object.entries(studio.evidenceMap)) {
@@ -470,7 +675,7 @@ export function adaptPipelineResultForUi(
     evidenceMap,
     risks,
     sourceLabel:
-      options?.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
+      options?.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Demo (ohne KI)'),
     mode: result.mode,
     isSnapshot: Boolean(options?.isSnapshot),
   };
@@ -478,6 +683,10 @@ export function adaptPipelineResultForUi(
 
 export async function checkBackendHealth(): Promise<{
   connected: boolean;
+  /** Gemini key configured on the server (otherwise analyses use the rule-based fallback). */
+  aiConfigured?: boolean;
+  /** An authenticated API session exists (public demo: false without the access code). */
+  sessionOk?: boolean;
   partners?: Record<string, boolean>;
   cases?: ServerTestCaseSummary[];
 }> {
@@ -485,8 +694,18 @@ export async function checkBackendHealth(): Promise<{
     const res = await fetch('/api/health');
     if (!res.ok) return { connected: false };
     const health = (await res.json()) as { ok?: boolean; partners?: Record<string, boolean> };
-    const cases = await fetchTestCasesViaServer().catch(() => []);
-    return { connected: Boolean(health.ok), partners: health.partners, cases };
+    let sessionOk = true;
+    const cases = await fetchTestCasesViaServer().catch(() => {
+      sessionOk = false;
+      return [];
+    });
+    return {
+      connected: Boolean(health.ok),
+      aiConfigured: health.partners?.gemini === true,
+      sessionOk,
+      partners: health.partners,
+      cases,
+    };
   } catch {
     return { connected: false };
   }
@@ -504,7 +723,9 @@ export async function loadPipelineCaseForUi(params: {
       note: params.note,
       useCache: true,
     });
-    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Live (Fallback)';
+    // Only a real Gemini run is "Live". Without a key (or when Gemini failed) the server answers
+    // with the rule-based fallback, which must be labelled as a demo, never as live AI.
+    const modeTag = result.mode === 'live-gemini' ? 'Live' : 'Demo (ohne KI)';
     return adaptPipelineResultForUi(result, {
       testCaseId: params.testCaseId,
       currentItems: params.currentItems,
@@ -517,7 +738,7 @@ export async function loadPipelineCaseForUi(params: {
       return adaptPipelineResultForUi(snapshot, {
         testCaseId: params.testCaseId,
         currentItems: params.currentItems,
-        sourceLabel: `Snapshot · ${code} (Offline)`,
+        sourceLabel: `${OFFLINE_SNAPSHOT_LABEL_PREFIX}${code} (Offline)`,
         isSnapshot: true,
       });
     }
@@ -557,14 +778,20 @@ export async function analyzeUploadedPayloadsForUi(params: {
     throw new Error(body.error || `HTTP ${res.status}`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
+  const honestSourceLabel =
+    result.mode === 'live-gemini'
+      ? (params.sourceLabel ?? 'Live · Gemini')
+      : params.sourceLabel && !params.sourceLabel.startsWith('Demo')
+        ? `Demo (ohne KI) · ${params.sourceLabel}`
+        : (params.sourceLabel ?? 'Demo (ohne KI)');
   return adaptPipelineResultForUi(result, {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
     localPhotoUrlsByPhotoId: params.localUrlsByPhotoId,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     videoFrameSeconds: params.videoFrameSeconds,
     currentItems: params.currentItems,
-    sourceLabel:
-      params.sourceLabel ?? (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
+    sourceLabel: honestSourceLabel,
     isSnapshot: false,
   });
 }
@@ -572,14 +799,23 @@ export async function analyzeUploadedPayloadsForUi(params: {
 export async function analyzeLocalCapturesForUi(params: {
   files: File[];
   localUrlsByFileName: Record<string, string>;
+  localUrlsByIndex?: readonly string[];
   transcriptNotes: InputTranscriptSegment[];
   visitId?: string;
   testCaseId?: string;
   currentItems?: BrainstormChecklistItem[];
 }): Promise<MappedUiPipelineState> {
-  const photos = await filesToInputPhotos(params.files);
+  const imageFiles = params.files.filter((f) => f.type.startsWith('image/'));
+  const photos = await filesToInputPhotos(imageFiles);
+  const localUrlsByPhotoId: Record<string, string> = {};
+  photos.forEach((photo, idx) => {
+    const byIndex = params.localUrlsByIndex?.[idx];
+    const url = byIndex ?? params.localUrlsByFileName[photo.fileName];
+    if (url) localUrlsByPhotoId[photo.id] = url;
+  });
   return analyzeUploadedPayloadsForUi({
     photos,
+    localUrlsByPhotoId,
     localUrlsByFileName: params.localUrlsByFileName,
     transcriptNotes: params.transcriptNotes,
     visitId: params.visitId,

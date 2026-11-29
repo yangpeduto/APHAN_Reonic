@@ -13,6 +13,7 @@ const gradium = await import('../../server/partners/gradium.ts');
 const security = await import('../../server/security.ts');
 const { ingestVideo } = await import('../../server/video-ingest.ts');
 const { createApiServer } = await import('../../server/index.ts');
+const { openTestSession } = await import('./test-auth.ts');
 const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
 
 type Deps = import('../../server/partners/gradium.ts').TranscriptionDeps;
@@ -545,9 +546,11 @@ test('HTTP: silent voice note returns empty text; missing ffmpeg gives a clean 5
   const { port } = server.address() as { port: number };
   const prevFfmpeg = process.env.FFMPEG_PATH;
   try {
+    const { cookie } = await openTestSession(server, port);
+
     const note = await fetch(`http://127.0.0.1:${port}/api/voice-note`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ audioBase64: silence(9).toString('base64'), mimeType: 'audio/wav' }),
     });
     assert.equal(note.status, 200);
@@ -557,7 +560,7 @@ test('HTTP: silent voice note returns empty text; missing ffmpeg gives a clean 5
 
     const analyze = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'v-http-empty',
         transcript: [{ id: 'note-1', speaker: 'voice_note', text: noteBody.text }],
@@ -572,7 +575,7 @@ test('HTTP: silent voice note returns empty text; missing ffmpeg gives a clean 5
 
     const wrongType = await fetch(`http://127.0.0.1:${port}/api/video-ingest`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ mimeType: 'video/x-msvideo', base64Data: 'AAAA' }),
     });
     assert.equal(wrongType.status, 400);
@@ -580,7 +583,7 @@ test('HTTP: silent voice note returns empty text; missing ffmpeg gives a clean 5
     process.env.FFMPEG_PATH = path.join(os.tmpdir(), 'no-such-dir', 'ffmpeg-missing');
     const noFfmpeg = await fetch(`http://127.0.0.1:${port}/api/video-ingest`, {
       method: 'POST',
-      headers: { 'Content-Type': 'video/mp4' },
+      headers: { 'Content-Type': 'video/mp4', Cookie: cookie },
       body: new Uint8Array(64),
     });
     assert.equal(noFfmpeg.status, 501);
@@ -775,10 +778,16 @@ test('HTTP: raw and base64 video upload both return stills', { skip }, async () 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
   try {
+    const { cookie } = await openTestSession(server, port);
+
     const video = fs.readFileSync(makeTestVideo(work, 'clip.mp4', 'anullsrc=r=44100:cl=mono', 4));
     const raw = await fetch(
       `http://127.0.0.1:${port}/api/video-ingest?id=clip-raw&fileName=clip.mp4&language=de`,
-      { method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: new Uint8Array(video) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'video/mp4', Cookie: cookie },
+        body: new Uint8Array(video),
+      },
     );
     assert.equal(raw.status, 200);
     const rawBody = (await raw.json()) as import('../../server/video-ingest.ts').VideoIngestResult;
@@ -788,7 +797,7 @@ test('HTTP: raw and base64 video upload both return stills', { skip }, async () 
 
     const json = await fetch(`http://127.0.0.1:${port}/api/video-ingest`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ mimeType: 'video/mp4', base64Data: video.toString('base64') }),
     });
     assert.equal(json.status, 200);
@@ -798,7 +807,7 @@ test('HTTP: raw and base64 video upload both return stills', { skip }, async () 
 
     const notAVideo = await fetch(`http://127.0.0.1:${port}/api/video-ingest`, {
       method: 'POST',
-      headers: { 'Content-Type': 'video/mp4' },
+      headers: { 'Content-Type': 'video/mp4', Cookie: cookie },
       body: '#EXTM3U\nfile:///etc/passwd\n',
     });
     assert.equal(notAVideo.status, 400);

@@ -13,7 +13,7 @@
 **Headline:** From messy basement visits to evidence-grounded Reonic checklists — zero guessing, zero surprise stops.
 
 - **One-line pitch:** APHAN turns unsorted site-visit photos, handheld walkthrough videos, and customer conversations into any completed Reonic checklist — flagging contradictions across photos and speech, quantifying technical blockers in euros, and closing missing-photo gaps before a second visit is needed.
-- **Visual:** Clean hero screenshot of the integrated Studio UI showing a filled Reonic checklist item next to a tight `box_2d` photo overlay and verbatim quote card. _(Insert final screenshot at Sunday code freeze.)_
+- **Visual:** Clean hero screenshots of the integrated Studio UI showing live conflict resolution (`docs/screenshots/tc04-conflict-side-by-side.png`) and tight `box_2d` evidence + Euro Risk Radar (`docs/screenshots/tc03-evidence-and-risk-radar.png`).
 - **Footer:** Big Berlin Hack 2026 · Reonic Track · Built with Gemini, Gradium, Tavily, Vonage, ClickHouse & Aikido.
 
 ---
@@ -22,12 +22,12 @@
 
 **Headline:** Demand isn't slowing the energy transition. Missed site-visit details and technician rework are.
 
-| Verified Fact (Primary Source, 2026)                                                                                                            | Why It Hurts Every Installer                                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| **65,301 unfilled positions** across **49,113** German electrical firms _(ZVEH, Jan. 2026)_                                                     | Every hour spent sorting photos or driving back to a basement is an hour lost on installs. |
-| **110 technician hours** per heat-pump retrofit vs. 36 h gas — **> 24 h** on coordination, driving & cleanup _(ZVSHK / Fraunhofer WESPE, 2026)_ | Over a fifth of project labor disappears into admin, alignment, and repeat trips.          |
-| **€2,966 median** meter-cabinet upgrade cost — **missing in 46% (73 of 160)** real heat-pump quotes _(Verbraucherzentrale RLP, 2026)_           | Overlooked 1960s screw-fuse panels turn quoted jobs into margin-killing change orders.     |
-| **Strict mounting/overcovering ban** on pre-1993 asbestos-cement roofs _(§ 11 Abs. 3 GefStoffV / TRGS 519)_                                     | Discovering corrugated Eternit on installation day triggers an immediate legal stop.       |
+| Verified Fact (Primary Source, 2026)                                                                                                                      | Why It Hurts Every Installer                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **65,301 unfilled positions** across **49,113** German electrical firms _(ZVEH, Jan. 2026)_                                                               | Every hour spent sorting photos or driving back to a basement is an hour lost on installs. |
+| **110 technician hours** per heat-pump retrofit vs. 36 h gas — **> 24 h** on coordination, driving & cleanup _(ZVSHK / Fraunhofer WESPE, 2026)_           | Over a fifth of project labor disappears into admin, alignment, and repeat trips.          |
+| **€2,966 median** meter-cabinet upgrade cost _(n = 34 itemized)_ — **missing in 46% (73 of 160)** real heat-pump quotes _(Verbraucherzentrale RLP, 2026)_ | Overlooked 1960s screw-fuse panels turn quoted jobs into margin-killing change orders.     |
+| **Strict mounting/overcovering ban** on pre-1993 asbestos-cement roofs _(§ 11 Abs. 3 GefStoffV / TRGS 519)_                                               | Discovering corrugated Eternit on installation day triggers an immediate legal stop.       |
 
 **Market gap:** Existing tools either store photos without checking the conversation (CompanyCam, SiteCapture) or transcribe voice notes without grounding answers in typed checklist schemas (HERO, ToolTime) — none catch cross-source contradictions across arbitrary Reonic templates.
 
@@ -81,14 +81,14 @@ Photos / Video Stills + Transcript + Any Reonic Schema
 
 **Headline:** Every partner solves a concrete installer job — zero bolt-ons.
 
-| Partner                      | Production Role in APHAN                                                                                                            |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Google DeepMind (Gemini)** | Parallel multimodal extraction (`gemini-3.8-flash`), fast live camera feedback (`/api/live-frame`), 46 synthetic test photos        |
-| **Gradium**                  | Parallel-chunk German STT (with silence gate) for voice notes & walkthrough videos + German TTS (`Anton`) basement warnings         |
-| **Tavily**                   | Parallel live norm & regulation citations (`VDE-AR-N 4100`, `TRGS 519`, `§ 14a EnWG`, `TA Lärm`) on Euro Risk Radar flags           |
-| **Vonage**                   | 1-click homeowner SMS follow-up with 6-digit single-use 2FA (`timingSafeEqual`, `SMS_REDIRECT_TO`) + JPEG sharpness check on upload |
-| **ClickHouse**               | Visit telemetry (`reonic_visit_runs`), benchmark history (`reonic_eval_runs`) & live SQL analytics (`/api/analytics/summary`)       |
-| **Aikido Security**          | Continuous SAST, secret & dependency hardening across the build _(insert post-public 0/0/0/0 report screenshot)_                    |
+| Partner                      | Production Role in APHAN                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Google DeepMind (Gemini)** | Parallel multimodal extraction (`gemini-3.8-flash`), fast live camera feedback (`/api/live-frame`), 46 synthetic test photos            |
+| **Gradium**                  | Parallel-chunk German STT (with silence gate) for voice notes & walkthrough videos + German TTS (`Anton`) basement warnings             |
+| **Tavily**                   | Parallel live norm & regulation citations (`VDE-AR-N 4100`, `TRGS 519`, `§ 14a EnWG`, `TA Lärm`) on Euro Risk Radar flags               |
+| **Vonage**                   | 1-click homeowner SMS follow-up with 6-digit single-use 2FA (`timingSafeEqual`, `SMS_REDIRECT_TO`) + JPEG sharpness check on upload     |
+| **ClickHouse**               | Visit telemetry (`reonic_visit_runs`), benchmark history (`reonic_eval_runs`) & live SQL analytics (`/api/analytics/summary`)           |
+| **Aikido Security**          | **Repo scan 0 / 0 / 0 / 0** (from 0/0/10/1 + 27 AI findings) — all fixed in code, none ignored _(insert post-public report screenshot)_ |
 
 ---
 
@@ -96,7 +96,7 @@ Photos / Video Stills + Transcript + Any Reonic Schema
 
 **Headline:** Ground Truth First: 9 synthetic visits, 46 photos, 171 scored fields — measured end-to-end.
 
-### Benchmark Results (`TC-01`–`TC-09`, Reonic `h360Offer` Schema, Measured 28.11.2026)
+### Benchmark Results (`TC-01`–`TC-09`, Reonic `h360Offer` Schema, Re-measured 29.11.2026)
 
 | Metric                                   | Deterministic (`eval:deterministic`) | Live Gemini (`--no-cache`, `gemini-3.8-flash`) |
 | ---------------------------------------- | ------------------------------------ | ---------------------------------------------- |
@@ -106,7 +106,7 @@ Photos / Video Stills + Transcript + Any Reonic Schema
 | **Hallucination on missing fields**      | **0.0%**                             | **0.0%**                                       |
 
 - **Coverage across edge cases:** Happy path (`TC-01`), pre-1993 asbestos + conservatory (`TC-02`), 1960s Diazed board + `3x 35A` HAK (`TC-03`), hot-water photo vs. speech conflict (`TC-04`), missing HAK + blurry photo (`TC-05`), 4-field `transcript-vs-transcript` contradictions (`TC-06`), 3-field `photo-vs-photo` contradictions (`TC-07`), solar-thermal + balcony PV `2.8.0` cross-field + narrow cellar `62×178 cm` (`TC-08`), dark cellar + sealed HAK + `"Not sure"` (`TC-09`).
-- **End-to-end tests:** **79/79** automated tests passing (with & without local Reonic data); 30 s handheld moving walkthrough video processed in **19.1 s** end-to-end.
+- **End-to-end tests:** **141 passing, 1 skipped** (Windows symlink test; passes in Linux CI) with & without local Reonic data; 30 s handheld moving walkthrough video processed in **19.1 s** end-to-end.
 
 ### Honest Limitations (By Design & Current Scope)
 
@@ -142,7 +142,7 @@ Assuming **200 site visits/year** (50 built systems at 25% close rate) and an in
 
 **Headline:** Built from scratch at Big Berlin Hack 2026 — hardened for real customer data.
 
-- **Security by design (`server/security.ts`):** Zero `VITE_*` secrets, strict server-side key isolation, per-route fixed-window rate limits, prototype-pollution-safe JSON parsing, magic-byte media validation, `execFile`-only `ffmpeg` (zero shell), `crypto.timingSafeEqual` 2FA, and `0` secrets across the entire Git history (`npm audit --omit=dev`: 0 vulnerabilities).
+- **Security by design (`server/security.ts`):** **Aikido repo scan 0/0/0/0 — every finding fixed in code, none ignored.** Launch-secret + `HttpOnly; SameSite=Strict` session auth on every `/api/*` route, per-session rate limits and SMS quotas, zero `VITE_*` secrets, strict server-side key isolation, prototype-pollution-safe JSON parsing, magic-byte media validation, `execFile`-only `ffmpeg` (zero shell), `crypto.timingSafeEqual` 2FA, and `0` secrets across the entire Git history (`npm audit --omit=dev`: 0 vulnerabilities).
 - **Privacy & Compliance:** `data/reonic-challenge/` is gitignored and CI-enforced; on-site audio defaults to pre-consented transcripts and solo advisor notes (§ 201 StGB).
 - **Production path inside Reonic:**
   1. Connect `POST /api/analyze` output directly to Reonic's checklist persistence API & mobile app.

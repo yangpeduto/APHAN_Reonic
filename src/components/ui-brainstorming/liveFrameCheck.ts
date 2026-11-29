@@ -273,12 +273,22 @@ export const TOUR_SCENES: TourScene[] = [
 
 export type LoadedTourScene = TourScene & { image: HTMLImageElement | null };
 
-function loadImage(url: string): Promise<HTMLImageElement> {
+async function loadImage(url: string): Promise<HTMLImageElement> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Testbild nicht ladbar: ${url}`);
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Testbild nicht ladbar: ${url}`));
-    img.src = url;
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`Testbild nicht ladbar: ${url}`));
+    };
+    img.src = objectUrl;
   });
 }
 

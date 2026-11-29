@@ -6,11 +6,9 @@ import {
 } from 'react-zoom-pan-pinch';
 import { Camera, ImageOff, ScanSearch } from 'lucide-react';
 import type { BoundingBox2D } from './brainstormingData';
-import {
-  computeTagScreenPosition,
-  shortenDetectionTag,
-} from './detectionTagPlacement';
+import { computeTagScreenPosition, shortenDetectionTag } from './detectionTagPlacement';
 import { localizePhotoObservation } from './visitCaseHelpers';
+import { isAccessCodeRequired } from '../../apiAccess';
 
 export type SceneKind = 'nameplate' | 'tank' | 'cabinet' | 'roof' | 'hak';
 
@@ -585,7 +583,9 @@ export function ZoomablePhotoStage({
     scheduleTagPlacement();
     const shell = shellRef.current;
     const ro =
-      shell && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleTagPlacement) : null;
+      shell && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(scheduleTagPlacement)
+        : null;
     if (shell) ro?.observe(shell);
     // The zoom animation runs for a moment after the last transform event.
     const settle = window.setTimeout(scheduleTagPlacement, 320);
@@ -616,18 +616,15 @@ export function ZoomablePhotoStage({
           </span>
           <strong>Originalfoto im Offline-Snapshot nicht geladen</strong>
           <p>
-            Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen
-            werden.
+            {isAccessCodeRequired()
+              ? 'Ohne Zugangscode lädt die Live-Demo keine Bilddateien. Bitte den Jury-Link öffnen.'
+              : 'Der API-Server ist nicht erreichbar, deshalb kann die Bilddatei nicht nachgeladen werden.'}
           </p>
           {localizedCaption && <span className="ap-stage-offline-file">{localizedCaption}</span>}
         </div>
         <div className="ap-stage-bar">
           <span className="ap-stage-caption">
-            {videoBadge
-              ? `${videoBadge} · Server offline`
-              : localizedCaption
-                ? `${localizedCaption} · Server offline`
-                : 'Originalfoto · Server offline'}
+            {`${videoBadge ?? localizedCaption ?? 'Originalfoto'} · ${isAccessCodeRequired() ? 'Zugangscode fehlt' : 'Server offline'}`}
           </span>
         </div>
       </div>
@@ -755,10 +752,19 @@ export function ZoomablePhotoStage({
             {(box2d || onRetake) && (
               <div
                 className="ap-stage-overlay-controls"
-                style={overlayInset ? { right: overlayInset.right, bottom: overlayInset.bottom } : undefined}
+                style={
+                  overlayInset
+                    ? { right: overlayInset.right, bottom: overlayInset.bottom }
+                    : undefined
+                }
               >
                 {onRetake && (
-                  <button type="button" aria-label="Foto neu aufnehmen" title="Neu aufnehmen" onClick={onRetake}>
+                  <button
+                    type="button"
+                    aria-label="Foto neu aufnehmen"
+                    title="Neu aufnehmen"
+                    onClick={onRetake}
+                  >
                     <Camera size={16} strokeWidth={2} />
                   </button>
                 )}

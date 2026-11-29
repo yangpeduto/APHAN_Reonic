@@ -6,6 +6,12 @@ export type Evidence = {
   excerpt?: string;
   timestamp?: string;
 };
+export type ConflictingProposal = {
+  value: string[];
+  status: Status;
+  evidenceIds: string[];
+  note: string;
+};
 export type Answer = {
   id: string;
   label: string;
@@ -14,6 +20,7 @@ export type Answer = {
   evidenceIds: string[];
   note: string;
   humanEdited: boolean;
+  conflictingProposal?: ConflictingProposal;
 };
 export type Media = {
   id: string;
@@ -116,9 +123,74 @@ export function addExamplePhoto(visit: Visit): Visit {
   };
 }
 
-// Integration boundary: re-analysis must not silently replace a human correction.
+function normalizeAnswerValues(values: readonly string[]): string {
+  return JSON.stringify(
+    values
+      .map((v) => v.trim().toLowerCase().replace(/[–—]/g, '-'))
+      .filter(Boolean)
+      .sort(),
+  );
+}
+
+// Integration boundary: re-analysis must never silently overwrite a human correction,
+// and any conflicting proposal (different normalized value or status === 'conflict') MUST
+// surface visibly regardless of whether new evidenceIds arrived.
 export function mergeProposals(current: Answer[], proposals: Answer[]): Answer[] {
-  return current.map((a) => (a.humanEdited ? a : (proposals.find((p) => p.id === a.id) ?? a)));
+  return current.map((a) => {
+    const proposal = proposals.find((p) => p.id === a.id);
+    if (!a.humanEdited) return proposal ?? a;
+    if (!proposal) return a;
+
+    const knownEvidence = new Set(a.evidenceIds);
+    const newEvidenceIds = Array.from(
+      new Set(proposal.evidenceIds.filter((id) => id && !knownEvidence.has(id))),
+    );
+
+    const proposalHasDifferentValue =
+      proposal.value.length > 0 &&
+      normalizeAnswerValues(proposal.value) !== normalizeAnswerValues(a.value);
+    const hasConflict = proposal.status === 'conflict' || proposalHasDifferentValue;
+
+    if (!hasConflict) {
+      return newEvidenceIds.length > 0
+        ? { ...a, evidenceIds: [...a.evidenceIds, ...newEvidenceIds] }
+        : a;
+    }
+
+    const proposalSummary =
+      proposal.value.length > 0
+        ? proposal.value.join(', ')
+        : proposal.note.trim() || 'Widersprüchlicher Befund';
+    const evidenceLabel =
+      newEvidenceIds.length > 0
+        ? newEvidenceIds.join(', ')
+        : proposal.evidenceIds.length > 0
+          ? proposal.evidenceIds.join(', ')
+          : 'Re-Analyse';
+    const conflictCore = `Vorschlag „${proposalSummary}“ weicht von menschlicher Korrektur ab — bitte erneut prüfen.`;
+    const conflictNotice = `Neuer Konflikt aus Re-Analyse (${evidenceLabel}): ${conflictCore}`;
+    const trimmedNote = a.note.trim();
+    const alreadyNoted = trimmedNote.includes(conflictNotice) || trimmedNote.includes(conflictCore);
+    const note = alreadyNoted
+      ? a.note
+      : trimmedNote
+        ? `${trimmedNote} | ${conflictNotice}`
+        : conflictNotice;
+
+    return {
+      ...a,
+      status: 'conflict',
+      evidenceIds: [...a.evidenceIds, ...newEvidenceIds],
+      note,
+      humanEdited: true,
+      conflictingProposal: {
+        value: [...proposal.value],
+        status: proposal.status,
+        evidenceIds: [...proposal.evidenceIds],
+        note: proposal.note,
+      },
+    };
+  });
 }
 
 export function exportVisit(visit: Visit) {

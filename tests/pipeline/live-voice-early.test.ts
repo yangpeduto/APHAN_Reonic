@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { openTestSession } from './test-auth.ts';
 import {
   extractDeterministicLiveTurn,
   processLiveVoiceTurn,
@@ -176,6 +177,8 @@ test('POST /api/voice-live-turn with stream:true answers as NDJSON: early line f
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as { port: number };
     try {
+      const { cookie } = await openTestSession(server, port);
+      const authHeaders = { 'Content-Type': 'application/json', Cookie: cookie };
       const body = {
         visitId: 'early-http-1',
         segmentText: ANSWER,
@@ -187,7 +190,7 @@ test('POST /api/voice-live-turn with stream:true answers as NDJSON: early line f
       const t0 = performance.now();
       const res = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify(body),
       });
       assert.equal(res.status, 200);
@@ -225,7 +228,7 @@ test('POST /api/voice-live-turn with stream:true answers as NDJSON: early line f
       // Without `stream` the endpoint keeps its one-shot JSON answer (offline batch, old clients).
       const plain = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ ...body, stream: undefined, visitId: 'early-http-2' }),
       });
       assert.match(plain.headers.get('content-type') ?? '', /application\/json/);
@@ -236,7 +239,7 @@ test('POST /api/voice-live-turn with stream:true answers as NDJSON: early line f
       // Silence never creates a segment, also not in the two-phase mode.
       const silent = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ ...body, segmentText: ' … ', visitId: 'early-http-3' }),
       });
       const silentText = (await silent.text()).trim().split('\n');

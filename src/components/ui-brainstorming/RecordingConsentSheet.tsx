@@ -12,6 +12,7 @@ import {
   buildSignedConsentRecord,
   formatConsentDateTime,
   type ConsentSignerDraft,
+  type RecordingConsent,
   type RecordingConsentMode,
   type SignedConsentRecord,
 } from './recordingConsent';
@@ -25,6 +26,30 @@ const MAX_SIGNERS = 4;
 
 export function formatActiveConsentMode(mode?: RecordingConsentMode): string {
   return mode === 'solo_notes' ? 'Eigene Notizen' : 'Mit Einwilligung';
+}
+
+export function RecordingConsentModeLine({
+  consent,
+  onChangeClick,
+}: {
+  consent?: RecordingConsent;
+  onChangeClick: () => void;
+}) {
+  if (!consent || consent.mode === 'conversation') return null;
+  const currentLabel = 'Nur eigene Notizen';
+
+  return (
+    <div className="ap-consent-mode-row">
+      <button
+        type="button"
+        className="ap-consent-mode-btn"
+        onClick={onChangeClick}
+        aria-label={`Aufnahme-Auswahl ändern (aktuell: ${currentLabel})`}
+      >
+        {currentLabel} · Auswahl ändern
+      </button>
+    </div>
+  );
 }
 
 /** Backdrop, focus trap and Escape for both consent sheets. Built on the finish sheet classes. */

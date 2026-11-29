@@ -6,10 +6,11 @@ Frontend und lokale Offline-Speicherung verwenden `src/domain.ts`. IDs bleiben �
 
 Kern-Endpunkte (vollständige Tabelle im [`README.md`](../README.md)):
 
-- `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily)
+- `GET /api/health` (öffentlich, rein global gedrosselt ohne `remoteAddress`), `GET /api/session` (Same-Origin-Bootstrap für das `HttpOnly; SameSite=Strict`-Session-Cookie; verlangt den serverseitigen Proxy-Nachweis `X-Aphan-Launch` per `crypto.timingSafeEqual`, sonst `401` — das 32-Byte-Launch-Secret wird per `APHAN_LAUNCH_SECRET` bzw. 0600-Datei unter `.cache/launch-secret/port-<PORT>.key` über den `safe-cache`-Layer geteilt, vom Vite-Dev-/Preview-Proxy ausschließlich an `/api/session` angehängt und nie an den Browser ausgeliefert; alle übrigen `/api/*`-Routen verlangen diese authentifizierte Sitzung)
+- `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily); registriert die aufgelöste `visitId` serverseitig für diese Sitzung (max. 5 neue `visitId`s pro Sitzung und Stunde)
 - `GET /api/schemas`, `GET /api/test-cases`, `GET /api/test-case-photo/:caseId/:file`
 - `POST /api/voice-note`, `POST /api/video-ingest`, `POST /api/voice-warning` (Gradium STT/TTS)
-- `POST /api/customer-request`, `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Vonage SMS + 2FA + Upload-Qualitätsprüfung)
+- `POST /api/customer-request` (erfordert Sitzung **und** eine in dieser Sitzung per `/api/analyze` registrierte `visitId`, sonst `400`; Pro-Visit-Kontingent intern auf `(sessionId, visitId)` geschlüsselt plus Kontingente pro gehashter Empfängernummer, pro Sitzung und global; SMS-Text nutzt ausschließlich serverseitige Schema-Labels statt Client-Freitext; bei aktivem Live-SMS kein stilles Downgrade auf den Demo-Code), `POST /api/customer-request/verify` (4-KB-Body-Limit, Rate-Limit pro Token-Hash + strikter rein globaler Bucket für ungültige Tokens ohne `remoteAddress`), `POST /api/customer-request/upload` (Homeowner-Link-Routen mit eigenem 128-Bit-Ticket-Token + 2FA-Prüfung ohne Berater-Session-Cookie; prüft Token/2FA-Status vor Bilddekodierung, Rate-Limit pro Token-Hash + rein globaler Bucket für ungültige Tokens, setzt Dateinamen serverseitig neutral auf `kunden-nachreichung-<itemId>.<ext>` und liefert immer `status: "needs_human"` mit Hinweis „vom Kunden nachgereicht – bitte prüfen“)
 - `POST /api/eval/run`, `GET /api/eval/history`, `GET /api/analytics/summary` (Eval-Suite + ClickHouse-Aggregation)
 
 Invariante Regeln:
@@ -18,7 +19,7 @@ Invariante Regeln:
 - `filled` erfordert sachliche Belege oder eine nachvollziehbare menschliche Korrektur. Eine Konfidenzzahl ersetzt keinen Beleg.
 - `missing` enthält keinen geratenen Wert.
 - `conflict` bewahrt beide Quellen und erklärt, was zu klären ist.
-- Änderungen durch Menschen werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt sie. Ein späterer Konflikt muss zusätzlich angezeigt werden, nicht verborgen bleiben.
+- Änderungen durch Menschen (`humanEdited: true`) werden bei erneuter Analyse nicht still überschrieben; `mergeProposals` schützt den menschlichen Wert dauerhaft. Weicht ein Vorschlag bei erneuter Analyse inhaltlich vom menschlichen Wert ab (normalisierter Wertvergleich) oder liefert `status: 'conflict'`, wird der Konflikt **unabhängig davon, ob neue `evidenceIds` vorliegen**, sichtbar gemacht (`status: 'conflict'`, strukturiertes `conflictingProposal`, Konflikt-Hinweis im `note`, alle Belege erhalten), konsistent über `mergeProposals`, `mergePipelineAnswersPreservingEdits`, `mapPipelineResultToStudioView` sowie den Studio-Pfad (`adaptPipelineResultForUi` / `mergeStudioItemsPreservingHumanEdits`).
 - Originalfoto und Video-Zeitstempel erhalten. Klassifikation nicht aus sprechenden Dateinamen ableiten.
 - Echte Signaturen werden ausschließlich durch Menschen vorgenommen.
 - API-Keys serverseitig. Keine `VITE_GEMINI_API_KEY`-Variable; Frontend-Builds sind öffentlich lesbar.
@@ -75,7 +76,7 @@ Regeln für die UI:
 Zwei Varianten, gleiche Antwort:
 
 - **Roh-Upload (empfohlen):** `Content-Type: video/mp4 | video/quicktime | video/webm`, Body = Videodatei, max. **96 MB**. Optional in der URL: `?id=…&fileName=…&language=de`. Im Browser: `ingestVideoViaServer(file)`.
-- **JSON:** `{ mimeType, base64Data, id?, fileName?, language? }`, max. ca. 32 MB Video.
+- **JSON (nur Kurzclips):** `{ mimeType, base64Data, id?, fileName?, language? }`, max. ca. 3 MB Video (4 MB Base64). Größere Videos über den Roh-Upload senden.
 
 Antwort (`VideoIngestResponse`):
 

@@ -3906,3 +3906,233 @@
   flex-shrink: 0;
   margin-top: 5px;
 }
+
+/* ---------- Explicit Pre-Upload Staging Card ("Analysieren" Gate) ---------- */
+.ap-pending-upload-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--ap-stone-elevated);
+  border: 1px solid var(--ap-stone-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-pending-upload-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ap-pending-upload-head strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ap-ink);
+  line-height: 1.25;
+}
+
+.ap-pending-upload-head span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ap-ink-soft);
+  line-height: 1.35;
+}
+
+.ap-pending-upload-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ap-pending-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 6px 3px 4px;
+  border-radius: 999px;
+  background: var(--ap-stone);
+  border: 1px solid var(--ap-stone-line);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ap-pending-chip.is-video {
+  padding-left: 9px;
+}
+
+.ap-pending-chip-preview,
+.ap-pending-chip-video-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--ap-ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ap-pending-chip-preview {
+  cursor: pointer;
+}
+
+.ap-pending-chip-preview img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ap-pending-chip-preview span,
+.ap-pending-chip-video-label span {
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-pending-chip-remove {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: color-mix(in srgb, var(--ap-ink) 8%, transparent);
+  color: var(--ap-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ap-pending-chip-remove:hover {
+  background: color-mix(in srgb, var(--ap-ink) 16%, transparent);
+}
+
+.ap-analyze-cta {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ap-cta);
+  color: var(--ap-cta-fg);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition:
+    opacity 150ms ease,
+    transform 180ms ease;
+}
+
+.ap-analyze-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ap-analyze-cta:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* ---------- Real phone (not the simulated "Handy" frame) ----------
+   Same query as REAL_PHONE_QUERY in AphanFieldStudio.tsx: no device simulation, compact demo
+   controls, the Demo-Tests menu stays on screen and the toast never covers action buttons. */
+@media (max-width: 600px), (pointer: coarse) and (max-height: 500px) {
+  .ap-design-toolbar {
+    gap: 6px 8px;
+    padding: 8px 12px;
+  }
+
+  .ap-device-switch {
+    display: none;
+  }
+
+  .ap-toolbar-brand {
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 8px;
+  }
+
+  .ap-toolbar-badge {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ap-toolbar-center,
+  .ap-toolbar-right {
+    gap: 6px;
+  }
+
+  .ap-segmented button,
+  .ap-toolbar-eval-btn,
+  .ap-demo-menu summary {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  /* Schwarz/Weiß as icons only; the label stays for screen readers. */
+  .ap-toolbar-right .ap-segmented button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Anchor the menu to the toolbar (sticky = containing block), not to the narrow summary. */
+  .ap-demo-menu {
+    position: static;
+  }
+
+  .ap-demo-menu-pop {
+    top: calc(100% + 6px);
+    left: 12px;
+    right: 12px;
+    min-width: 0;
+    max-height: calc(100dvh - 120px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .ap-demo-menu-pop > * {
+    flex-shrink: 0;
+  }
+
+  .ap-demo-menu-pop button {
+    min-height: 44px;
+  }
+
+  .ap-toast {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    left: 16px;
+    right: 16px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(100vw - 32px);
+    margin: 0 auto;
+    padding: 10px 14px;
+    border-radius: 14px;
+    line-height: 1.35;
+    pointer-events: none;
+  }
+}

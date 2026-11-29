@@ -158,6 +158,13 @@ export function DetailItemManualAndExample({
     <div className="ap-detail-assist">
       {exampleKey && !hideExamplePhoto && <ExamplePhotoGuide item={item} exampleKey={exampleKey} />}
 
+      {photoOnlyDeferred && !isEditing && (
+        <div className="ap-detail-manual-deferred-note">
+          <strong>Vor Ort nicht möglich · Vermerk geschützt</strong>
+          <span>Bleibt für die Fachprüfung offen (ohne Foto kein Haken).</span>
+        </div>
+      )}
+
       {(showPhotoOnlyAction || showManualAnswerAction) &&
         (isEditing ? (
           <form

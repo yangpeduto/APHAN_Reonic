@@ -220,7 +220,13 @@ function deterministicTriage(
       );
     }
 
+    const hasImageBytes = Boolean(p.base64Data && p.base64Data.trim().length > 0);
+    if (!hasImageBytes && !issues.includes('obstructed')) {
+      issues.push('obstructed');
+    }
+
     const hasBlockingQualityIssue =
+      !hasImageBytes ||
       issues.includes('blurry') ||
       issues.includes('too_dark') ||
       issues.includes('obstructed') ||
@@ -229,10 +235,12 @@ function deterministicTriage(
     return {
       photoId: p.id,
       fileName: p.fileName,
-      assignedSlotItemIds,
+      assignedSlotItemIds: hasImageBytes ? assignedSlotItemIds : [],
       qualityPassed: !hasBlockingQualityIssue,
       qualityIssues: issues,
-      summary: p.visualCaptionHint ?? `Aufnahme ${p.fileName}`,
+      summary: !hasImageBytes
+        ? `Metadaten-Foto ohne Bilddaten (${p.fileName}) — kein geprüfter Bildbeleg.`
+        : (p.visualCaptionHint ?? `Aufnahme ${p.fileName}`),
     };
   });
 }
@@ -1348,6 +1356,88 @@ export async function runSiteVisitPipeline(params: {
       summary: 'Nur Metadaten ohne Bilddaten — im Live-Modus nicht als Sichtbeleg zulässig.',
     }));
 
+  const VALID_TRIAGE_ISSUES = new Set<PhotoTriageItem['qualityIssues'][number]>([
+    'blurry',
+    'too_dark',
+    'closed_cover',
+    'obstructed',
+  ]);
+
+  // Fail-closed sanitization applied to ALL Vision hook triage results (combined or split hooks):
+  // enforces local quality warnings (blur, dark, glare, status='warn', reported issues),
+  // strict boolean qualityPassed === true, valid qualityIssues array, and rejected rows for omitted photos.
+  const sanitizeHookPhotoTriage = (
+    rawTriage: PhotoTriageItem[],
+    photosWithBytes: InputPhoto[],
+  ): PhotoTriageItem[] => {
+    const validRaw = Array.isArray(rawTriage) ? rawTriage : [];
+    return photosWithBytes.map((p) => {
+      const tr = validRaw.find((row) => row && typeof row === 'object' && row.photoId === p.id);
+      const reportedIssues = (p.quality?.issues ?? []).map((x) => x.toLowerCase());
+      const localBlur = Boolean(
+        (p.quality && p.quality.sharpness < 35) || reportedIssues.includes('blurry'),
+      );
+      const localDark = Boolean(
+        (p.quality && p.quality.brightness < 45) || reportedIssues.includes('too_dark'),
+      );
+      const localObstructed = Boolean(
+        (p.quality?.glareRatio !== undefined && p.quality.glareRatio > 0.18) ||
+        reportedIssues.some((i) => i === 'glare' || i === 'low_resolution' || i === 'obstructed'),
+      );
+      const localWarn = Boolean(
+        p.quality?.status === 'warn' || reportedIssues.length > 0 || localObstructed,
+      );
+
+      const rawIssues = tr?.qualityIssues;
+      const hasValidIssues =
+        Array.isArray(rawIssues) &&
+        rawIssues.every((x) => typeof x === 'string' && VALID_TRIAGE_ISSUES.has(x));
+      const issues = new Set<PhotoTriageItem['qualityIssues'][number]>();
+      if (Array.isArray(rawIssues)) {
+        for (const x of rawIssues) {
+          if (typeof x === 'string' && VALID_TRIAGE_ISSUES.has(x)) {
+            issues.add(x);
+          }
+        }
+      }
+      if (localBlur) issues.add('blurry');
+      if (localDark) issues.add('too_dark');
+      if (localWarn && !issues.has('blurry') && !issues.has('too_dark')) {
+        issues.add('obstructed');
+      }
+
+      const qualityPassed =
+        Boolean(tr) &&
+        tr?.qualityPassed === true &&
+        hasValidIssues &&
+        !localBlur &&
+        !localDark &&
+        !localWarn &&
+        !issues.has('blurry') &&
+        !issues.has('too_dark');
+
+      const assignedSlotItemIds = Array.isArray(tr?.assignedSlotItemIds)
+        ? tr.assignedSlotItemIds.filter((s): s is string => typeof s === 'string')
+        : [];
+
+      return {
+        photoId: p.id,
+        fileName: tr?.fileName || p.fileName,
+        assignedSlotItemIds,
+        qualityPassed,
+        qualityIssues: Array.from(issues),
+        summary:
+          tr?.summary ||
+          (tr
+            ? `Aufnahme ${p.fileName}`
+            : `Keine Triage-Bewertung für ${p.fileName} (fail-closed).`),
+        ...(qualityPassed && tr?.focusBox2d ? { focusBox2d: tr.focusBox2d } : {}),
+        ...(qualityPassed && tr?.slotBoxes ? { slotBoxes: tr.slotBoxes } : {}),
+        ...(qualityPassed && tr?.slotSummaries ? { slotSummaries: tr.slotSummaries } : {}),
+      };
+    });
+  };
+
   // --- PARALLEL EXECUTION OF VISION (STEP 1 + STEP 2) AND TRANSCRIPT (STEP 3) ---
   const tTranscriptStart = Date.now();
   const transcriptPromise =
@@ -1387,14 +1477,14 @@ export async function runSiteVisitPipeline(params: {
     const [visionOut, trOut] = await Promise.all([visionPromise, transcriptPromise]);
     transcriptOut = trOut;
     photoTriage = [
-      ...visionOut.triage.filter((tr) => livePhotoIds.has(tr.photoId)),
+      ...sanitizeHookPhotoTriage(visionOut.triage, livePhotos),
       ...metadataOnlyRejectedTriage(),
     ];
     const passedPhotoIds = new Set(
       photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
     );
-    // Deterministically drop non-unreadable value guesses from blurry/dark/metadata-only photos!
-    photoFacts = visionOut.facts.filter(
+    // Deterministically drop non-unreadable value guesses from blurry/dark/warned/metadata-only photos!
+    photoFacts = (Array.isArray(visionOut.facts) ? visionOut.facts : []).filter(
       (f) =>
         livePhotoIds.has(f.photoId) &&
         (passedPhotoIds.has(f.photoId) ||
@@ -1456,7 +1546,7 @@ export async function runSiteVisitPipeline(params: {
     ]);
     transcriptOut = trOut;
     photoTriage = [
-      ...triageOut.triage.filter((tr) => livePhotoIds.has(tr.photoId)),
+      ...sanitizeHookPhotoTriage(triageOut.triage, livePhotos),
       ...metadataOnlyRejectedTriage(),
     ];
     const passedPhotoIds = new Set(
@@ -1515,8 +1605,9 @@ export async function runSiteVisitPipeline(params: {
     );
     photoFacts = deterministicPhotoFacts(params.photos, photoTriage, allItems).filter(
       (f) =>
-        passedPhotoIds.has(f.photoId) ||
-        (Boolean(f.closedOrUnreadable) && f.proposedValues.length === 0),
+        livePhotoIds.has(f.photoId) &&
+        (passedPhotoIds.has(f.photoId) ||
+          (Boolean(f.closedOrUnreadable) && f.proposedValues.length === 0)),
     );
     const detMs = Date.now() - tDet;
     steps.push({
@@ -1598,7 +1689,7 @@ export async function runSiteVisitPipeline(params: {
   const registerTranscriptEvidence = (tf: TranscriptFactObservation): string | null => {
     if (!tf.verbatimVerified) return null;
     const seg = segById.get(tf.segmentId);
-    if (!seg) return null;
+    if (!seg || seg.source === 'client') return null;
     const evId = `ev-tr-${tf.segmentId}-${tf.itemId}`;
     if (!evidenceMap.has(evId)) {
       const ev: GroundedEvidence = {
@@ -1610,7 +1701,7 @@ export async function runSiteVisitPipeline(params: {
         timestamp: seg.timestamp,
         excerpt: tf.verbatimQuote,
         verbatimVerified: true,
-        source: seg.source ?? 'client',
+        ...(seg.source ? { source: seg.source } : {}),
       };
       evidenceMap.set(evId, ev);
       evidenceList.push(ev);
@@ -1690,7 +1781,9 @@ export async function runSiteVisitPipeline(params: {
   const isPartFilled = (itemId: string, partId: string): boolean => {
     const expanded = resultByItemId.get(`${itemId}::${partId}`);
     if (expanded) {
-      return !expanded.hiddenByCondition && expanded.value.length > 0;
+      return (
+        !expanded.hiddenByCondition && expanded.status === 'filled' && expanded.value.length > 0
+      );
     }
     const base = resultByItemId.get(itemId);
     if (!base || base.hiddenByCondition) return false;
@@ -1709,24 +1802,43 @@ export async function runSiteVisitPipeline(params: {
 
   const buildImagePartValues = (
     item: ChecklistItemSchema,
-    files: string[],
+    triagePhotos: PhotoTriageItem[],
   ): Record<string, string[]> | undefined => {
     if (!item.optionParts || item.optionParts.length === 0) return undefined;
     const out: Record<string, string[]> = {};
     if (item.optionParts.length === 1) {
-      out[item.optionParts[0].id] = [...files];
+      out[item.optionParts[0].id] = triagePhotos.map((gp) => gp.fileName);
       return out;
     }
     for (const part of item.optionParts) {
       out[part.id] = [];
     }
-    for (const f of files) {
-      const lower = f.toLowerCase();
-      const nameplatePart = item.optionParts.find((p) => /nameplate|typenschild/i.test(p.text));
+    const nameplatePart = item.optionParts.find((p) => /nameplate|typenschild/i.test(p.text));
+    const notToCoverPart = item.optionParts.find((p) => /not to cover|nicht.*beleg/i.test(p.text));
+    for (const gp of triagePhotos) {
+      const explicitParts = item.optionParts.filter(
+        (part) =>
+          gp.assignedSlotItemIds.includes(part.id) ||
+          gp.assignedSlotItemIds.includes(`${item.id}::${part.id}`),
+      );
+      if (explicitParts.length > 0) {
+        for (const ep of explicitParts) {
+          if (!out[ep.id].includes(gp.fileName)) {
+            out[ep.id].push(gp.fileName);
+          }
+        }
+        continue;
+      }
+      const lower = `${gp.fileName} ${gp.summary}`.toLowerCase();
       if (nameplatePart && /nameplate|typenschild/.test(lower)) {
-        out[nameplatePart.id].push(f);
+        out[nameplatePart.id].push(gp.fileName);
+      } else if (
+        notToCoverPart &&
+        /not_to_cover|not to cover|nicht_beleg|nicht zu beleg|unbelegt/.test(lower)
+      ) {
+        out[notToCoverPart.id].push(gp.fileName);
       } else {
-        out[item.optionParts[0].id].push(f);
+        out[item.optionParts[0].id].push(gp.fileName);
       }
     }
     return out;
@@ -1746,6 +1858,7 @@ export async function runSiteVisitPipeline(params: {
             partId: item.partId,
             label: item.label,
             type: item.type,
+            required: item.required,
             value: [],
             status: 'filled',
             confidence: 1,
@@ -1786,7 +1899,14 @@ export async function runSiteVisitPipeline(params: {
                 (item.partId !== undefined && tr.assignedSlotItemIds.includes(item.partId))
               : tr.assignedSlotItemIds.includes(item.id) ||
                 (item.parentItemId !== undefined &&
-                  tr.assignedSlotItemIds.includes(item.parentItemId)),
+                  tr.assignedSlotItemIds.includes(item.parentItemId)) ||
+                Boolean(
+                  item.optionParts?.some(
+                    (part) =>
+                      tr.assignedSlotItemIds.includes(part.id) ||
+                      tr.assignedSlotItemIds.includes(`${item.id}::${part.id}`),
+                  ),
+                ),
           );
           const goodPhotos = matchingTriage.filter((tr) => tr.qualityPassed);
           const badPhotos = matchingTriage.filter((tr) => !tr.qualityPassed);
@@ -1794,7 +1914,7 @@ export async function runSiteVisitPipeline(params: {
           let draft: PipelineItemResult;
           if (goodPhotos.length > 0) {
             const files = goodPhotos.map((gp) => gp.fileName);
-            const partValues = buildImagePartValues(item, files);
+            const partValues = buildImagePartValues(item, goodPhotos);
             const missingRequiredParts = (item.optionParts ?? []).filter(
               (part) => part.required && (partValues?.[part.id]?.length ?? 0) === 0,
             );
@@ -1811,23 +1931,24 @@ export async function runSiteVisitPipeline(params: {
                 observation: slotValue(gp.slotSummaries, item) ?? gp.summary,
               }),
             );
-            const missingNote =
-              missingRequiredParts.length > 0
-                ? ` Hinweis: Teil-Slot(s) ohne eigene Aufnahme (${missingRequiredParts.map((p) => p.text).join(', ')}).`
-                : '';
+            const hasMissingRequiredParts = missingRequiredParts.length > 0;
+            const missingLabels = missingRequiredParts.map((p) => p.text).join(', ');
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
               partId: item.partId,
               label: item.label,
               type: 'Image',
+              required: item.required,
               value: files,
               partValues,
-              status: 'filled',
-              confidence: 0.95,
+              status: hasMissingRequiredParts ? 'needs_human' : 'filled',
+              confidence: hasMissingRequiredParts ? 0.5 : 0.95,
               evidence: [],
               evidenceIds: evIds,
-              note: `${goodPhotos.length} geprüfte Aufnahme(n) zugeordnet.${missingNote}`,
+              note: hasMissingRequiredParts
+                ? `${goodPhotos.length} geprüfte Aufnahme(n) zugeordnet, aber Pflicht-Teilslot(s) fehlen noch (${missingLabels}) — bitte ergänzen.`
+                : `${goodPhotos.length} geprüfte Aufnahme(n) zugeordnet.`,
               humanEdited: false,
             };
           } else if (badPhotos.length > 0) {
@@ -1847,8 +1968,9 @@ export async function runSiteVisitPipeline(params: {
               partId: item.partId,
               label: item.label,
               type: 'Image',
+              required: item.required,
               value: files,
-              partValues: buildImagePartValues(item, files),
+              partValues: buildImagePartValues(item, []),
               status: 'needs_human',
               confidence: 0,
               evidence: [],
@@ -1863,6 +1985,7 @@ export async function runSiteVisitPipeline(params: {
               partId: item.partId,
               label: item.label,
               type: 'Image',
+              required: item.required,
               value: [],
               partValues: buildImagePartValues(item, []),
               status: 'missing',
@@ -1873,11 +1996,7 @@ export async function runSiteVisitPipeline(params: {
               humanEdited: false,
             };
           }
-          const guarded = enforceItemGuardrails(
-            item,
-            { ...draft, required: item.required },
-            evidenceMap,
-          );
+          const guarded = enforceItemGuardrails(item, draft, evidenceMap);
           finalItems.push(guarded);
           resultByItemId.set(item.id, guarded);
           continue;
@@ -1891,21 +2010,24 @@ export async function runSiteVisitPipeline(params: {
             itemLabelLower.includes('fotoqualität')) &&
           failedTriagePhotos.length > 0
         ) {
-          const evIds = failedTriagePhotos.map((bp) =>
-            registerPhotoEvidence({
-              itemId: item.id,
-              photoId: bp.photoId,
-              proposedValues: [],
-              confidence: 0,
-              observation: formatQualityIssueObservation(bp.qualityIssues),
-            }),
-          );
+          const evIds = failedTriagePhotos
+            .filter((bp) => livePhotoIds.has(bp.photoId))
+            .map((bp) =>
+              registerPhotoEvidence({
+                itemId: item.id,
+                photoId: bp.photoId,
+                proposedValues: [],
+                confidence: 0,
+                observation: formatQualityIssueObservation(bp.qualityIssues),
+              }),
+            );
           const guarded = enforceItemGuardrails(
             item,
             {
               id: item.id,
               label: item.label,
               type: item.type,
+              required: item.required,
               value: [],
               status: 'needs_human',
               confidence: 0,
@@ -2250,6 +2372,7 @@ export async function runSiteVisitPipeline(params: {
   const t5 = Date.now();
   const { risks, totalRiskMinEur, totalRiskMaxEur } = await buildEuroRiskRadar({
     items: finalItems,
+    schema,
     photoFacts,
     photoTriage,
     transcript: params.transcript,

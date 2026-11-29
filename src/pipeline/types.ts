@@ -1,4 +1,4 @@
-import type { Answer, Evidence, Status } from '../domain.ts';
+import { mergeProposals, type Answer, type Evidence, type Status } from '../domain.ts';
 import type { ConditionalAction } from './reonic-checklist.types.ts';
 
 export type ReonicItemType = 'Title' | 'Radio' | 'Checkbox' | 'Freetext' | 'Image' | 'Signature';
@@ -429,8 +429,10 @@ export function toDomainAnswers(
 
 /**
  * Merges fresh pipeline items with existing answers while guaranteeing that EVERY
- * `humanEdited: true` answer survives re-analysis unchanged — even if a `conditionalAction`
- * hides or omits the item on re-analysis.
+ * `humanEdited: true` answer survives re-analysis without silent overwrites — even if a
+ * `conditionalAction` hides or omits the item — while surfacing any conflicting proposal
+ * (different normalized value or `status === 'conflict'`) via `mergeProposals`, regardless
+ * of whether new `evidenceIds` arrived.
  */
 export function mergePipelineAnswersPreservingEdits(
   currentAnswers: readonly Answer[],
@@ -447,13 +449,14 @@ export function mergePipelineAnswersPreservingEdits(
       note: i.note,
       humanEdited: i.humanEdited,
     }));
-  const existingById = new Map(currentAnswers.map((a) => [a.id, a]));
+  const mergedExisting = mergeProposals([...currentAnswers], proposedVisible);
+  const mergedById = new Map(mergedExisting.map((a) => [a.id, a]));
   const merged = proposedVisible.map((p) => {
-    const existing = existingById.get(p.id);
+    const existing = mergedById.get(p.id);
     return existing?.humanEdited ? existing : p;
   });
   const presentIds = new Set(merged.map((a) => a.id));
-  for (const existing of currentAnswers) {
+  for (const existing of mergedExisting) {
     if (existing.humanEdited && !presentIds.has(existing.id)) {
       merged.push(existing);
       presentIds.add(existing.id);

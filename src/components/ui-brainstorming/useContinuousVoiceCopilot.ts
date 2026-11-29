@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isAccessCodeRequired } from '../../apiAccess.ts';
 import type { Status } from '../../domain.ts';
 import type { ResolvedSpeakerLabel, VoiceRecordingMode } from './voiceSpeakerSplit.ts';
 import {
@@ -1297,6 +1298,10 @@ export function useContinuousVoiceCopilot(params: {
             retryDelayMsRef.current = INITIAL_RECONNECT_RETRY_MS;
           } catch (err) {
             if (abortCtrl.signal.aborted || paramsRef.current.isOffline) {
+              break;
+            }
+            if (err instanceof HttpTurnError && err.status === 401 && isAccessCodeRequired()) {
+              setVisitBadge(drainVisitId, 'Zugangscode fehlt · bitte Jury-Link öffnen');
               break;
             }
             // Drop malformed 400/422 chunks so a single bad payload can never poison-pill the queue

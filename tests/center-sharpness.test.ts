@@ -8,7 +8,8 @@ import {
 
 function picture(width: number, height: number, pixel: (x: number, y: number) => number) {
   const luma = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) luma[y * width + x] = pixel(x, y);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) luma[y * width + x] = pixel(x, y);
   return luma;
 }
 

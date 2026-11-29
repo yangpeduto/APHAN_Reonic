@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Film,
   FlaskConical,
   Monitor,
   Moon,
@@ -13,6 +14,7 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   Smartphone,
+  Sparkles,
   Sun,
   Tablet,
   Wifi,
@@ -77,6 +79,7 @@ import {
   filesToInputPhotos,
   ingestVideoViaServer,
   runEvalViaServer,
+  validatePhotoBatchLimits,
   verifyCustomer2FAViaServer,
 } from '../../pipeline/client';
 import type { EvalBenchmarkReport, InputPhoto, InputTranscriptSegment } from '../../pipeline/types';
@@ -136,16 +139,25 @@ import {
   buildInitialDemoItems,
   checkBackendHealth,
   loadPipelineCaseForUi,
+  mergeStudioItemsPreservingHumanEdits,
 } from './studioPipelineBridge';
 import {
   DEMO_SOURCE_LABEL,
   createLatestRequestGate,
   isDemoSourceLabel,
   mergeSyncedChecklist,
-  pickPhotosWithinBudget,
   sourceLabelAfterSync,
 } from './checklistSyncMerge';
+import {
+  canStartExplicitMediaAnalysis,
+  collectCapturesReadyForUpload,
+  partitionSelectedMediaFiles,
+  removePendingItemById,
+  type PendingVideoItem,
+} from './mediaUploadGuard';
 import { useVisitPersistence } from './useVisitPersistence';
+import { isUntouchedOfflineSnapshot } from './visitStateStore';
+import { ACCESS_CODE_REQUIRED_MESSAGE, isAccessCodeRequired } from '../../apiAccess';
 import { deleteVisitRecording } from './visitRecordingStore';
 import {
   MANUAL_KEPT_PHOTO_SUBTITLE,
@@ -206,6 +218,22 @@ import './designA.misc.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 
+/** Narrow screen, or a touch device held sideways (landscape phone). Mirrors the CSS. */
+const REAL_PHONE_QUERY = '(max-width: 600px), (pointer: coarse) and (max-height: 500px)';
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false);
+  useEffect(() => {
+    const mql = window.matchMedia?.(query);
+    if (!mql) return;
+    const onChange = () => setMatches(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
 type LocalCaptureItem = {
   id: string;
   name: string;
@@ -229,6 +257,8 @@ type PerAppointmentVisitState = {
   risks: BrainstormRisk[];
   voiceNotes: InputTranscriptSegment[];
   localCaptures: LocalCaptureItem[];
+  pendingVideos?: PendingVideoItem[];
+  pendingUploadCaptureIds?: string[];
   autoDetectedScopes: VisitScopeTag[];
   dataSourceLabel: string;
   selectedItemId?: string;
@@ -272,7 +302,10 @@ export function AphanFieldStudio({
   variant: StudioThemeVariant;
   onSwitchVariant: (next: StudioThemeVariant | 'classic') => void;
 }) {
-  const [deviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
+  const [chosenDeviceView, setDeviceView] = useState<DeviceView>(detectDeviceView);
+  // On a real phone the Handy/Tablet/PC simulation makes no sense: always the phone layout.
+  const isRealPhone = useMediaQuery(REAL_PHONE_QUERY);
+  const deviceView: DeviceView = isRealPhone ? 'handy' : chosenDeviceView;
   const deviceLayout = useDeviceLayout(deviceView);
   const [screenView, setScreenView] = useState<'appointments' | 'visit'>('appointments');
   const [selectedDayId, setSelectedDayId] = useState<string>(DEFAULT_DAY_ID);
@@ -328,6 +361,8 @@ export function AphanFieldStudio({
   const [caseLoadError, setCaseLoadError] = useState<string | null>(null);
   const [visitStateVersion, setVisitStateVersion] = useState<number>(0);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  // Honest home badge: "Pipeline bereit" only when the server has a Gemini key.
+  const [backendReadiness, setBackendReadiness] = useState<'ready' | 'no-ai'>('ready');
   const [pipelineBusy, setPipelineBusy] = useState<boolean>(false);
 
   const [activeZone, setActiveZone] = useState<ZoneId | 'all'>('all');
@@ -382,12 +417,11 @@ export function AphanFieldStudio({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraSlotId, setCameraSlotId] = useState<string | undefined>(undefined);
   const [cameraTour, setCameraTour] = useState(false);
-  const cameraOpenRef = useRef(false);
-  cameraOpenRef.current = cameraOpen;
-  const pipelineSyncPendingRef = useRef(false);
   const [liveEval, setLiveEval] = useState<EvalBenchmarkReport | null>(null);
   const [evalRunning, setEvalRunning] = useState(false);
   const [localCaptures, setLocalCaptures] = useState<LocalCaptureItem[]>([]);
+  const [pendingUploadCaptureIds, setPendingUploadCaptureIds] = useState<string[]>([]);
+  const [pendingVideos, setPendingVideos] = useState<PendingVideoItem[]>([]);
   const [ingestedVideoPhotos, setIngestedVideoPhotos] = useState<InputPhoto[]>([]);
   const [ingestedVideoUrls, setIngestedVideoUrls] = useState<Record<string, string>>({});
   const [ingestedVideoFrameSeconds, setIngestedVideoFrameSeconds] = useState<
@@ -397,8 +431,6 @@ export function AphanFieldStudio({
   const [demoPhotoPickerOpen, setDemoPhotoPickerOpen] = useState(false);
   const [testCameraPickerOpen, setTestCameraPickerOpen] = useState(false);
   const [demoPhotoSlotId, setDemoPhotoSlotId] = useState<string | undefined>(undefined);
-  // Videos waiting for the server, each tied to the visit it was recorded in.
-  const pendingOfflineVideosRef = useRef<{ file: File; appointmentId: string }[]>([]);
   const localCapturesRef = useRef<LocalCaptureItem[]>(localCaptures);
   localCapturesRef.current = localCaptures;
   const ingestedVideoPhotosRef = useRef<InputPhoto[]>(ingestedVideoPhotos);
@@ -407,15 +439,7 @@ export function AphanFieldStudio({
   ingestedVideoUrlsRef.current = ingestedVideoUrls;
   const ingestedVideoFrameSecondsRef = useRef<Record<string, number>>(ingestedVideoFrameSeconds);
   ingestedVideoFrameSecondsRef.current = ingestedVideoFrameSeconds;
-  // Photo sync and video import share one `/api/analyze` lane: one request at a time, a request
-  // asked for meanwhile runs right after, and only the newest answer may change the checklist.
   const analyzeGateRef = useRef(createLatestRequestGate());
-  const analyzeInFlightRef = useRef(false);
-  const analyzeQueuedRef = useRef<{
-    sourceLabel?: string;
-    focusFirstVideoMatch?: boolean;
-    fallbackTargetSlotId?: string;
-  } | null>(null);
   // Test case loaded into an appointment from the demo tests (replaces the appointment's own case).
   const [testCaseOverrides, setTestCaseOverrides] = useState<Record<string, string>>({});
   const activeCaseIdRef = useRef<string | undefined>(undefined);
@@ -454,7 +478,9 @@ export function AphanFieldStudio({
 
   useEffect(() => {
     void checkBackendHealth().then((info) => {
-      setBackendConnected(info.connected);
+      // /api/health answers without a session; a missing access code still means no live API.
+      setBackendConnected(info.connected && !isAccessCodeRequired());
+      setBackendReadiness(info.aiConfigured === false ? 'no-ai' : 'ready');
     });
   }, []);
 
@@ -1155,6 +1181,16 @@ export function AphanFieldStudio({
         }
       }
 
+      if (autoTickedItemIds.size > 0) {
+        setPendingAnswers((prev) =>
+          prev.filter((x) => !(x.visitId === targetVisitId && autoTickedItemIds.has(x.itemId))),
+        );
+        if (askAgainItemIdRef.current && autoTickedItemIds.has(askAgainItemIdRef.current)) {
+          askAgainItemIdRef.current = null;
+          setAskAgainItemId(null);
+        }
+      }
+
       if (proposalPatches.length > 0) {
         setPendingAnswers((prev) => {
           const fresh: PendingAnswer[] = proposalPatches.map((p) => ({
@@ -1526,22 +1562,38 @@ export function AphanFieldStudio({
       setScreenView(restored.screenView);
       setSelectedDayId(restored.selectedDayId);
       setActiveAppointment(restored.activeAppointment);
+      voiceNotesRef.current = restored.voiceNotes;
+      localCapturesRef.current = restored.localCaptures;
       setItems(restored.items);
       setEvidenceMap(restored.evidenceMap);
       setRisks(restored.risks);
       setVoiceNotes(restored.voiceNotes);
       setLocalCaptures(restored.localCaptures);
       setPendingAnswers(restored.pendingAnswers);
+      pendingAnswersRef.current = restored.pendingAnswers;
       setAskAgainItemId(restored.askAgainItemId);
       setAutoDetectedScopes(restored.autoDetectedScopes);
       setDataSourceLabel(restored.dataSourceLabel);
+      dataSourceLabelRef.current = restored.dataSourceLabel;
       setCompletedAppointmentIds(restored.completedAppointmentIds);
       setSelectedItemId(restored.selectedItemId);
       setActiveEvidenceId(restored.activeEvidenceId);
       const restoredConsents = sanitizeRecordingConsents(restored.recordingConsents);
       recordingConsentsRef.current = restoredConsents;
       setRecordingConsents(restoredConsents);
-      setTestCaseOverrides(sanitizeTestCaseOverrides(restored.testCaseOverrides));
+      const restoredOverrides = sanitizeTestCaseOverrides(restored.testCaseOverrides);
+      setTestCaseOverrides(restoredOverrides);
+      // An open visit that only shows the offline snapshot (e.g. first opened without access
+      // code) is analysed live again; a visit with human work is never replaced.
+      const effectiveCaseId =
+        restoredOverrides[restored.activeAppointment.id] ?? restored.activeAppointment.caseId;
+      if (
+        restored.screenView === 'visit' &&
+        effectiveCaseId &&
+        isUntouchedOfflineSnapshot(restored)
+      ) {
+        void loadCaseForAppointment({ ...restored.activeAppointment, caseId: effectiveCaseId });
+      }
     },
     onStorageError: notify,
   });
@@ -2094,93 +2146,241 @@ export function AphanFieldStudio({
     setCameraOpen(true);
   }
 
-  // Camera closed: analyse everything that was captured while it was open, in one go.
-  useEffect(() => {
-    if (cameraOpen || !pipelineSyncPendingRef.current) return;
-    pipelineSyncPendingRef.current = false;
-    void runAutoPipelineSync();
-  }, [cameraOpen]);
+  const pendingUploadIdSet = useMemo(
+    () => new Set(pendingUploadCaptureIds),
+    [pendingUploadCaptureIds],
+  );
+  const pendingGoodCaptures = useMemo(
+    () => collectCapturesReadyForUpload(localCaptures, pendingUploadIdSet),
+    [localCaptures, pendingUploadIdSet],
+  );
+  const pendingKeptCaptures = useMemo(
+    () =>
+      localCaptures.filter(
+        (c) =>
+          pendingUploadIdSet.has(c.id) &&
+          c.report.status !== 'good' &&
+          (c.keptAnyway || isKeptAnywayCapture(c)),
+      ),
+    [localCaptures, pendingUploadIdSet],
+  );
+  const pendingStagedCaptures = useMemo(
+    () => [...pendingGoodCaptures, ...pendingKeptCaptures],
+    [pendingGoodCaptures, pendingKeptCaptures],
+  );
+  const pendingMediaCount = pendingStagedCaptures.length + pendingVideos.length;
+  const canAnalyzePending = canStartExplicitMediaAnalysis({
+    isOffline,
+    pipelineBusy,
+    pendingGoodPhotoCount: pendingStagedCaptures.length,
+    pendingVideoCount: pendingVideos.length,
+  });
 
-  // Back online: automatically ingest any videos recorded while offline in the cellar.
-  // A video only ever goes into the visit it was recorded in.
-  useEffect(() => {
-    if (isOffline || pipelineBusy) return;
-    const queue = pendingOfflineVideosRef.current;
-    const idx = queue.findIndex((v) => v.appointmentId === activeAppointment.id);
-    if (idx < 0) return;
-    const [nextVideo] = queue.splice(idx, 1);
-    void handleFiles([nextVideo.file]);
-  }, [isOffline, pipelineBusy, activeAppointment.id]);
+  function removePendingVideo(videoId: string) {
+    const target = pendingVideos.find((v) => v.id === videoId);
+    setPendingVideos((prev) => removePendingItemById(prev, videoId));
+    if (target) {
+      notify(`Video „${target.name}“ vor dem Upload entfernt`);
+    }
+  }
+
+  function removePendingCapture(captureId: string) {
+    const target = localCaptures.find((c) => c.id === captureId);
+    setPendingUploadCaptureIds((prev) => prev.filter((id) => id !== captureId));
+    const nextCaptures = removePendingItemById(localCapturesRef.current, captureId);
+    localCapturesRef.current = nextCaptures;
+    setLocalCaptures(nextCaptures);
+    if (activeCaptureId === captureId) {
+      setActiveCaptureId(null);
+    }
+    if (target?.url.startsWith('blob:')) {
+      URL.revokeObjectURL(target.url);
+    }
+    const evId = `ev-local-${captureId}`;
+    setEvidenceMap((prev) => {
+      if (!(evId in prev)) return prev;
+      const next = { ...prev };
+      delete next[evId];
+      evidenceMapRef.current = next;
+      return next;
+    });
+    const nextItems = itemsRef.current.map((it) => {
+      if (!it.evidenceIds.includes(evId)) return it;
+      const remainingEvidenceIds = it.evidenceIds.filter((id) => id !== evId);
+      if (
+        remainingEvidenceIds.length === 0 &&
+        (!it.humanEdited || it.shortValue === MANUAL_KEPT_PHOTO_SUBTITLE)
+      ) {
+        return {
+          ...it,
+          status: 'missing' as const,
+          shortValue: 'Foto fehlt',
+          value: [],
+          evidenceIds: [],
+          humanEdited: false,
+          note: 'Aufnahme vor dem Upload entfernt · Pflichtfoto noch offen.',
+        };
+      }
+      return {
+        ...it,
+        evidenceIds: remainingEvidenceIds,
+      };
+    });
+    itemsRef.current = nextItems;
+    setItems(nextItems);
+    if (target) {
+      notify(`Foto „${target.name}“ vor dem Upload entfernt`);
+    }
+  }
 
   /**
-   * Sends every good local photo, the video frames and the voice notes to `/api/analyze` and
-   * merges the answer into the checklist (`mergeSyncedChecklist`): nothing that is already
-   * proven falls back to "missing", the consultant's photo assignment and human corrections stay.
-   * For a test visit the case id goes along, so the server also sees the case photos and the
-   * recorded conversation instead of only the new photo.
+   * Explicit user action ("Analysieren"): uploads staged videos to `/api/video-ingest`
+   * and staged photos + transcript notes to `/api/analyze`. Nothing is uploaded
+   * before the user clicks this button.
    */
-  async function runAutoPipelineSync(options?: {
-    sourceLabel?: string;
-    focusFirstVideoMatch?: boolean;
-    fallbackTargetSlotId?: string;
-  }) {
-    if (isOfflineRef.current) return;
-    if (cameraOpenRef.current) {
-      pipelineSyncPendingRef.current = true;
+  async function handleAnalyzePendingMedia() {
+    if (pipelineBusy) return;
+    if (isOffline) {
+      notify('Offline · Upload und Auswertung starten erst wieder mit Verbindung');
       return;
     }
-    if (analyzeInFlightRef.current) {
-      analyzeQueuedRef.current = {
-        sourceLabel: options?.sourceLabel ?? analyzeQueuedRef.current?.sourceLabel,
-        focusFirstVideoMatch:
-          options?.focusFirstVideoMatch || analyzeQueuedRef.current?.focusFirstVideoMatch,
-        fallbackTargetSlotId:
-          options?.fallbackTargetSlotId ?? analyzeQueuedRef.current?.fallbackTargetSlotId,
-      };
-      return;
-    }
-    const captures = localCapturesRef.current;
-    const syncableCaptures = captures.filter(
-      (c) => c.report.status === 'good' || c.keptAnyway || isKeptAnywayCapture(c),
-    );
-    const videoPhotos = ingestedVideoPhotosRef.current;
-    if (!syncableCaptures.length && !videoPhotos.length) return;
+    const stagedCaptures = [...pendingStagedCaptures];
+    const stagedVideos = [...pendingVideos];
+    if (stagedCaptures.length === 0 && stagedVideos.length === 0) return;
 
     const reqAppointmentId = activeAppointmentIdRef.current;
     const reqLoadSeq = loadRequestSeqRef.current;
     const testCaseId = isDemoSourceLabel(dataSourceLabelRef.current)
       ? undefined
       : activeCaseIdRef.current;
+    const fallbackTargetSlotId =
+      stagedVideos[0]?.targetItemId || pickTargetPhotoItemForDemo(scopedItems, selectedItem)?.id;
     const request = analyzeGateRef.current.begin();
-    analyzeInFlightRef.current = true;
+
     setPipelineBusy(true);
+    if (stagedVideos.length > 0) setVideoAnalyzing(true);
+
+    const ingestedVideoIds = new Set<string>();
+    const newVideoPhotos: InputPhoto[] = [];
+    const newVideoTranscript: InputTranscriptSegment[] = [];
+    const nextFrameUrls: Record<string, string> = { ...ingestedVideoUrlsRef.current };
+    let nextFrameSeconds: Record<string, number> = { ...ingestedVideoFrameSecondsRef.current };
+    const localUrlsByPhotoId: Record<string, string> = {};
+    let totalVideoFrames = 0;
+    let videoError: string | null = null;
+
     try {
-      const localPhotos = syncableCaptures.length
-        ? await filesToInputPhotos(syncableCaptures.map((c) => c.file))
-        : [];
-      const localUrlsByPhotoId: Record<string, string> = {};
-      localPhotos.forEach((lp, idx) => {
-        const cap = syncableCaptures[idx];
-        if (cap) localUrlsByPhotoId[lp.id] = cap.url;
-      });
-      for (const vp of videoPhotos) {
-        const vUrl =
-          ingestedVideoUrlsRef.current[vp.id] ?? ingestedVideoUrlsRef.current[vp.fileName];
-        if (vUrl) localUrlsByPhotoId[vp.id] = vUrl;
+      if (stagedVideos.length > 0) {
+        notify(
+          stagedVideos.length === 1
+            ? `Video „${stagedVideos[0].name}“ wird ausgewertet (scharfe Standbilder + Spracherkennung) …`
+            : `${stagedVideos.length} Videos werden ausgewertet (scharfe Standbilder + Spracherkennung) …`,
+        );
+        for (const video of stagedVideos) {
+          try {
+            const ingested = await ingestVideoViaServer(video.file, { language: 'de' });
+            ingestedVideoIds.add(video.id);
+            totalVideoFrames += ingested.frames.length;
+            for (const p of ingested.photos) {
+              if (p.base64Data) {
+                const dataUrl = `data:${p.mimeType};base64,${p.base64Data}`;
+                nextFrameUrls[p.fileName] = dataUrl;
+                nextFrameUrls[p.id] = dataUrl;
+                localUrlsByPhotoId[p.id] = dataUrl;
+              }
+            }
+            nextFrameSeconds = buildVideoFrameSecondsMap(ingested, nextFrameSeconds);
+            newVideoPhotos.push(...ingested.photos);
+            newVideoTranscript.push(...ingested.transcript);
+          } catch (err) {
+            videoError = err instanceof Error ? err.message : 'Video-Verarbeitung fehlgeschlagen';
+            break;
+          }
+        }
       }
+
+      if (activeAppointmentIdRef.current !== reqAppointmentId) return;
+
+      const mergedVideoPhotos = [...ingestedVideoPhotosRef.current, ...newVideoPhotos];
+      const mergedNotes = [...voiceNotesRef.current, ...newVideoTranscript];
+      if (ingestedVideoIds.size > 0) {
+        ingestedVideoPhotosRef.current = mergedVideoPhotos;
+        ingestedVideoUrlsRef.current = nextFrameUrls;
+        ingestedVideoFrameSecondsRef.current = nextFrameSeconds;
+        voiceNotesRef.current = mergedNotes;
+        setIngestedVideoPhotos(mergedVideoPhotos);
+        setIngestedVideoUrls(nextFrameUrls);
+        setIngestedVideoFrameSeconds(nextFrameSeconds);
+        setVoiceNotes(mergedNotes);
+        setPendingVideos((prev) => prev.filter((v) => !ingestedVideoIds.has(v.id)));
+      }
+
+      const existingVideoBase64Chars = mergedVideoPhotos.reduce(
+        (sum, p) => sum + (p.base64Data?.length ?? 0),
+        0,
+      );
+      const allSyncableCaptures = localCapturesRef.current.filter(
+        (c) => c.report.status === 'good' || c.keptAnyway || isKeptAnywayCapture(c),
+      );
+      const batchCheck = validatePhotoBatchLimits(
+        allSyncableCaptures.map((c) => ({ name: c.name, size: c.file.size })),
+        {
+          photoCount: mergedVideoPhotos.length,
+          base64Chars: existingVideoBase64Chars,
+        },
+      );
+      if (!batchCheck.ok) {
+        notify(batchCheck.error);
+        return;
+      }
+
+      const localInputPhotos =
+        allSyncableCaptures.length > 0
+          ? await filesToInputPhotos(
+              allSyncableCaptures.map((c) => c.file),
+              {
+                photoCount: mergedVideoPhotos.length,
+                base64Chars: existingVideoBase64Chars,
+              },
+            )
+          : [];
+      localInputPhotos.forEach((photo, idx) => {
+        const cap = allSyncableCaptures[idx];
+        if (cap?.url) localUrlsByPhotoId[photo.id] = cap.url;
+      });
+      for (const p of mergedVideoPhotos) {
+        const frameUrl = nextFrameUrls[p.id] ?? nextFrameUrls[p.fileName];
+        if (!localUrlsByPhotoId[p.id] && frameUrl) {
+          localUrlsByPhotoId[p.id] = frameUrl;
+        }
+      }
+
       const localUrlsByFileName: Record<string, string> = {
-        ...ingestedVideoUrlsRef.current,
-        ...Object.fromEntries(captures.map((c) => [c.name, c.url])),
+        ...nextFrameUrls,
+        ...Object.fromEntries(localCapturesRef.current.map((c) => [c.name, c.url])),
       };
+      const photosToAnalyze = [...localInputPhotos, ...mergedVideoPhotos];
+
+      if (photosToAnalyze.length === 0 && mergedNotes.length === 0) {
+        if (videoError) notify(`Video-Auswertung fehlgeschlagen: ${videoError}`);
+        return;
+      }
+
+      const sourceLabel =
+        ingestedVideoIds.size > 0
+          ? `Video (${totalVideoFrames} Standbilder${newVideoTranscript.length ? ' + Ton' : ', ohne Sprache'})`
+          : undefined;
+
       const mapped = await analyzeUploadedPayloadsForUi({
-        photos: pickPhotosWithinBudget([...localPhotos, ...[...videoPhotos].reverse()]),
+        photos: photosToAnalyze,
         localUrlsByPhotoId,
         localUrlsByFileName,
-        videoFrameSeconds: ingestedVideoFrameSecondsRef.current,
-        transcriptNotes: voiceNotesRef.current,
+        videoFrameSeconds: nextFrameSeconds,
+        transcriptNotes: mergedNotes,
         visitId: reqAppointmentId,
         testCaseId,
-        sourceLabel: options?.sourceLabel,
+        currentItems: itemsRef.current,
+        sourceLabel,
       });
 
       if (
@@ -2195,9 +2395,21 @@ export function AphanFieldStudio({
         evidenceMapRef.current,
         mapped.evidenceMap,
       );
+      const aikidoProtected = mergeStudioItemsPreservingHumanEdits(itemsRef.current, mapped.items);
+      const aikidoEditedById = new Map(
+        aikidoProtected.filter((i) => i.humanEdited).map((i) => [i.id, i]),
+      );
 
       let mergedItems = mergeSyncedChecklist(itemsRef.current, mapped.items).map((it) => {
-        if (it.humanEdited) return it;
+        if (it.humanEdited) {
+          const protectedItem = aikidoEditedById.get(it.id);
+          if (!protectedItem) return it;
+          return {
+            ...protectedItem,
+            itemType: protectedItem.itemType ?? it.itemType,
+            evidenceIds: Array.from(new Set([...it.evidenceIds, ...protectedItem.evidenceIds])),
+          };
+        }
         const hasDemoLocalEv = it.evidenceIds.some((id) =>
           /^Demo\b/i.test(nextEvidenceMap[id]?.slotLabel ?? ''),
         );
@@ -2223,19 +2435,13 @@ export function AphanFieldStudio({
         }
       }
 
-      // If no checklist slot was matched by the server for an uploaded video, attach the first
-      // extracted video still to the targeted (or next open) photo slot so the video is never lost.
-      if (options?.focusFirstVideoMatch && !firstMatchedVideoItem && videoPhotos.length > 0) {
-        const fallbackId = options.fallbackTargetSlotId;
-        const fallbackPhoto = videoPhotos[videoPhotos.length - 1]!;
+      if (ingestedVideoIds.size > 0 && !firstMatchedVideoItem && mergedVideoPhotos.length > 0) {
+        const fallbackPhoto = mergedVideoPhotos[mergedVideoPhotos.length - 1]!;
         const fallbackSec =
-          ingestedVideoFrameSecondsRef.current[fallbackPhoto.id] ??
-          ingestedVideoFrameSecondsRef.current[fallbackPhoto.fileName] ??
-          0;
+          nextFrameSeconds[fallbackPhoto.id] ?? nextFrameSeconds[fallbackPhoto.fileName] ?? 0;
         const fallbackUrl =
-          ingestedVideoUrlsRef.current[fallbackPhoto.id] ??
-          ingestedVideoUrlsRef.current[fallbackPhoto.fileName];
-        if (fallbackId && fallbackUrl) {
+          nextFrameUrls[fallbackPhoto.id] ?? nextFrameUrls[fallbackPhoto.fileName];
+        if (fallbackTargetSlotId && fallbackUrl) {
           const evId = `ev-video-${fallbackPhoto.id}`;
           nextEvidenceMap[evId] = {
             id: evId,
@@ -2248,7 +2454,7 @@ export function AphanFieldStudio({
             boxTone: 'warn',
           };
           mergedItems = mergedItems.map((it) => {
-            if (it.id !== fallbackId || it.humanEdited) return it;
+            if (it.id !== fallbackTargetSlotId || it.humanEdited) return it;
             return {
               ...it,
               status: it.status === 'missing' ? ('needs_human' as const) : it.status,
@@ -2257,7 +2463,7 @@ export function AphanFieldStudio({
               evidenceIds: [evId, ...it.evidenceIds.filter((id) => id !== evId)],
             };
           });
-          firstMatchedVideoItem = { itemId: fallbackId, evidenceId: evId };
+          firstMatchedVideoItem = { itemId: fallbackTargetSlotId, evidenceId: evId };
         }
       }
 
@@ -2265,11 +2471,12 @@ export function AphanFieldStudio({
       evidenceMapRef.current = nextEvidenceMap;
       setItems(mergedItems);
       setEvidenceMap(nextEvidenceMap);
-      if (options?.focusFirstVideoMatch && firstMatchedVideoItem) {
+      if (ingestedVideoIds.size > 0 && firstMatchedVideoItem) {
         setSelectedItemId(firstMatchedVideoItem.itemId);
         setActiveEvidenceId(firstMatchedVideoItem.evidenceId);
         setActiveCaptureId(null);
       }
+
       setRisks((prev) => {
         const merged = [...mapped.risks];
         for (const r of prev) {
@@ -2281,19 +2488,33 @@ export function AphanFieldStudio({
       });
       setDataSourceLabel((prev) => sourceLabelAfterSync(prev, mapped.sourceLabel));
       setBackendConnected(true);
-    } catch {
-      // The local checklist stays exactly as it is; only say that the server check did not run.
-      if (request.isLatest() && activeAppointmentIdRef.current === reqAppointmentId) {
+
+      const analyzedCaptureIds = new Set(stagedCaptures.map((c) => c.id));
+      setPendingUploadCaptureIds((prev) => prev.filter((id) => !analyzedCaptureIds.has(id)));
+      if (activeCaptureId && analyzedCaptureIds.has(activeCaptureId)) {
+        setActiveCaptureId(null);
+      }
+
+      if (videoError) {
+        notify(`Teilweise ausgewertet · Video-Fehler: ${videoError}`);
+      } else if (ingestedVideoIds.size > 0 && stagedCaptures.length > 0) {
         notify(
-          'Lokal gespeichert. Server-Abgleich gerade nicht möglich, die Checkliste bleibt unverändert.',
+          `Auswertung fertig: ${stagedCaptures.length} Fotos + ${totalVideoFrames} Video-Standbilder ausgewertet`,
+        );
+      } else if (ingestedVideoIds.size > 0) {
+        notify(
+          `Video ausgewertet: ${totalVideoFrames} Standbilder${newVideoTranscript.length ? ` + ${newVideoTranscript.length} Sprachsegmente` : ''}`,
+        );
+      } else {
+        notify(
+          `${stagedCaptures.length === 1 ? 'Foto' : `${stagedCaptures.length} Fotos`} ausgewertet (${mapped.sourceLabel})`,
         );
       }
+    } catch (e) {
+      notify(`Auswertung fehlgeschlagen: ${(e as Error).message}`);
     } finally {
-      analyzeInFlightRef.current = false;
+      setVideoAnalyzing(false);
       setPipelineBusy(false);
-      const queued = analyzeQueuedRef.current;
-      analyzeQueuedRef.current = null;
-      if (queued) await runAutoPipelineSync(queued);
     }
   }
 
@@ -2314,11 +2535,17 @@ export function AphanFieldStudio({
     try {
       const mapped = await loadPipelineCaseForUi({ testCaseId: caseId });
 
+      localCapturesRef.current = [];
       setLocalCaptures([]);
+      setPendingUploadCaptureIds([]);
+      setPendingVideos([]);
+      ingestedVideoPhotosRef.current = [];
+      ingestedVideoUrlsRef.current = {};
+      ingestedVideoFrameSecondsRef.current = {};
       setIngestedVideoPhotos([]);
       setIngestedVideoUrls({});
       setIngestedVideoFrameSeconds({});
-      ingestedVideoFrameSecondsRef.current = {};
+      voiceNotesRef.current = [];
       setVoiceNotes([]);
       setPendingSmsTicket(null);
       visitSessionRef.current = crypto.randomUUID().slice(0, 8);
@@ -2379,7 +2606,9 @@ export function AphanFieldStudio({
       const count = (s: BrainstormChecklistItem['status']) =>
         mapped.items.filter((i) => i.status === s).length;
       notify(
-        `${presetLabel}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken`,
+        mapped.isSnapshot && isAccessCodeRequired()
+          ? ACCESS_CODE_REQUIRED_MESSAGE
+          : `${presetLabel}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken`,
       );
     } catch (e) {
       notify(`Testbesuch nicht geladen: ${(e as Error).message}`);
@@ -2437,6 +2666,8 @@ export function AphanFieldStudio({
       risks,
       voiceNotes,
       localCaptures,
+      pendingVideos,
+      pendingUploadCaptureIds,
       autoDetectedScopes,
       dataSourceLabel,
       selectedItemId,
@@ -2498,11 +2729,15 @@ export function AphanFieldStudio({
     visitLoadedRef.current = false;
     itemsRef.current = [];
     evidenceMapRef.current = {};
+    voiceNotesRef.current = [];
+    localCapturesRef.current = [];
     setItems([]);
     setEvidenceMap({});
     setRisks([]);
     setVoiceNotes([]);
     setLocalCaptures([]);
+    setPendingUploadCaptureIds([]);
+    setPendingVideos([]);
     setAutoDetectedScopes([]);
     setSelectedItemId('');
     setActiveEvidenceId('');
@@ -2521,7 +2756,11 @@ export function AphanFieldStudio({
       setBackendConnected(!mapped.isSnapshot);
       applyLoadedVisitState(appointment, mapped);
       if (mapped.isSnapshot) {
-        notify(`Offline-Snapshot geladen (${mapped.sourceLabel})`);
+        notify(
+          isAccessCodeRequired()
+            ? ACCESS_CODE_REQUIRED_MESSAGE
+            : `Offline-Snapshot geladen (${mapped.sourceLabel})`,
+        );
       }
     } catch (err) {
       if (
@@ -2576,17 +2815,22 @@ export function AphanFieldStudio({
     setScreenView('visit');
 
     const restored = visitStatesRef.current[appointment.id];
-    if (restored) {
+    // A stored offline snapshot without human work is re-analysed live instead of restored.
+    if (restored && !(appointment.caseId && isUntouchedOfflineSnapshot(restored))) {
       loadRequestSeqRef.current += 1;
       visitLoadedRef.current = true;
       restored.items = withConversationQuestions(restored.items);
       itemsRef.current = restored.items;
       evidenceMapRef.current = restored.evidenceMap;
+      voiceNotesRef.current = restored.voiceNotes;
+      localCapturesRef.current = restored.localCaptures;
       setItems(restored.items);
       setEvidenceMap(restored.evidenceMap);
       setRisks(restored.risks);
       setVoiceNotes(restored.voiceNotes);
       setLocalCaptures(restored.localCaptures);
+      setPendingVideos(restored.pendingVideos ?? []);
+      setPendingUploadCaptureIds(restored.pendingUploadCaptureIds ?? []);
       setAutoDetectedScopes(restored.autoDetectedScopes);
       setDataSourceLabel(restored.dataSourceLabel);
       setCaseLoading(false);
@@ -2626,75 +2870,49 @@ export function AphanFieldStudio({
   ) {
     if (!files || !files.length) return;
     const all = Array.from(files);
-    const videos = all.filter((f) => f.type.startsWith('video/'));
-    const images = all.filter((f) => f.type.startsWith('image/'));
+    const { images, videos } = partitionSelectedMediaFiles(all);
 
     if (videos.length > 0) {
-      if (isOffline) {
-        pendingOfflineVideosRef.current.push(
-          ...videos.map((file) => ({ file, appointmentId: activeAppointment.id })),
+      const stagedVideos: PendingVideoItem[] = videos.map((file) => ({
+        id: crypto.randomUUID(),
+        file,
+        name: file.name,
+        sizeBytes: file.size,
+        targetItemId: targetSlotId,
+      }));
+      setPendingVideos((prev) => [...prev, ...stagedVideos]);
+      if (images.length === 0) {
+        notify(
+          videos.length === 1
+            ? `Video „${videos[0].name}“ lokal vorgemerkt (0 KB Upload) · Auswertung startet erst über „Analysieren“`
+            : `${videos.length} Videos lokal vorgemerkt (0 KB Upload) · Auswertung startet erst über „Analysieren“`,
         );
         return;
       }
-      // Several videos at once: the first runs now, the others follow one after another.
-      if (videos.length > 1) {
-        pendingOfflineVideosRef.current.push(
-          ...videos.slice(1).map((file) => ({ file, appointmentId: activeAppointment.id })),
-        );
+    }
+
+    if (images.length > 0) {
+      const existingSyncableCaptures = localCapturesRef.current.filter(
+        (c) => c.report.status === 'good' || c.keptAnyway || isKeptAnywayCapture(c),
+      );
+      const existingVideoBase64Chars = ingestedVideoPhotosRef.current.reduce(
+        (sum, p) => sum + (p.base64Data?.length ?? 0),
+        0,
+      );
+      const batchCheck = validatePhotoBatchLimits(
+        [
+          ...existingSyncableCaptures.map((c) => ({ name: c.name, size: c.file.size })),
+          ...images.map((f) => ({ name: f.name, size: f.size })),
+        ],
+        {
+          photoCount: ingestedVideoPhotosRef.current.length,
+          base64Chars: existingVideoBase64Chars,
+        },
+      );
+      if (!batchCheck.ok) {
+        notify(batchCheck.error);
+        return;
       }
-      setVideoAnalyzing(true);
-      setPipelineBusy(true);
-      const videoAppointmentId = activeAppointmentIdRef.current;
-      const fallbackSlotId =
-        targetSlotId || pickTargetPhotoItemForDemo(scopedItems, selectedItem)?.id;
-      try {
-        const ingested = await ingestVideoViaServer(videos[0], { language: 'de' });
-        if (activeAppointmentIdRef.current !== videoAppointmentId) {
-          // The visit changed meanwhile: keep the video for its own visit instead of mixing.
-          pendingOfflineVideosRef.current.push({
-            file: videos[0],
-            appointmentId: videoAppointmentId,
-          });
-          return;
-        }
-        const frameUrls: Record<string, string> = { ...ingestedVideoUrlsRef.current };
-        for (const p of ingested.photos) {
-          if (p.base64Data) {
-            const dataUrl = `data:${p.mimeType};base64,${p.base64Data}`;
-            frameUrls[p.fileName] = dataUrl;
-            frameUrls[p.id] = dataUrl;
-          }
-        }
-        const frameSeconds = buildVideoFrameSecondsMap(
-          ingested,
-          ingestedVideoFrameSecondsRef.current,
-        );
-        const mergedVideoPhotos = [...ingestedVideoPhotosRef.current, ...ingested.photos].slice(
-          -16,
-        );
-        const mergedNotes = [...voiceNotesRef.current, ...ingested.transcript];
-        ingestedVideoPhotosRef.current = mergedVideoPhotos;
-        ingestedVideoUrlsRef.current = frameUrls;
-        ingestedVideoFrameSecondsRef.current = frameSeconds;
-        voiceNotesRef.current = mergedNotes;
-        setIngestedVideoPhotos(mergedVideoPhotos);
-        setIngestedVideoUrls(frameUrls);
-        setIngestedVideoFrameSeconds(frameSeconds);
-        setVoiceNotes(mergedNotes);
-        // Same lane as the photo sync, awaited so the calm checklist indicator stays until done.
-        cameraOpenRef.current = false;
-        await runAutoPipelineSync({
-          sourceLabel: `Video (${ingested.frames.length} Standbilder${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
-          focusFirstVideoMatch: true,
-          fallbackTargetSlotId: fallbackSlotId,
-        });
-      } catch (e) {
-        notify(`Video-Import fehlgeschlagen: ${(e as Error).message}`);
-      } finally {
-        setVideoAnalyzing(false);
-        if (!analyzeInFlightRef.current) setPipelineBusy(false);
-      }
-      return;
     }
 
     const next: LocalCaptureItem[] = [];
@@ -2719,6 +2937,11 @@ export function AphanFieldStudio({
     localCapturesRef.current = mergedCaptures;
     setLocalCaptures(mergedCaptures);
 
+    const uploadableNext = next.filter((c) => c.report.status === 'good' || c.keptAnyway);
+    if (uploadableNext.length > 0) {
+      setPendingUploadCaptureIds((prev) => [...uploadableNext.map((c) => c.id), ...prev]);
+    }
+
     const first = next[0];
     const keepAnyway = Boolean(first.keptAnyway);
     if (!keepAnyway && first.report.status === 'warn') {
@@ -2727,12 +2950,14 @@ export function AphanFieldStudio({
       return;
     }
 
-    // Link accepted or consciously kept capture directly to the targeted checklist item
+    // Link accepted or consciously kept capture locally to the targeted checklist item (0 KB upload until „Analysieren“).
     const linkedItemId =
       first.targetItemId ||
       pickTargetPhotoItemForDemo(scopedItems, selectedItem)?.id ||
       selectedItem?.id;
     if (linkedItemId) {
+      const targetItem = itemsRef.current.find((it) => it.id === linkedItemId);
+      const isDemoImage = isDemoPhotoFileName(first.name);
       const assigned = applyLocalPhotoCaptureToState({
         items: itemsRef.current,
         captureId: first.id,
@@ -2760,11 +2985,17 @@ export function AphanFieldStudio({
       setSelectedItemId(linkedItemId);
       setActiveEvidenceId(assigned.evidenceId);
       setActiveCaptureId(null);
-      void runAutoPipelineSync();
+      notify(
+        videos.length > 0
+          ? `${uploadableNext.length} Foto(s) und ${videos.length} Video(s) lokal vorgemerkt (0 KB Upload) · auf „Analysieren“ tippen zum Auswerten`
+          : `${isDemoImage ? 'Demo-Testbild' : uploadableNext.length > 1 ? `${uploadableNext.length} Fotos` : 'Foto'} für „${targetItem ? getItemDisplayLabel(targetItem) : 'Punkt'}“ lokal vorgemerkt (0 KB Upload) · auf „Analysieren“ tippen zum Auswerten`,
+      );
     } else {
       setActiveCaptureId(first.id);
       setMobileDrawerOpen(true);
-      void runAutoPipelineSync();
+      notify(
+        `${uploadableNext.length > 1 ? `${uploadableNext.length} Aufnahmen` : 'Aufnahme'} lokal geprüft (0 KB Upload) · auf „Analysieren“ tippen zum Auswerten`,
+      );
     }
   }
 
@@ -2783,6 +3014,7 @@ export function AphanFieldStudio({
             shortValue: choiceLabel,
             value: [choiceLabel],
             humanEdited: true,
+            conflictingProposal: undefined,
             note: `Vom Planer geklärt (${choiceLabel}). Beide Originalbelege bleiben erhalten.`,
           }
         : item,
@@ -2987,7 +3219,13 @@ export function AphanFieldStudio({
     );
     return holder?.id ?? null;
   })();
-  const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
+  const homeBadgeLabel = backendConnected
+    ? backendReadiness === 'no-ai'
+      ? 'Demo-Modus · ohne KI'
+      : 'Pipeline bereit'
+    : isAccessCodeRequired()
+      ? 'Zugangscode fehlt'
+      : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
       risks.filter((r) => !r.relatedItemId || scopedItems.some((i) => i.id === r.relatedItemId)),
@@ -3056,41 +3294,43 @@ export function AphanFieldStudio({
         </div>
 
         <div className="ap-toolbar-center">
-          <div className="ap-segmented" role="group" aria-label="Geräteansicht">
-            <button
-              type="button"
-              aria-pressed={deviceView === 'handy'}
-              onClick={() => {
-                setDeviceView('handy');
-                setMobileDrawerOpen(false);
-              }}
-            >
-              <Smartphone size={14} />
-              <span>Handy</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={deviceView === 'tablet'}
-              onClick={() => {
-                setDeviceView('tablet');
-                setMobileDrawerOpen(false);
-              }}
-            >
-              <Tablet size={14} />
-              <span>Tablet</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={deviceView === 'pc'}
-              onClick={() => {
-                setDeviceView('pc');
-                setMobileDrawerOpen(false);
-              }}
-            >
-              <Monitor size={14} />
-              <span>PC</span>
-            </button>
-          </div>
+          {!isRealPhone && (
+            <div className="ap-segmented ap-device-switch" role="group" aria-label="Geräteansicht">
+              <button
+                type="button"
+                aria-pressed={deviceView === 'handy'}
+                onClick={() => {
+                  setDeviceView('handy');
+                  setMobileDrawerOpen(false);
+                }}
+              >
+                <Smartphone size={14} />
+                <span>Handy</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={deviceView === 'tablet'}
+                onClick={() => {
+                  setDeviceView('tablet');
+                  setMobileDrawerOpen(false);
+                }}
+              >
+                <Tablet size={14} />
+                <span>Tablet</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={deviceView === 'pc'}
+                onClick={() => {
+                  setDeviceView('pc');
+                  setMobileDrawerOpen(false);
+                }}
+              >
+                <Monitor size={14} />
+                <span>PC</span>
+              </button>
+            </div>
+          )}
           {deviceLayout.canSwitchOrientation && (
             <div className="ap-segmented ap-orient-switch" role="group" aria-label="Ausrichtung">
               <button
@@ -3658,18 +3898,108 @@ export function AphanFieldStudio({
                   </div>
                 </div>
 
-                {/* Kamera only inside one area (Dach, Keller …): it then walks exactly the photo
-                    points of that area. With "Alle" the list starts right under the header. */}
-                {activeZoneHasPhotoPoints && (
+                {/* Kamera only inside one area (Dach, Keller …); staged media stays visible
+                    until explicitly analysed or removed. */}
+                {(activeZoneHasPhotoPoints || pendingMediaCount > 0) && (
                   <div className="ap-sticky-camera-bar">
-                    <button
-                      type="button"
-                      className="ap-camera-cta"
-                      onClick={() => openGuidedCamera(undefined, activeZone)}
-                    >
-                      <Camera size={20} strokeWidth={1.9} />
-                      <span>Kamera</span>
-                    </button>
+                    {activeZoneHasPhotoPoints && (
+                      <button
+                        type="button"
+                        className="ap-camera-cta"
+                        onClick={() => openGuidedCamera(undefined, activeZone)}
+                      >
+                        <Camera size={20} strokeWidth={1.9} />
+                        <span>Kamera</span>
+                      </button>
+                    )}
+
+                    {pendingMediaCount > 0 && (
+                      <div
+                        className="ap-pending-upload-card"
+                        role="region"
+                        aria-label="Vorgemerkte Aufnahmen vor dem Upload"
+                      >
+                        <div className="ap-pending-upload-head">
+                          <div>
+                            <strong>
+                              {pendingMediaCount === 1
+                                ? '1 Aufnahme lokal vorgemerkt'
+                                : `${pendingMediaCount} Aufnahmen lokal vorgemerkt`}
+                            </strong>
+                            <span>
+                              {isOffline
+                                ? 'Offline gespeichert · Upload startet erst nach Klick auf „Analysieren“'
+                                : '0 KB Upload · Prüfen, ggf. entfernen und erst dann analysieren'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="ap-pending-upload-chips">
+                          {pendingStagedCaptures.map((cap) => (
+                            <div key={cap.id} className="ap-pending-chip">
+                              <button
+                                type="button"
+                                className="ap-pending-chip-preview"
+                                onClick={() => {
+                                  setActiveCaptureId(cap.id);
+                                  setMobileDrawerOpen(true);
+                                }}
+                                title={`${cap.name} ansehen`}
+                              >
+                                <img src={cap.url} alt="" />
+                                <span>{cap.name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ap-pending-chip-remove"
+                                onClick={() => removePendingCapture(cap.id)}
+                                aria-label={`Foto ${cap.name} vor Upload entfernen`}
+                                title="Vor Upload entfernen"
+                              >
+                                <X size={13} strokeWidth={2.4} />
+                              </button>
+                            </div>
+                          ))}
+
+                          {pendingVideos.map((vid) => (
+                            <div key={vid.id} className="ap-pending-chip is-video">
+                              <span className="ap-pending-chip-video-label" title={vid.name}>
+                                <Film size={13} strokeWidth={2} />
+                                <span>
+                                  {vid.name} ·{' '}
+                                  {Math.max(0.1, vid.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                className="ap-pending-chip-remove"
+                                onClick={() => removePendingVideo(vid.id)}
+                                aria-label={`Video ${vid.name} vor Upload entfernen`}
+                                title="Vor Upload entfernen"
+                              >
+                                <X size={13} strokeWidth={2.4} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          className="ap-analyze-cta"
+                          disabled={!canAnalyzePending}
+                          onClick={() => void handleAnalyzePendingMedia()}
+                        >
+                          <Sparkles size={16} strokeWidth={2.1} />
+                          <span>
+                            {pipelineBusy
+                              ? 'Wird ausgewertet …'
+                              : isOffline
+                                ? 'Analysieren (wieder online)'
+                                : `Analysieren (${pendingMediaCount})`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -3941,8 +4271,22 @@ export function AphanFieldStudio({
                   </div>
                   <h3>{activeCapture.report.summary}</h3>
                   <p className="ap-detail-desc">{activeCapture.report.guidance}</p>
-                  {activeCapture.report.status === 'warn' && (
-                    <div className="ap-action-stack">
+                  <div className="ap-stat-strip">
+                    <div>
+                      <span>Helligkeit</span>
+                      <strong>{activeCapture.report.metrics.brightness} / 255</strong>
+                    </div>
+                    <div>
+                      <span>Schärfe</span>
+                      <strong>{activeCapture.report.metrics.sharpness}</strong>
+                    </div>
+                    <div>
+                      <span>Netzwerk</span>
+                      <strong>0 KB (lokal)</strong>
+                    </div>
+                  </div>
+                  <div className="ap-action-row" style={{ marginTop: 16 }}>
+                    {activeCapture.report.status === 'warn' && !activeCapture.keptAnyway ? (
                       <button
                         type="button"
                         className="ap-dark-action"
@@ -3951,8 +4295,28 @@ export function AphanFieldStudio({
                         <Camera size={16} />
                         <span>Foto neu aufnehmen</span>
                       </button>
-                    </div>
-                  )}
+                    ) : (
+                      pendingUploadIdSet.has(activeCapture.id) && (
+                        <button
+                          type="button"
+                          className="ap-dark-action"
+                          disabled={!canAnalyzePending}
+                          onClick={() => void handleAnalyzePendingMedia()}
+                        >
+                          <Sparkles size={15} />
+                          <span>{pipelineBusy ? 'Wird ausgewertet …' : 'Jetzt analysieren'}</span>
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      className="ap-light-action"
+                      onClick={() => removePendingCapture(activeCapture.id)}
+                    >
+                      <X size={15} />
+                      <span>Aufnahme entfernen</span>
+                    </button>
+                  </div>
                 </div>
               </>
             ) : caseLoading ? (
@@ -4077,6 +4441,7 @@ export function AphanFieldStudio({
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
                     {!isSignatureItem(selectedItem) &&
                       (isDemoSourceLabel(dataSourceLabel) ||
+                        dataSourceLabel.startsWith('Demo') ||
                         /^Demo\b/i.test(activeEvidence?.slotLabel ?? '') ||
                         selectedItem.note.startsWith('Demo:')) && (
                         <span className="ap-demo-tag">Demo</span>

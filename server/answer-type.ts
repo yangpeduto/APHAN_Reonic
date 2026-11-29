@@ -62,7 +62,9 @@ export function isSentenceFragment(transcript: string): boolean {
   if (
     words.length <= 3 &&
     words.every((w) =>
-      /^(zu|zum|zur|und|aber|oder|also|so|dann|äh|ähm|hm+|halt|eben|mal|noch|wissen|sagen|ja|na)[,.]?$/i.test(w),
+      /^(zu|zum|zur|und|aber|oder|also|so|dann|äh|ähm|hm+|halt|eben|mal|noch|wissen|sagen|ja|na)[,.]?$/i.test(
+        w,
+      ),
     )
   ) {
     return true;
@@ -111,7 +113,10 @@ export function judgeAnswerFit(
     case 'number': {
       if (!HAS_NUMBER(both)) return { ok: false, reason: 'no_number' };
       // A whole sentence as value: keep the extractor's value only if it is short.
-      return { ok: true, value: v.split(/\s+/).length > 6 ? (q.match(/[\d.,]+\s*\S*/)?.[0] ?? v) : v };
+      return {
+        ok: true,
+        value: v.split(/\s+/).length > 6 ? (q.match(/[\d.,]+\s*\S*/)?.[0] ?? v) : v,
+      };
     }
     case 'yesno': {
       if (!YES_NO_CUE.test(both)) return { ok: false, reason: 'no_yes_no' };

@@ -735,7 +735,9 @@ function matchAnswerToActiveQuestion(params: {
     }
     if (/stromverbrauch|kwh|annual_consumption/i.test(qCombined)) {
       // "4.500" / "4 500" are thousands, not decimals.
-      const kwh = cleanAnswer.match(/\b(\d{1,3}(?:[.\s]\d{3})+|\d{3,6})\b/)?.[1]?.replace(/[.\s]/g, '');
+      const kwh = cleanAnswer
+        .match(/\b(\d{1,3}(?:[.\s]\d{3})+|\d{3,6})\b/)?.[1]
+        ?.replace(/[.\s]/g, '');
       if (kwh && (questionWasJustAsked || /kwh|kilowattstunden/i.test(cleanAnswer))) {
         return {
           itemId: targetItem.id,
@@ -1804,13 +1806,13 @@ export async function processLiveVoiceTurn(params: {
         cfg.liveSttEngine === 'gemini'
           ? { gradiumStt: null }
           : streamId && cfg.gradiumKey
-          ? {
-              // Words of the stream opened during speech; any mismatch falls back to one request.
-              gradiumStt: async (wav, opts) =>
-                (await takeLiveSttStream(streamId, params.visitId, wav)) ??
-                transcribeWavViaGradiumStt(wav, opts),
-            }
-          : undefined,
+            ? {
+                // Words of the stream opened during speech; any mismatch falls back to one request.
+                gradiumStt: async (wav, opts) =>
+                  (await takeLiveSttStream(streamId, params.visitId, wav)) ??
+                  transcribeWavViaGradiumStt(wav, opts),
+              }
+            : undefined,
       );
       if (streamId) discardLiveSttStream(streamId);
       transcript = stt.text.trim();
@@ -2167,12 +2169,12 @@ export async function processLiveVoiceTurnBatch(params: {
           'Analysiere mehrere hintereinander offline aufgenommene Gesprächssegmente (`SEGMENT_0`, `SEGMENT_1`, ...) in chronologischer Reihenfolge.',
           'STRENGE REGELN:',
           '1. Gib für jedes Segment mit `index` (`0`, `1`, ...) `speaker` (`"Kunde"` oder `"Berater"`) und `updates` an. Im Modus `solo_notes` ist `speaker` IMMER `"Berater"`; sonst nur bei eindeutigen Rollen-Signalen wechseln.',
-          '7. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Kurze direkte Antworten nahe diesem Zeitstempel gehören zu diesem Feld. Bei Smalltalk keine Updates erfinden.',
           '2. `verbatimQuote` MUSS ein 100% buchstabengetreuer Teilstring aus GENAU DIESEM `SEGMENT_index` sein!',
           '3. Wenn ein Segment eine Frage stellt (insbesondere `AKTIVE_FRAGE_AUF_DEM_BILDSCHIRM`) und das nächste Segment die Antwort liefert (z.B. `"Ja"`, `"Nein"`, `"63 Ampere"`), hat das Frage-Segment `updates: []` und das Antwort-Segment das passende Update.',
           '4. `proposedValue`: kurzer deutscher Fachwert ohne Abkürzungen wie `HK`, `FBH`, `WW`, `WP`, `DLE`.',
           '5. `contradictsPhoto`: `true` nur bei Widerspruch zu vorhandenem Foto-Wert (`hasPhotoEvidence: true`).',
           '6. `requiresHumanReview` & `hazard` (`"asbestos_roof"|"old_meter_cabinet"|"main_fuse_35a"|"hp_distance_r290"|"none"`) wie bei Einzel-Turns.',
+          '7. VORAB ABGEHAKT (`pendingAudioEvidenceAtSeconds`): Kurze direkte Antworten nahe diesem Zeitstempel gehören zu diesem Feld. Bei Smalltalk keine Updates erfinden.',
           'Antworte als JSON: {"segments":[{"index":0,"speaker":"Kunde","updates":[{"itemId":"...","proposedValue":"...","verbatimQuote":"...","contradictsPhoto":false,"requiresHumanReview":false,"hazard":"none","reason":"..."}]}]}',
         ].join('\n'),
         parts: [

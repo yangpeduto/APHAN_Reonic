@@ -284,7 +284,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 .ap-detail-manual-actions {
   display: flex;
   align-items: center;

@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inferAnswerType, isSentenceFragment, judgeAnswerFit } from '../../server/answer-type.ts';
 
-const kwh = { id: 'conv_annual_consumption', label: 'Wie hoch ist der jährliche Stromverbrauch in kWh?' };
+const kwh = {
+  id: 'conv_annual_consumption',
+  label: 'Wie hoch ist der jährliche Stromverbrauch in kWh?',
+};
 const kwp = { id: 'conv_system_size', label: 'Welche Anlagengröße in kWp ist gewünscht?' };
 const birth = { id: 'conv_birth_date', label: 'Wie lautet das Geburtsdatum für den Netzantrag?' };
 const year = { id: 'conv_building_year', label: 'In welchem Jahr wurde das Haus gebaut?' };
@@ -43,17 +46,29 @@ test('year needs a year', () => {
 });
 
 test('uncertainty is kept as a state, not dropped', () => {
-  assert.equal(judgeAnswerFit(kwh, 'Unbekannt / unsicher', 'So, ich bin mir da unsicher.').ok, true);
+  assert.equal(
+    judgeAnswerFit(kwh, 'Unbekannt / unsicher', 'So, ich bin mir da unsicher.').ok,
+    true,
+  );
 });
 
 test('yes or no needs a yes or no', () => {
-  assert.equal(judgeAnswerFit(battery, 'Ja', 'Batteriespeicher sind auf jeden Fall gewünscht ja').ok, true);
+  assert.equal(
+    judgeAnswerFit(battery, 'Ja', 'Batteriespeicher sind auf jeden Fall gewünscht ja').ok,
+    true,
+  );
   assert.equal(judgeAnswerFit(battery, 'Speicher', 'Wie ist es noch mal').ok, false);
 });
 
 test('sentence fragments', () => {
   for (const t of ['zum äh', 'zu wissen', 'Wie ist es noch mal von', 'Aber wir haben ein'])
     assert.equal(isSentenceFragment(t), true, t);
-  for (const t of ['Ja 60', 'Nein', '16.06.2006', 'Batteriespeicher sind gewünscht', 'Das ist Baujahr 1984.'])
+  for (const t of [
+    'Ja 60',
+    'Nein',
+    '16.06.2006',
+    'Batteriespeicher sind gewünscht',
+    'Das ist Baujahr 1984.',
+  ])
     assert.equal(isSentenceFragment(t), false, t);
 });

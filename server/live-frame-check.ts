@@ -3,7 +3,7 @@ import { componentNameFromLabel } from '../src/pipeline/componentName.ts';
 import { cleanGermanModelText } from './german-text.ts';
 import { quarterTurnJpegs, type QuarterTurn } from './media.ts';
 import { generateGeminiJson, type GeminiInlinePart } from './partners/gemini.ts';
-import { InputError } from './security.ts';
+import { InputError, LIMITS } from './security.ts';
 
 /**
  * Live camera & photo check (`POST /api/live-frame`):
@@ -187,7 +187,7 @@ export function validateLiveFrameBody(body: Record<string, unknown>): {
     if (typeof r.id !== 'string' || !r.id.trim() || r.id.length > 120) {
       throw new InputError('target.id fehlt oder ist zu lang.');
     }
-    if (typeof r.label !== 'string' || !r.label.trim() || r.label.length > 120) {
+    if (typeof r.label !== 'string' || !r.label.trim() || r.label.length > LIMITS.maxLabelChars) {
       throw new InputError('target.label fehlt oder ist zu lang.');
     }
     if (seen.has(r.id)) continue;

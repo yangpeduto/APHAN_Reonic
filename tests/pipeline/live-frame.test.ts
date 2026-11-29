@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { openTestSession } from './test-auth.ts';
 import {
   OPEN_HAK_HINT,
   componentNameFromLabel,
@@ -142,9 +143,11 @@ test('POST /api/live-frame without a Gemini key reports "unavailable" instead of
   const { port } = server.address() as { port: number };
 
   try {
+    const { cookie } = await openTestSession(server, port);
+
     const res = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ imageBase64: IMAGE, mimeType: 'image/jpeg', targets: TARGETS }),
     });
     assert.equal(res.status, 200);
@@ -159,7 +162,7 @@ test('POST /api/live-frame without a Gemini key reports "unavailable" instead of
 
     const bad = await fetch(`http://127.0.0.1:${port}/api/live-frame`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ imageBase64: IMAGE, targets: [] }),
     });
     assert.equal(bad.status, 400);
