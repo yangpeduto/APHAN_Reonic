@@ -164,3 +164,39 @@ test('tag drops a closing bracket (F-05 runde 4)', () => {
     'Zählerschrank Schraubsicherungen',
   );
 });
+
+test('on-screen tag is always completely inside the stage', async () => {
+  const { computeTagScreenPosition, TAG_SCREEN_MARGIN_PX: m } = await import(
+    '../src/components/ui-brainstorming/detectionTagPlacement.ts'
+  );
+  const stage = { width: 343, height: 257 };
+  const tag = { width: 262, height: 27 };
+  const inside = (p: { left: number; top: number }) =>
+    p.left >= m && p.top >= m && p.left + tag.width <= stage.width - m && p.top + tag.height <= stage.height - m;
+  // Every box position, also zoomed boxes that reach far outside the stage.
+  for (let x = -400; x <= 500; x += 45) {
+    for (let y = -300; y <= 400; y += 35) {
+      for (const [w, h] of [[60, 40], [200, 150], [700, 500]]) {
+        const p = computeTagScreenPosition({ box: { left: x, top: y, right: x + w, bottom: y + h }, stage, tag });
+        assert.ok(inside(p), `box ${x},${y} ${w}x${h} -> ${p.left},${p.top}`);
+      }
+    }
+  }
+});
+
+test('on-screen tag prefers above, then below, and keeps off the round buttons', async () => {
+  const { computeTagScreenPosition } = await import(
+    '../src/components/ui-brainstorming/detectionTagPlacement.ts'
+  );
+  const stage = { width: 658, height: 411 };
+  const tag = { width: 200, height: 27 };
+  const above = computeTagScreenPosition({ box: { left: 100, top: 150, right: 300, bottom: 300 }, stage, tag });
+  assert.equal(above.top, 150 - 6 - 27);
+  const below = computeTagScreenPosition({ box: { left: 100, top: 20, right: 300, bottom: 200 }, stage, tag });
+  assert.equal(below.top, 206);
+  // Box at the bottom right, where the camera and magnifier buttons sit.
+  const avoid = { left: 550, top: 350, right: 646, bottom: 399 };
+  const p = computeTagScreenPosition({ box: { left: 420, top: 10, right: 640, bottom: 340 }, stage, tag, avoid });
+  const overlaps = p.left < avoid.right && p.left + tag.width > avoid.left && p.top < avoid.bottom && p.top + tag.height > avoid.top;
+  assert.equal(overlaps, false);
+});
