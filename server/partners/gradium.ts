@@ -555,8 +555,8 @@ export function reconcileModelTranscripts(
 }
 
 /**
- * Gemini multimodal audio fallback. Two parallel runs with an "empty when no speech" prompt +
- * schema; the transcript counts only when both agree. Never cached.
+ * Gemini speech-to-text. Two parallel runs with an "empty when no speech" prompt + schema; the
+ * transcript counts only when two runs agree (a third run decides a split). Never cached.
  */
 async function transcribeViaGeminiAudio(params: {
   audioBase64: string;
@@ -592,7 +592,15 @@ async function transcribeViaGeminiAudio(params: {
     );
   };
   const [first, second] = await Promise.all([run(), run()]);
-  return reconcileModelTranscripts(first, second);
+  const agreed = reconcileModelTranscripts(first, second);
+  if (agreed.text || (!first.text && !second.text)) return agreed;
+  // One run heard words, the other nothing or something else (the small model now and then
+  // answers "" on clear speech): a third run decides, two of three must agree.
+  const third = await run();
+  const withFirst = reconcileModelTranscripts(third, first);
+  if (withFirst.text) return withFirst;
+  const withSecond = reconcileModelTranscripts(third, second);
+  return withSecond.text ? withSecond : agreed;
 }
 
 export type TranscriptionMode = VoiceTranscriptionMode;
