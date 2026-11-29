@@ -6,6 +6,7 @@ import {
   componentNameFromLabel,
   normalizeLiveFrameAnswer,
   tidyHint,
+  turnFromChoice,
   validateLiveFrameBody,
   type LiveFrameTarget,
 } from '../../server/live-frame-check.ts';
@@ -659,4 +660,13 @@ test('photo-verify: the separate rotation question blocks a sideways photo the m
       'check',
     );
   }
+});
+
+test('rotation question: the picked quarter turn maps back through the shuffled order', () => {
+  const order = [180, 0, 270, 90] as const;
+  assert.equal(turnFromChoice([...order], 'B'), 0, 'B shows the original: it is upright');
+  assert.equal(turnFromChoice([...order], 'a'), 180);
+  assert.equal(turnFromChoice([...order], 'D'), 90);
+  assert.equal(turnFromChoice([...order], 'E'), null);
+  assert.equal(turnFromChoice([...order], undefined), null);
 });
