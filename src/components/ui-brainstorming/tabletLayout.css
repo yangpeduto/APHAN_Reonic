@@ -64,7 +64,7 @@
   transform: translateZ(0);
 }
 
-.ap-app[data-framed][data-layout='portrait'] .ap-container {
+.ap-app[data-framed][data-orientation='portrait'] .ap-container {
   flex: none;
   width: 820px;
   height: 1180px;
@@ -784,4 +784,10 @@
   width: 44px;
   height: 44px;
   min-height: 44px;
+}
+
+/* Tablet held sideways uses the one-column arrangement too; the detail sheet is short there,
+   so the photo stage is wider than tall and the decision card starts above the fold. */
+.ap-app[data-device='tablet'][data-orientation='landscape'] .ap-detail-panel .ap-stage-img {
+  aspect-ratio: 16 / 9;
 }

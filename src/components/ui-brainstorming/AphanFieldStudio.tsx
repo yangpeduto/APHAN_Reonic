@@ -2355,6 +2355,7 @@ export function AphanFieldStudio({
       data-device={deviceView}
       data-layout={deviceLayout.layout ?? undefined}
       data-framed={deviceLayout.framed ? '' : undefined}
+      data-orientation={deviceLayout.orientation ?? undefined}
       data-screen={screenView}
     >
       {/* Top Monochrome Design & Device Switcher */}
@@ -2407,7 +2408,7 @@ export function AphanFieldStudio({
               <button
                 type="button"
                 data-orient-btn="landscape"
-                aria-pressed={deviceLayout.layout === 'landscape'}
+                aria-pressed={deviceLayout.orientation === 'landscape'}
                 onClick={() => deviceLayout.setOrientation('landscape')}
               >
                 <RectangleHorizontal size={14} />
@@ -2416,7 +2417,7 @@ export function AphanFieldStudio({
               <button
                 type="button"
                 data-orient-btn="portrait"
-                aria-pressed={deviceLayout.layout === 'portrait'}
+                aria-pressed={deviceLayout.orientation === 'portrait'}
                 onClick={() => deviceLayout.setOrientation('portrait')}
               >
                 <RectangleVertical size={14} />

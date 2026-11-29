@@ -18,6 +18,8 @@ export interface DeviceLayout {
   layout: TabletOrientation | null;
   /** True when the tablet is drawn as a preview frame inside a larger viewport. */
   framed: boolean;
+  /** How the device is held (frame shape in the preview); independent of the arrangement. */
+  orientation: TabletOrientation | null;
 }
 
 export function detectDeviceView(): DeviceView {
@@ -39,16 +41,28 @@ export function resolveDeviceLayout(
   height: number,
   touchFirst = false,
 ): DeviceLayout {
-  if (deviceView === 'handy' || width < PHONE_MAX_WIDTH) return { layout: null, framed: false };
+  if (deviceView === 'handy' || width < PHONE_MAX_WIDTH) {
+    return { layout: null, framed: false, orientation: null };
+  }
   const viewportOrientation: TabletOrientation = width >= height ? 'landscape' : 'portrait';
   if (deviceView === 'pc') {
     const sideBySide = width >= LANDSCAPE_MIN_WIDTH && viewportOrientation === 'landscape';
-    return { layout: sideBySide ? 'landscape' : 'portrait', framed: false };
+    return {
+      layout: sideBySide ? 'landscape' : 'portrait',
+      framed: false,
+      orientation: viewportOrientation,
+    };
   }
-  const layout = forcedOrientation ?? viewportOrientation;
-  const frameWidth = layout === 'landscape' ? TABLET_FRAME_LONG : TABLET_FRAME_SHORT;
+  const orientation = forcedOrientation ?? viewportOrientation;
+  const frameWidth = orientation === 'landscape' ? TABLET_FRAME_LONG : TABLET_FRAME_SHORT;
+  // Sascha's call (29.11.): a tablet uses the calm one-column arrangement in both
+  // orientations (checklist full width, detail as a sheet from below), like the narrow PC view.
   // A real (touch) tablet always fills its screen; the frame is only a desktop preview.
-  return { layout, framed: !touchFirst && width >= frameWidth + FRAME_MARGIN };
+  return {
+    layout: 'portrait',
+    framed: !touchFirst && width >= frameWidth + FRAME_MARGIN,
+    orientation,
+  };
 }
 
 export function useDeviceLayout(deviceView: DeviceView) {
