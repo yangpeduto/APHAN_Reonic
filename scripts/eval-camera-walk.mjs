@@ -7,9 +7,11 @@
  *   node scripts/eval-camera-walk.mjs --media "Keller Rundgang" --seconds 60
  *   node scripts/eval-camera-walk.mjs --url http://127.0.0.1:5351 --media "Typenschild nah" --mode photo --seconds 12
  *   node scripts/eval-camera-walk.mjs --media "Dach Rundgang" --reopen   (second camera session, same visit)
+ *   node scripts/eval-camera-walk.mjs --media "Dach Rundgang" --case TC-05   (roof steps still open)
  *   node scripts/eval-camera-walk.mjs --media "Keller Rundgang" --screenshot /tmp/kamera   (PNG at the end)
  *
- * Options: --url (default http://127.0.0.1:5190), --visit (default "Herr Weber"), --media (title in
+ * Options: --url (default http://127.0.0.1:5190), --visit (default "Herr Weber"), --case (test
+ * visit to load first, e.g. "TC-05" with roof and Aufstellort still open), --media (title in
  * the Testkamera list), --kind video|photo (which file when titles repeat), --mode video|photo
  * (camera mode, default video), --seconds (default 60), --headed,
  * --json (machine readable summary on the last line), --reopen (close and open the camera once
@@ -41,6 +43,9 @@ const headed = Boolean(opt('headed', false));
 const asJson = Boolean(opt('json', false));
 const reopen = Boolean(opt('reopen', false));
 const hideAt = opt('hide-at', null);
+// --case "TC-05": load that test visit first (Demo-Tests, "Testbesuch laden"), e.g. one where
+// the roof and the Aufstellort have no photo yet.
+const testCase = opt('case', null);
 // The Testkamera has a video and a photo with the same title ("Zu dunkel"): --kind picks one.
 const kind = String(opt('kind', 'any'));
 const card = () => {
@@ -113,6 +118,8 @@ page.on('response', async (res) => {
   requests.push({
     ...entry,
     ms: Date.now() - entry.started,
+    // An error answer (HTTP 500 after a model timeout) is a failed check for the camera too.
+    ...(res.ok() ? {} : { failed: true }),
     serverMs: json.latencyMs,
     model: json.modelUsed,
     verdict: json.verdict,
@@ -129,6 +136,20 @@ page.on('requestfailed', (req) => {
 await page.goto(url, { waitUntil: 'domcontentloaded' });
 await page.getByRole('button', { name: 'Handy', exact: true }).click();
 await page.getByText(visit, { exact: false }).first().click();
+if (testCase) {
+  await page.locator('details.ap-demo-menu summary').click();
+  await page
+    .locator('.ap-demo-menu-pop button', { hasText: String(testCase) })
+    .first()
+    .click();
+  // The visit is loaded once the case buttons are usable again.
+  await page.waitForTimeout(500);
+  await page.waitForFunction(
+    () => ![...document.querySelectorAll('.ap-demo-menu-pop button')].some((b) => b.disabled),
+    null,
+    { timeout: 180_000 },
+  );
+}
 await page.locator('details.ap-demo-menu summary').click();
 await page.getByRole('button', { name: 'Testkamera', exact: true }).click();
 await card().click();
