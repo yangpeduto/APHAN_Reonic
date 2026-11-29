@@ -273,8 +273,24 @@ export const TOUR_SCENES: TourScene[] = [
 
 export type LoadedTourScene = TourScene & { image: HTMLImageElement | null };
 
-async function loadImage(url: string): Promise<HTMLImageElement> {
-  const res = await fetch(url);
+/** Case ids and file names are single path segments: no slashes, no `..`. */
+const SAFE_PATH_SEGMENT = /^(?!\.\.?$)[A-Za-z0-9._-]+$/;
+
+/**
+ * Loads a tour photo from our own API. The request only ever goes to the fixed
+ * same-origin path `/api/test-case-photo/`, never to a caller-supplied URL.
+ */
+async function loadImage(source: { caseId: string; fileName: string }): Promise<HTMLImageElement> {
+  if (!SAFE_PATH_SEGMENT.test(source.caseId) || !SAFE_PATH_SEGMENT.test(source.fileName)) {
+    throw new Error(`Testbild nicht ladbar: ${source.caseId}/${source.fileName}`);
+  }
+  const caseId = encodeURIComponent(source.caseId);
+  const fileName = encodeURIComponent(source.fileName);
+  const url = `/api/test-case-photo/${caseId}/${fileName}`;
+  const res = await fetch(`/api/test-case-photo/${caseId}/${fileName}`, {
+    credentials: 'same-origin',
+    redirect: 'error',
+  });
   if (!res.ok) throw new Error(`Testbild nicht ladbar: ${url}`);
   const blob = await res.blob();
   const objectUrl = URL.createObjectURL(blob);
@@ -296,8 +312,7 @@ export async function loadTourScenes(): Promise<LoadedTourScene[]> {
   return Promise.all(
     TOUR_SCENES.map(async (scene) => {
       if (scene.source === 'office') return { ...scene, image: null };
-      const url = `/api/test-case-photo/${encodeURIComponent(scene.source.caseId)}/${encodeURIComponent(scene.source.fileName)}`;
-      return { ...scene, image: await loadImage(url) };
+      return { ...scene, image: await loadImage(scene.source) };
     }),
   );
 }

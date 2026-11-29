@@ -1015,7 +1015,9 @@ export function createApiServer(options?: {
         } catch (err) {
           if (!res.headersSent) throw err;
           // The early answer is already applied on the client; the verification just ends here.
-          console.warn(`[voice-live-turn] verification failed after early result: ${String(err)}`);
+          console.warn(
+            `[voice-live-turn] verification failed after early result: ${redactSecrets(String(err))}`,
+          );
           res.end();
         }
         return;
