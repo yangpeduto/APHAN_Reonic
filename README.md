@@ -9,7 +9,7 @@ Built for the **Reonic track** at **Big Berlin Hack 2026**, the live extraction,
 - **Judges need no keys of their own:** all partner keys (Gemini, Gradium, Tavily, Vonage, ClickHouse) live only as server-side environment variables on the host. The browser never sees them.
 - **First open can take ~50 s:** the free Render instance sleeps after 15 min idle. After waking, the server pre-warms the five demo cases `TC-01`–`TC-05` so their checklists load fast.
 - **Honest labels:** results analysed by Gemini show **`Live`**. If the AI is unavailable, the UI says **`Demo (ohne KI)`** / `Demo-Modus · ohne KI` and falls back to the rule-based demo matcher. We never present demo output as live AI.
-- **2-minute demo video:** _link added at submission_ · **Aikido report:** see [Partner Technologies](#4-partner-technologies).
+- **2-minute demo video:** **[youtu.be/uyT8_fIXyLQ](https://youtu.be/uyT8_fIXyLQ)** · **Aikido report:** see [Aikido Security Report](#aikido-security-report).
 - **Run it yourself:** see [Setup](#6-setup) (Node 24+, `npm ci && npm start`; works without keys in demo mode).
 
 ### Live Studio UI Preview (Synthetic Cases `TC-04` & `TC-03`)

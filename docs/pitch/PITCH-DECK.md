@@ -150,4 +150,4 @@ Assuming **200 site visits/year** (50 built systems at 25% close rate) and an in
   3. Feed ClickHouse planner-override telemetry (`humanEdited: true`) into continuous prompt & rule calibration.
 
 **Thank you — Questions?**  
-Repo: `github.com/yangpeduto/APHAN_Reonic` _(public before Sunday 13:00 CET)_ · Demo Video: _[Insert final ≤ 2:00 link]_
+Repo: [`github.com/yangpeduto/APHAN_Reonic`](https://github.com/yangpeduto/APHAN_Reonic) · Demo Video: [youtu.be/uyT8_fIXyLQ](https://youtu.be/uyT8_fIXyLQ)
