@@ -10,7 +10,7 @@ Kern-Endpunkte (vollständige Tabelle im [`README.md`](../README.md)):
 - `POST /api/analyze` — 5-Stufen-Pipeline (parallele Vision- + Transkript-Extraktion → deterministischer Verifier → Euro-Risiko-Radar + Tavily)
 - `GET /api/schemas`, `GET /api/test-cases`, `GET /api/test-case-photo/:caseId/:file`
 - `POST /api/voice-note`, `POST /api/video-ingest`, `POST /api/voice-warning` (Gradium STT/TTS)
-- `POST /api/customer-request` (erfordert Sitzung; Kontingente pro `visitId`, pro gehashter Empfängernummer, pro Sitzung und global), `POST /api/customer-request/verify`, `POST /api/customer-request/upload` (Homeowner-Link-Routen mit eigenem 128-Bit-Ticket-Token + 2FA-Prüfung ohne Berater-Session-Cookie)
+- `POST /api/customer-request` (erfordert Sitzung; Kontingente pro `visitId`, pro gehashter Empfängernummer, pro Sitzung und global; SMS-Text nutzt ausschließlich serverseitige Schema-Labels statt Client-Freitext; bei aktivem Live-SMS kein stilles Downgrade auf den Demo-Code), `POST /api/customer-request/verify` (4-KB-Body-Limit, Rate-Limit pro Token-Hash + strikter separater Bucket für ungültige Tokens), `POST /api/customer-request/upload` (Homeowner-Link-Routen mit eigenem 128-Bit-Ticket-Token + 2FA-Prüfung ohne Berater-Session-Cookie; prüft Token/2FA-Status vor Bilddekodierung, setzt Dateinamen serverseitig neutral auf `kunden-nachreichung-<itemId>.<ext>` und liefert immer `status: "needs_human"` mit Hinweis „vom Kunden nachgereicht – bitte prüfen“)
 - `POST /api/eval/run`, `GET /api/eval/history`, `GET /api/analytics/summary` (Eval-Suite + ClickHouse-Aggregation)
 
 Invariante Regeln:
@@ -76,7 +76,7 @@ Regeln für die UI:
 Zwei Varianten, gleiche Antwort:
 
 - **Roh-Upload (empfohlen):** `Content-Type: video/mp4 | video/quicktime | video/webm`, Body = Videodatei, max. **96 MB**. Optional in der URL: `?id=…&fileName=…&language=de`. Im Browser: `ingestVideoViaServer(file)`.
-- **JSON:** `{ mimeType, base64Data, id?, fileName?, language? }`, max. ca. 32 MB Video.
+- **JSON (nur Kurzclips):** `{ mimeType, base64Data, id?, fileName?, language? }`, max. ca. 3 MB Video (4 MB Base64). Größere Videos über den Roh-Upload senden.
 
 Antwort (`VideoIngestResponse`):
 
