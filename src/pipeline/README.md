@@ -1,6 +1,6 @@
 # Pipeline & Server-API (Zone 1 — Yang, `pipeline/*`)
 
-Vollständige Umsetzung der Pakete **F1 + F3 + F4 (API) + F5 (Runner)** aus [`docs/RECHERCHE-USP.md`](../../docs/RECHERCHE-USP.md):
+Vollständige Umsetzung der Pakete **F1 + F3 + F4 (API) + F5 (Runner)**:
 
 1. **`schema.ts` (Schema-agnostisch):** Liest beliebige Reonic-Checklisten (`Title`, `Radio`, `Checkbox`, `Freetext`, `Image`, `Signature`). Lädt automatisch JSON-Vorlagen aus `data/reonic-challenge/checklist/examples/`, sobald das ZIP entpackt ist, und liefert standardmäßig zwei Schemata (`PV + Wärmepumpe` & `Wallbox/Elektro`) für den Live-Schema-Wechsel in Akt 4.
 2. **`analyze.ts` + `verifier.ts` (5-Stufen-Pipeline & deterministischer Verifier):**

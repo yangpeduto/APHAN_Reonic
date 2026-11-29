@@ -16,3 +16,17 @@ data/reonic-challenge/
 !data/demo-camera/*.mp4
 *.mov
 HANDOFF.md
+
+# Interne Team-Dokus: bleiben lokal, nicht im öffentlichen Repo
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/CONTRIBUTING.md
+/docs/README.md
+/docs/BRANCHES-UND-AUFGABEN.md
+/docs/SUBMISSION-CHECKLIST.md
+/docs/AIKIDO-UI-FINDINGS.md
+/docs/RECHERCHE-USP.md
+/docs/archiv/
+/src/components/ui-brainstorming/UI-RULES.md
+/src/components/ui-brainstorming/README.md

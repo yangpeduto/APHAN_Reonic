@@ -25,11 +25,5 @@
 # --- Zone 4: Gemeinsamer Datenvertrag & Organisation (nur nach kurzer Absprache!) ---
 /src/domain.ts @yangpeduto @saschaalexanderwirth
 /docs/CONTRACT.md @yangpeduto @saschaalexanderwirth
-/docs/README.md @yangpeduto @saschaalexanderwirth
-/docs/archiv/ @yangpeduto @saschaalexanderwirth
-/docs/BRANCHES-UND-AUFGABEN.md @yangpeduto @saschaalexanderwirth
-/docs/SUBMISSION-CHECKLIST.md @yangpeduto @saschaalexanderwirth
 /README.md @yangpeduto @saschaalexanderwirth
-/CONTRIBUTING.md @yangpeduto @saschaalexanderwirth
-/AGENTS.md @yangpeduto @saschaalexanderwirth
 /.github/ @yangpeduto @saschaalexanderwirth
