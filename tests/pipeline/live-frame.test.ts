@@ -708,10 +708,10 @@ test('video-scan: "also fulfilled" only lists requested points on a passed frame
   assert.equal(photo.alsoCheckedIds, undefined, 'the photo check judges one point only');
 });
 
-test('live scan asks a fast model first, the default models stay behind it', async () => {
+test('live scan asks only fast models, a stale answer is never waited for', async () => {
   const { getServerConfig } = await import('../../server/env.ts');
   const cfg = getServerConfig();
-  assert.match(cfg.geminiLiveModels[0], /flash-lite/);
-  for (const model of cfg.geminiModels) assert.ok(cfg.geminiLiveModels.includes(model));
+  assert.ok(cfg.geminiLiveModels.length >= 1);
+  for (const model of cfg.geminiLiveModels) assert.match(model, /flash-lite/);
   assert.ok(!cfg.geminiLiveModels.some((m) => /2\.5/.test(m)));
 });

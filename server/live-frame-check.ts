@@ -840,10 +840,11 @@ async function probePhotoRotation(imageBase64: string): Promise<string | null> {
 }
 
 /**
- * How the live scan asks the model. Measured 29.11.2026 (see `LIVE_SCAN_TUNING` notes in the
- * commit): the default flash model answered a frame in 3.3 to 7.9 s, so a walk got about one
- * answer per part; a flash-lite model answers in about 1 s with the same strictness on the walk
- * and fault videos. The configured default models stay behind it as fallback.
+ * How the live scan asks the model. Measured 29.11.2026 on the Testkamera media: the default
+ * flash model answered a frame in 3.3 to 7.9 s, so a walk got about one answer per part;
+ * gemini-3.5-flash-lite (MINIMAL thinking, 640 px) answers in about 1 s and never passed a frame
+ * of the shaky, dark or wrong-part videos. Only fast models: as fallback the default ones
+ * answered after 22 and 35 s, long after the camera had moved on.
  */
 export type LiveScanTuning = {
   models?: string[];
@@ -856,7 +857,8 @@ export type LiveScanTuning = {
 export const LIVE_SCAN_TUNING: Required<Omit<LiveScanTuning, 'models'>> = {
   thinkingLevel: 'MINIMAL',
   mediaResolution: 'MEDIA_RESOLUTION_MEDIUM',
-  attemptTimeoutMs: 4_000,
+  // Two fast models, one try each: at most about 7 s, below the camera's 8 s timeout.
+  attemptTimeoutMs: 3_500,
 };
 
 export async function checkLiveFrame(input: {
@@ -937,6 +939,7 @@ export async function checkLiveFrame(input: {
     ...(fast
       ? {
           models: scan.models ?? cfg.geminiLiveModels,
+          attemptsPerModel: 1,
           thinkingLevel: scan.thinkingLevel,
           mediaResolution: scan.mediaResolution,
         }
