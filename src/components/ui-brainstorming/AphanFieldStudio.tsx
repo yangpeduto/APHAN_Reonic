@@ -3335,17 +3335,24 @@ export function AphanFieldStudio({
                         !needsAttention(i) && !visitPendingAnswers.some((p) => p.itemId === i.id),
                     ).length;
                     return (
-                      <span
-                        className="dd-visit-progress"
-                        role="img"
-                        aria-label={`${done} von ${scopedItems.length} erledigt`}
+                      <button
+                        type="button"
+                        className={`dd-visit-progress ${done === scopedItems.length ? 'is-complete' : ''}`}
+                        aria-label={`Hausbesuch abschließen (${done} von ${scopedItems.length} erledigt)`}
+                        onClick={handleFinishVisitClick}
                         style={{ '--dd-progress': done / scopedItems.length } as CSSProperties}
                       >
                         <span className="dd-visit-progress-count" aria-hidden="true">
                           {done}
                           <span>/{scopedItems.length}</span>
                         </span>
-                      </span>
+                        <Check
+                          className="dd-visit-progress-done"
+                          size={18}
+                          strokeWidth={2.6}
+                          aria-hidden="true"
+                        />
+                      </button>
                     );
                   })()}
                 </div>
@@ -4026,7 +4033,18 @@ export function AphanFieldStudio({
                             title={formatEvidencePillLabel(ev)}
                             onClick={() => setActiveEvidenceId(id)}
                           >
-                            {formatEvidencePillLabel(ev)}
+                            {(() => {
+                              const label = formatEvidencePillLabel(ev);
+                              const cut = label.indexOf(' · ');
+                              return cut > 0 ? (
+                                <>
+                                  <span className="dd-pill-head">{label.slice(0, cut)}</span>
+                                  <span className="dd-pill-tail">{label.slice(cut)}</span>
+                                </>
+                              ) : (
+                                label
+                              );
+                            })()}
                           </button>
                         );
                       })}

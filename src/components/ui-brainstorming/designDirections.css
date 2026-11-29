@@ -26,16 +26,13 @@
 
 .dd-visit-progress {
   display: none;
-}
-
-.ap-design-switch {
-  flex-shrink: 0;
-}
-
-.ap-design-switch button {
-  min-width: 30px;
-  padding-inline: 9px;
-  justify-content: center;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
 
 /* ---------- 2. Tokens ---------- */
@@ -95,249 +92,105 @@
   --dd-bar-fill-sel: var(--ap-bg-dark);
 }
 
-/* A · Reonic-nah: warm paper, deep blue night, one confident blue, a little sun. */
+/* A · Reonic-nah, nach Saschas Apple-Regeln (29.11.):
+   Navy für dunkle Flächen, ein Blau für Aktion und aktiven Zustand, reines Weiß für alle hellen
+   Flächen, kühle neutrale Grautöne für Linien, Nebentext und Innenflächen. Kein Schwarz als
+   Fläche, kein Beige, keine Verläufe als Schmuck. Eine Warnfarbe, nur in kleinen Zeichen. */
 .ap-app[data-design='a'] {
-  /* Sascha 29.11.: no serif anywhere, one clean sans for titles and questions. */
   --dd-title-size: 34px;
   --dd-title-weight: 700;
-  --dd-title-track: -0.018em;
+  --dd-title-track: -0.022em;
   --dd-question-weight: 600;
-  --dd-question-track: -0.012em;
+  --dd-question-track: -0.016em;
 
+  /* One card language: 16 for groups and cards, 14 for tiles, 12 inside cards. */
   --dd-r-shell: 44px;
-  --dd-r-sheet: 30px;
-  --dd-r-card: 28px;
-  --dd-r-inner: 20px;
-  --dd-r-row: 16px;
-  --dd-r-zone: 18px;
-  --dd-r-thumb: 12px;
+  --dd-r-sheet: 24px;
+  --dd-r-card: 16px;
+  --dd-r-inner: 12px;
+  --dd-r-row: 12px;
+  --dd-r-zone: 14px;
+  --dd-r-thumb: 10px;
+  --dd-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --dd-dur: 280ms;
 
+  --dd-navy: #0f1a33;
+  --dd-navy-raised: #1a2b57;
+  --dd-navy-glass: rgba(15, 26, 51, 0.84);
   --dd-blue: #1f6beb;
-  /* Progress (zone bars, visit ring) in the brand blue family instead of yellow. */
-  --dd-sun: linear-gradient(90deg, #8fbaff, #3f86f6);
+  --dd-blue-tint: #e8f0fe;
+  --dd-gray-1: #f2f4f7;
+  --dd-gray-2: #e4e7ec;
+  --dd-gray-3: #8a93a3;
+  --dd-ring: #1f6beb;
   --dd-accent: var(--dd-blue);
   --dd-accent-fg: #ffffff;
   --dd-ok: var(--dd-blue);
-  --dd-warn: #c2410c;
-  --dd-warn-bg: #fff3eb;
-  --dd-cost: #a14a00;
-  --dd-cost-bg: #ffb020;
-  --dd-cost-fg: #1b1d20;
+  --dd-warn: #d9480f;
+  --dd-warn-bg: #ffffff;
+  --dd-cost: var(--ap-ink);
+  --dd-cost-bg: var(--dd-warn);
+  --dd-cost-fg: #ffffff;
+  --dd-btn-shadow: none;
+  --dd-bar-fill: var(--dd-ring);
+  --dd-bar-fill-sel: var(--dd-blue);
+  --dd-rec-bg: var(--dd-navy-raised);
+  --dd-rec-border: rgba(255, 255, 255, 0.28);
+  --dd-rec-shadow: 0 1px 2px rgba(10, 18, 38, 0.3), 0 12px 28px -16px rgba(10, 18, 38, 0.7);
 }
 
 .ap-app[data-design='a'].ap-mono-dark {
-  --ap-bg-outer: #0a0f20;
-  --ap-bg-dark: #101a34;
+  --ap-bg-outer: #0a1226;
+  --ap-bg-dark: #0f1a33;
   --ap-bg-pill: rgba(255, 255, 255, 0.08);
   --ap-border-dark: rgba(255, 255, 255, 0.1);
-  --ap-fg-light: #f8f7f3;
-  --ap-fg-muted: #aab2c8;
-  --ap-stone: #fcfbf8;
-  --ap-stone-elevated: #f3f1ea;
-  --ap-stone-pill: #e9e6dc;
-  --ap-stone-line: rgba(27, 29, 32, 0.08);
-  --ap-ink: #1b1d20;
-  --ap-ink-soft: #5b5e66;
-  --ap-ink-faint: #7c7f86;
+  --ap-fg-light: #ffffff;
+  --ap-fg-muted: #a3aec6;
+  --ap-stone: #ffffff;
+  --ap-stone-elevated: #f2f4f7;
+  --ap-stone-pill: #e4e7ec;
+  --ap-stone-line: rgba(16, 24, 40, 0.09);
+  --ap-ink: #111827;
+  --ap-ink-soft: #5b6475;
+  --ap-ink-faint: #8a93a3;
   --ap-cta: #1f6beb;
   --ap-cta-fg: #ffffff;
-  --ap-warn: #c2410c;
-  --dd-head-bg:
-    radial-gradient(130% 70% at 0% -10%, rgba(52, 125, 255, 0.34), transparent 60%),
-    linear-gradient(#13204a, #0f1830 70%);
-  --dd-card-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 18px 40px -22px rgba(0, 0, 0, 0.7);
-  --dd-btn-shadow: 0 10px 24px -12px rgba(31, 107, 235, 0.7);
-  --dd-zone-sel-bg: #f8f7f3;
-  --dd-zone-sel-fg: #101a34;
+  --ap-warn: #d9480f;
+  --dd-head-bg: #0f1a33;
+  --dd-ring: #5b9bff;
+  --dd-card-shadow: 0 1px 2px rgba(10, 18, 38, 0.25), 0 12px 28px -18px rgba(10, 18, 38, 0.8);
+  --dd-float-shadow: 0 24px 60px -20px rgba(10, 18, 38, 0.8);
+  --dd-zone-bg: rgba(255, 255, 255, 0.07);
+  --dd-zone-sel-bg: #ffffff;
+  --dd-zone-sel-fg: #0f1a33;
+  --dd-bar-fill-sel: #1f6beb;
 }
 
 .ap-app[data-design='a'].ap-mono-light {
-  --ap-bg-outer: #f1eee6;
-  --ap-bg-dark: #fbfaf6;
-  --ap-bg-pill: rgba(27, 29, 32, 0.05);
-  --ap-border-dark: rgba(27, 29, 32, 0.1);
-  --ap-fg-light: #1b1d20;
-  --ap-fg-muted: #5b5e66;
+  --ap-bg-outer: #ffffff;
+  --ap-bg-dark: #ffffff;
+  --ap-bg-pill: #f2f4f7;
+  --ap-border-dark: rgba(16, 24, 40, 0.1);
+  --ap-fg-light: #111827;
+  --ap-fg-muted: #5b6475;
   --ap-stone: #ffffff;
-  --ap-stone-elevated: #f5f3ed;
-  --ap-stone-pill: #ebe8df;
-  --ap-stone-line: rgba(27, 29, 32, 0.08);
-  --ap-ink: #1b1d20;
-  --ap-ink-soft: #5b5e66;
-  --ap-ink-faint: #7c7f86;
+  --ap-stone-elevated: #f2f4f7;
+  --ap-stone-pill: #e4e7ec;
+  --ap-stone-line: rgba(16, 24, 40, 0.09);
+  --ap-ink: #111827;
+  --ap-ink-soft: #5b6475;
+  --ap-ink-faint: #8a93a3;
   --ap-cta: #1f6beb;
   --ap-cta-fg: #ffffff;
-  --ap-warn: #c2410c;
-  --dd-head-bg:
-    radial-gradient(120% 60% at 100% -10%, rgba(255, 176, 32, 0.16), transparent 55%),
-    radial-gradient(120% 70% at 0% 0%, rgba(31, 107, 235, 0.09), transparent 62%), #fbfaf6;
-  --dd-card-border: rgba(27, 29, 32, 0.06);
-  --dd-card-shadow: 0 1px 2px rgba(27, 29, 32, 0.05), 0 14px 32px -20px rgba(27, 29, 32, 0.28);
-  --dd-float-shadow: 0 24px 60px -20px rgba(27, 29, 32, 0.22);
-  --dd-btn-shadow: 0 10px 24px -12px rgba(31, 107, 235, 0.55);
-  --dd-zone-bg: rgba(27, 29, 32, 0.045);
-}
-
-/* B · Edel monochrom: black and white, light and layers, fine hairlines, quiet motion. */
-.ap-app[data-design='b'] {
-  --dd-title-size: 34px;
-  --dd-title-weight: 700;
-  --dd-title-track: -0.032em;
-  --dd-question-weight: 600;
-  --dd-question-track: -0.024em;
-  --dd-eyebrow-size: 11.5px;
-  --dd-eyebrow-weight: 600;
-  --dd-eyebrow-track: 0.07em;
-  --dd-eyebrow-case: uppercase;
-
-  --dd-r-shell: 48px;
-  --dd-r-sheet: 34px;
-  --dd-r-card: 24px;
-  --dd-r-inner: 16px;
-  --dd-r-row: 12px;
-  --dd-r-zone: 14px;
-  --dd-r-thumb: 9px;
-  --dd-ease: cubic-bezier(0.25, 0.9, 0.3, 1);
-}
-
-.ap-app[data-design='b'].ap-mono-dark {
-  --ap-bg-outer: #000000;
-  --ap-bg-dark: #0a0a0b;
-  --ap-bg-pill: rgba(255, 255, 255, 0.08);
-  --ap-border-dark: rgba(255, 255, 255, 0.09);
-  --ap-fg-light: #f5f5f7;
-  --ap-fg-muted: #9a9aa1;
-  --ap-stone: #ffffff;
-  --ap-stone-elevated: #f5f5f7;
-  --ap-stone-pill: #e8e8ed;
-  --ap-stone-line: rgba(0, 0, 0, 0.07);
-  --ap-ink: #1d1d1f;
-  --ap-ink-soft: #6e6e73;
-  --ap-ink-faint: #8e8e93;
-  --ap-cta: #1d1d1f;
-  --ap-cta-fg: #ffffff;
-  --ap-warn: #1d1d1f;
-  --dd-head-bg:
-    radial-gradient(90% 50% at 50% -14%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%),
-    linear-gradient(#121214, #0a0a0b 45%);
-  --dd-card-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 1px rgba(0, 0, 0, 0.25),
-    0 22px 44px -24px rgba(0, 0, 0, 0.9);
-  --dd-btn-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.2),
-    0 10px 22px -10px rgba(0, 0, 0, 0.45);
-  --dd-zone-bg: transparent;
-}
-
-.ap-app[data-design='b'].ap-mono-light {
-  --ap-bg-outer: #e9e9ee;
-  --ap-bg-dark: #f5f5f7;
-  --ap-bg-pill: rgba(0, 0, 0, 0.05);
-  --ap-border-dark: rgba(0, 0, 0, 0.08);
-  --ap-fg-light: #1d1d1f;
-  --ap-fg-muted: #6e6e73;
-  --ap-stone: #ffffff;
-  --ap-stone-elevated: #f5f5f7;
-  --ap-stone-pill: #e8e8ed;
-  --ap-stone-line: rgba(0, 0, 0, 0.07);
-  --ap-ink: #1d1d1f;
-  --ap-ink-soft: #6e6e73;
-  --ap-ink-faint: #8e8e93;
-  --ap-cta: #1d1d1f;
-  --ap-cta-fg: #ffffff;
-  --ap-warn: #1d1d1f;
-  --dd-head-bg: linear-gradient(#fbfbfd, #f5f5f7 50%);
-  --dd-card-border: rgba(0, 0, 0, 0.05);
-  --dd-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 16px 34px -22px rgba(0, 0, 0, 0.3);
-  --dd-float-shadow: 0 30px 70px -24px rgba(0, 0, 0, 0.25);
-  --dd-btn-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.16),
-    0 10px 22px -10px rgba(0, 0, 0, 0.35);
-  --dd-zone-bg: transparent;
-}
-
-/* C · Werkzeug: dense, crisp, strong numerals, status colour only where it means something. */
-.ap-app[data-design='c'] {
-  --dd-font-num: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-  --dd-title-size: 28px;
-  --dd-title-weight: 800;
-  --dd-title-track: -0.03em;
-  --dd-question-weight: 700;
-  --dd-question-track: -0.02em;
-  --dd-eyebrow-size: 11px;
-  --dd-eyebrow-weight: 700;
-  --dd-eyebrow-track: 0.08em;
-  --dd-eyebrow-case: uppercase;
-
-  --dd-r-shell: 36px;
-  --dd-r-sheet: 22px;
-  --dd-r-card: 16px;
-  --dd-r-inner: 10px;
-  --dd-r-row: 8px;
-  --dd-r-zone: 10px;
-  --dd-r-btn: 12px;
-  --dd-r-check: 7px;
-  --dd-r-thumb: 6px;
-  --dd-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --dd-dur: 160ms;
-
-  --dd-ok: #0b7a52;
-  --dd-warn: #d92d20;
-  --dd-warn-bg: #fef3f2;
-  --dd-cost: #a83f06;
-  --dd-cost-bg: #f79009;
-  --dd-cost-fg: #0a0d12;
-}
-
-.ap-app[data-design='c'].ap-mono-dark {
-  --ap-bg-outer: #08090b;
-  --ap-bg-dark: #121418;
-  --ap-bg-pill: rgba(255, 255, 255, 0.07);
-  --ap-border-dark: rgba(255, 255, 255, 0.12);
-  --ap-fg-light: #ffffff;
-  --ap-fg-muted: #a7aeb8;
-  --ap-stone: #ffffff;
-  --ap-stone-elevated: #f2f4f7;
-  --ap-stone-pill: #e4e7ec;
-  --ap-stone-line: rgba(16, 24, 40, 0.12);
-  --ap-ink: #0a0d12;
-  --ap-ink-soft: #475467;
-  --ap-ink-faint: #667085;
-  --ap-cta: #0a0d12;
-  --ap-cta-fg: #ffffff;
-  --ap-warn: #d92d20;
-  --dd-card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 20px -12px rgba(0, 0, 0, 0.8);
-  --dd-btn-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.08);
-  --dd-zone-bg: rgba(255, 255, 255, 0.05);
-}
-
-.ap-app[data-design='c'].ap-mono-light {
-  --ap-bg-outer: #e7eaee;
-  --ap-bg-dark: #ffffff;
-  --ap-bg-pill: rgba(16, 24, 40, 0.05);
-  --ap-border-dark: rgba(16, 24, 40, 0.16);
-  --ap-fg-light: #0a0d12;
-  --ap-fg-muted: #344054;
-  --ap-stone: #ffffff;
-  --ap-stone-elevated: #f2f4f7;
-  --ap-stone-pill: #e4e7ec;
-  --ap-stone-line: rgba(16, 24, 40, 0.14);
-  --ap-ink: #0a0d12;
-  --ap-ink-soft: #344054;
-  --ap-ink-faint: #667085;
-  --ap-cta: #0a0d12;
-  --ap-cta-fg: #ffffff;
-  --ap-warn: #d92d20;
-  --dd-card-bg: #ffffff;
-  --dd-card-border: rgba(16, 24, 40, 0.18);
-  --dd-card-shadow: 0 1px 0 rgba(16, 24, 40, 0.06);
-  --dd-float-shadow: 0 0 0 1px rgba(16, 24, 40, 0.14), 0 18px 40px -24px rgba(16, 24, 40, 0.4);
-  --dd-btn-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.5);
+  --ap-warn: #d9480f;
+  --dd-head-bg: #ffffff;
+  --dd-card-border: #e4e7ec;
+  --dd-card-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -18px rgba(16, 24, 40, 0.2);
+  --dd-float-shadow: 0 24px 60px -24px rgba(16, 24, 40, 0.25);
   --dd-zone-bg: #f2f4f7;
-  --dd-zone-sel-bg: #0a0d12;
+  --dd-zone-sel-bg: #0f1a33;
   --dd-zone-sel-fg: #ffffff;
-  --dd-bar-fill: #0a0d12;
-  --dd-bar-fill-sel: #ffffff;
+  --dd-bar-fill-sel: #5b9bff;
 }
 
 /* ---------- 3. Shared component layer ---------- */
@@ -690,9 +543,52 @@
 }
 
 /* ==========================================================================
-   4a. Direction A · Reonic-nah
-   Wow: the visit as one sun ring next to the name. It fills as answers land.
+   4a. Direction A · Reonic-nah (Apple-Durchgang)
+   Wow: der Fortschrittsring neben dem Namen zeigt den ganzen Besuch und ist zugleich der
+   Einstieg zum Abschließen (ersetzt in A den Haken oben rechts).
    ========================================================================== */
+
+/* ---- Page, shell, rhythm ---- */
+.ap-app[data-design='a'].ap-mono-light:not(#dd)[data-device='handy'] .ap-left-pane {
+  box-shadow:
+    0 0 0 1px #e4e7ec,
+    0 24px 60px -30px rgba(16, 24, 40, 0.25);
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy'] .ap-dark-header {
+  padding: 20px 20px 24px;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy'] .ap-sheet {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card {
+  margin-bottom: 16px;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-sheet {
+  border-top: 1px solid #e4e7ec;
+}
+
+/* ---- Demo bar: solid surfaces, nothing translucent on top of content ---- */
+.ap-app[data-design='a']:not(#dd) .ap-demo-menu-pop {
+  background: var(--ap-bg-dark);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--ap-border-dark);
+  box-shadow: var(--dd-float-shadow);
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-toolbar-eval-btn.active {
+  background: var(--dd-navy);
+}
+
+/* ---- Visit header: no second check button, the ring is the way to finish ---- */
+.ap-app[data-design='a']:not(#dd) .ap-finish-btn {
+  display: none;
+}
 
 .ap-app[data-design='a']:not(#dd) .ap-visit-title {
   display: flex;
@@ -712,11 +608,30 @@
   flex-shrink: 0;
   width: var(--dd-ring-size);
   height: var(--dd-ring-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ap-fg-light);
+  font: inherit;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  transition: --dd-progress 900ms var(--dd-ease);
-  animation: dd-ring-in 1100ms 150ms var(--dd-ease) backwards;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    --dd-progress 900ms var(--dd-ease),
+    transform 300ms var(--dd-ease);
+  animation: dd-ring-in 1000ms 150ms var(--dd-ease) backwards;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress:active {
+  transform: scale(0.94);
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress:focus-visible {
+  outline: 2px solid var(--dd-ring);
+  outline-offset: 3px;
 }
 
 .ap-app[data-design='a']:not(#dd) .dd-visit-progress::before {
@@ -725,23 +640,22 @@
   inset: 0;
   border-radius: 50%;
   background: conic-gradient(
-    #8fbaff 0deg,
-    #3f86f6 calc(var(--dd-progress) * 360deg),
-    var(--dd-ring-track) calc(var(--dd-progress) * 360deg)
+    var(--dd-ring) calc(var(--dd-progress) * 360deg),
+    var(--dd-ring-track) 0
   );
   -webkit-mask: radial-gradient(
     farthest-side,
-    transparent calc(100% - 5px),
-    #000 calc(100% - 4.5px)
+    transparent calc(100% - 4px),
+    #000 calc(100% - 3.5px)
   );
-  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
 }
 
 .ap-app[data-design='a']:not(#dd) .dd-visit-progress-count {
+  position: relative;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.02em;
-  color: var(--ap-fg-light);
   font-variant-numeric: tabular-nums;
 }
 
@@ -751,21 +665,41 @@
   color: var(--ap-fg-muted);
 }
 
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress-done {
+  display: none;
+}
+
+/* Everything done: the ring is full and shows a small check. */
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress.is-complete {
+  background: var(--dd-blue);
+  color: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress.is-complete::before,
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress.is-complete .dd-visit-progress-count {
+  display: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .dd-visit-progress.is-complete .dd-visit-progress-done {
+  display: block;
+  position: relative;
+}
+
 .ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .ap-visit-title {
   gap: 10px;
   justify-content: center;
 }
 
 .ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress {
-  --dd-ring-size: 38px;
+  --dd-ring-size: 50px;
 }
 
 .ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress-count {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .ap-app[data-design='a']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress-count span {
-  display: none;
+  font-size: 10px;
 }
 
 @keyframes dd-ring-in {
@@ -774,19 +708,104 @@
   }
 }
 
-/* Zone bars carry the same sun. */
-.ap-app[data-design='a']:not(#dd) .ap-zone-bar span,
-.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
-  background: var(--dd-sun);
+/* Live and offline pills in the header: navy or white, never black. */
+.ap-app[data-design='a'].ap-mono-dark:not(#dd) .ap-status-pill.is-recording {
+  background: #ffffff;
+  color: var(--dd-navy);
+  border-color: #ffffff;
 }
 
-.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected {
-  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.55);
+.ap-app[data-design='a'].ap-mono-dark:not(#dd) .ap-status-pill.is-recording .ap-rec-dot {
+  background: var(--dd-warn);
 }
 
-/* Day capsule and pills: the confident blue only where something is chosen. */
-.ap-app[data-design='a']:not(#dd) .ap-quiet-tabs button[aria-pressed='true'] {
+.ap-app[data-design='a'].ap-mono-dark:not(#dd) .ap-status-pill.is-offline {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-status-pill.is-recording {
+  background: var(--dd-navy);
+  color: #ffffff;
+  border-color: var(--dd-navy);
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-status-pill.is-recording .ap-rec-dot {
+  background: #ff8a5c;
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-status-pill.is-offline {
+  background: var(--dd-gray-1);
+  color: var(--ap-ink);
+}
+
+/* ---- Question card: a quiet borderless check chip, no circle ring or black disc ---- */
+.ap-app[data-design='a']:not(#dd) .ap-question-check-btn {
+  border-radius: 10px;
+  background: var(--dd-blue-tint);
+  border: 0;
   color: var(--dd-blue);
+  transition:
+    background-color 200ms var(--dd-ease),
+    border-color 200ms var(--dd-ease),
+    color 200ms var(--dd-ease),
+    transform 300ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-question-check-btn:hover {
+    background: var(--dd-blue-tint);
+    border-color: var(--dd-blue);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-check-btn:active {
+  background: var(--dd-blue);
+  border-color: var(--dd-blue);
+  color: #ffffff;
+  transform: scale(0.9);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-question-check-btn {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-question-check-btn:active {
+  background: #ffffff;
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-waveform span {
+  background: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) :is(.ap-answer-ok, .ap-pending-notice-ok) {
+  background: var(--dd-blue);
+  border-color: var(--dd-blue);
+  color: #ffffff;
+}
+
+/* ---- Zones ---- */
+.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected :is(.ap-zone-name, .ap-zone-count span) {
+  color: color-mix(in srgb, var(--dd-zone-sel-fg) 62%, transparent);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-zone-card.selected .ap-zone-bar {
+  background: color-mix(in srgb, var(--dd-zone-sel-fg) 16%, transparent);
+}
+
+/* ---- Checklist: weight and contrast carry the hierarchy, colour only in the small marks ---- */
+.ap-app[data-design='a']:not(#dd) .ap-quiet-tabs {
+  background: var(--dd-gray-1);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-quiet-tabs button[aria-pressed='true'] {
+  background: #ffffff;
+  color: var(--dd-blue);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12);
 }
 
 .ap-app[data-design='a']:not(#dd) .ap-tab-count {
@@ -794,495 +813,255 @@
   color: #ffffff;
 }
 
-.ap-app[data-design='a']:not(#dd) .ap-timeline-row.is-featured .ap-timeline-dot {
+.ap-app[data-design='a']:not(#dd) .ap-row.active {
+  background: var(--dd-gray-1);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-row:not(.active):hover {
+    background: #f7f8fa;
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-row:active {
+  background: var(--dd-gray-1);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-row-sub,
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-row-sub.conflict, .ap-row-sub.needs_human, .ap-row-sub.missing) {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-row-audio {
+  background: var(--dd-gray-1);
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-chevron {
+  color: #c4cad4;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-thumb-wrap {
+  background: var(--dd-gray-1);
+}
+
+.ap-app[data-design='a']:not(#dd) :is(.ap-row-cam-btn, .ap-row-cam-btn:active) {
   background: var(--dd-blue);
-  box-shadow: 0 0 0 4px rgba(31, 107, 235, 0.16);
+  color: #ffffff;
 }
 
-.ap-app[data-design='a']:not(#dd) .ap-appt-card {
-  border-color: rgba(27, 29, 32, 0.07);
-  box-shadow:
-    0 1px 2px rgba(27, 29, 32, 0.04),
-    0 12px 26px -18px rgba(16, 26, 52, 0.35);
+/* ---- Detail drawer, stage, card ---- */
+.ap-app[data-design='a'].ap-mono-dark:not(#dd) :is(.ap-stage-shell, .ap-stage-img) {
+  background: #0a1226;
 }
 
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-stage-tag, .ap-stage-chip, .ap-example-badge, .ap-demo-photo-chip) {
+  background: var(--dd-navy-glass);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-stage-overlay-controls button {
+  background: rgba(15, 26, 51, 0.72);
+}
+
+.ap-app[data-design='a']:not(#dd)
+  :is(
+    .ap-stage-overlay-controls button:hover,
+    .ap-stage-overlay-controls button[aria-pressed='true']
+  ) {
+  background: rgba(15, 26, 51, 0.92);
+}
+
+.ap-app[data-design='a']:not(#dd) :is(.ap-example-stage, .ap-example-thumb) {
+  background: var(--dd-navy);
+}
+
+/* The stage tag names the evidence already; the pill only needs its number. */
+.ap-app[data-design='a']:not(#dd) .ap-source-pills .dd-pill-tail {
+  display: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-eur-pill {
+  padding: 0;
+  background: transparent;
+  color: var(--ap-ink);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* Inner surfaces: one cool grey in both modes, no ring, no second card look. */
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-confirmed-box, .ap-risk-box, .ap-conflict-choice, .ap-stat-strip > div) {
+  background: var(--dd-gray-1);
+  box-shadow: none;
+}
+
+/* The signature card already says "Unterschrift Kunde" in its title. */
+.ap-app[data-design='a']:not(#dd)
+  .ap-detail-card:has(.ap-signature-pad)
+  .ap-detail-meta
+  .ap-eyebrow {
+  display: none;
+}
+
+/* ---- Finish sheet: one grouped list instead of a stack of boxes ---- */
+.ap-app[data-design='a']:not(#dd) .ap-summary-list {
+  gap: 0;
+  border: 1px solid var(--dd-gray-2);
+  border-radius: var(--dd-r-card);
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-open-entry + .ap-summary-open-entry,
+.ap-app[data-design='a']:not(#dd) .ap-summary-list > .ap-summary-open-row + .ap-summary-open-row {
+  border-top: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-open-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-summary-open-row:hover {
+    background: #f7f8fa;
+  }
+}
+
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-summary-counts-card, .ap-summary-risk-card, .ap-summary-file-box) {
+  border: 0;
+  background: var(--dd-gray-1);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  padding-bottom: 20px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-secondary,
+.ap-app[data-design='a']:not(#dd) .ap-light-action,
+.ap-app[data-design='a']:not(#dd) .ap-example-link {
+  background: var(--dd-gray-1);
+  border: 0;
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-backdrop {
+  background: rgba(10, 18, 38, 0.6);
+}
+
+/* Count line: break between whole groups, never inside "1 Widerspruch". */
+.ap-app[data-design='a']:not(#dd) .ap-summary-counts-line {
+  text-wrap: balance;
+  word-spacing: 0.02em;
+}
+
+/* ---- Home: a calm list, no rail, no dots, no stripes ---- */
+.ap-app[data-design='a']:not(#dd) .ap-week-indicator {
+  background: var(--dd-blue);
+  box-shadow: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-day-btn.active .ap-day-num {
+  color: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-day-btn.active .ap-day-weekday {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-day-btn.active .ap-day-dot.has-events {
+  background: #ffffff;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline-rail,
+.ap-app[data-design='a']:not(#dd) .ap-appt-address {
+  display: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline {
+  padding-top: 8px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline-row {
+  grid-template-columns: 52px minmax(0, 1fr);
+  column-gap: 8px;
+  padding-bottom: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-time-col {
+  padding-top: 18px;
+  color: var(--ap-ink-soft);
+}
+
+/* The next appointment: only its time turns blue. */
+.ap-app[data-design='a']:not(#dd) .ap-timeline-row.is-featured .ap-time-col {
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-appt-card,
 .ap-app[data-design='a']:not(#dd) .ap-appt-card.featured {
-  box-shadow:
-    inset 3px 0 0 var(--dd-blue),
-    0 1px 2px rgba(27, 29, 32, 0.05),
-    0 18px 34px -18px rgba(16, 26, 52, 0.4);
+  min-height: 68px;
+  padding: 16px 4px 16px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline-row + .ap-timeline-row .ap-appt-card {
+  border-top: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-timeline-row + .ap-timeline-row .ap-time-col {
+  border-top: 1px solid var(--dd-gray-2);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-appt-card:hover {
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-appt-card:active {
+  transform: none;
+  opacity: 0.6;
 }
 
 .ap-app[data-design='a']:not(#dd) .ap-appt-customer {
-  font-family: var(--dd-font-display);
+  font-size: 17px;
   font-weight: 600;
-  font-size: 18px;
 }
 
-.ap-app[data-design='a']:not(#dd) .ap-light-action {
-  background: var(--ap-stone-elevated);
-  border: 1px solid var(--ap-stone-line);
+.ap-app[data-design='a']:not(#dd) .ap-appt-meta {
+  margin-top: 3px;
+  gap: 0;
+  flex-wrap: nowrap;
 }
 
-.ap-app[data-design='a'] {
-  --dd-rec-bg: linear-gradient(160deg, #1d3d8f, #13204a 70%);
-  --dd-rec-border: rgba(140, 180, 255, 0.55);
-  --dd-rec-shadow: 0 0 0 4px rgba(31, 107, 235, 0.22), 0 18px 40px -20px rgba(16, 26, 52, 0.8);
+.ap-app[data-design='a']:not(#dd) .ap-appt-scope {
+  white-space: normal;
+  overflow: visible;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ap-ink-soft);
 }
 
-.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-waveform span {
-  background: #ffd36b;
+/* Title plus one quiet line (the scope). The status lives one level deeper, in the visit. */
+.ap-app[data-design='a']:not(#dd) .ap-appt-status {
+  display: none;
 }
 
-.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-zone-card.selected {
-  background: #1b1d20;
-  color: #ffffff;
-}
-
-.ap-app[data-design='a'].ap-mono-light:not(#dd)
-  .ap-zone-card.selected
-  :is(.ap-zone-name, .ap-zone-count span) {
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-week-indicator {
-  background: #1b1d20;
-}
-
-.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-day-btn.active :is(.ap-day-num) {
-  color: #ffffff;
-}
-
-.ap-app[data-design='a'].ap-mono-light:not(#dd) .ap-day-btn.active .ap-day-weekday {
-  color: rgba(255, 255, 255, 0.7);
-}
-
-/* ==========================================================================
-   4b. Direction B · Edel monochrom
-   Wow: evidence reveal. The photo develops from soft to sharp and the frame draws itself
-   around the component, then the tag arrives. The eye lands exactly on the proof.
-   ========================================================================== */
-
-/* Zones become one glass segmented control. */
-.ap-app[data-design='b']:not(#dd) .ap-zones {
-  gap: 2px;
-  padding: 4px;
-  border-radius: calc(var(--dd-r-zone) + 4px);
-  background: color-mix(in srgb, var(--ap-fg-light) 7%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ap-fg-light) 12%, transparent);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-zone-card.selected {
-  box-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.2),
-    0 8px 18px -8px rgba(0, 0, 0, 0.5);
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zones {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected {
-  background: #ffffff;
-  color: #1d1d1f;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.1),
-    0 6px 14px -8px rgba(0, 0, 0, 0.25);
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd)
-  .ap-zone-card.selected
-  :is(.ap-zone-name, .ap-zone-count span) {
-  color: #6e6e73;
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
-  background: #1d1d1f;
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar {
-  background: rgba(0, 0, 0, 0.08);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-zone-count {
-  font-size: 19px;
-  letter-spacing: -0.03em;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-zone-bar {
-  height: 2px;
-}
-
-/* Hairlines and layered sheet */
-.ap-app[data-design='b']:not(#dd) .ap-sheet {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 -18px 40px -20px rgba(0, 0, 0, 0.6);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-row::after {
-  height: 0.5px;
-  background: rgba(0, 0, 0, 0.12);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-row-title {
-  letter-spacing: -0.016em;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-check {
-  border-width: 1.25px;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-thumb-wrap {
-  box-shadow:
-    inset 0 0 0 0.5px rgba(0, 0, 0, 0.18),
-    0 4px 10px -6px rgba(0, 0, 0, 0.4);
-}
-
-/* Glass where it helps: the drawer, its close button and the stage controls. */
-.ap-app[data-design='b'].ap-mono-dark:not(#dd)[data-device='handy'] .ap-detail-panel {
-  background: rgba(14, 14, 16, 0.78);
-  -webkit-backdrop-filter: saturate(160%) blur(28px);
-  backdrop-filter: saturate(160%) blur(28px);
-  border-color: rgba(255, 255, 255, 0.1);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 -30px 60px -20px rgba(0, 0, 0, 0.7);
-}
-
-.ap-app[data-design='b'].ap-mono-light:not(#dd)[data-device='handy'] .ap-detail-panel {
-  background: rgba(245, 245, 247, 0.86);
-  -webkit-backdrop-filter: saturate(180%) blur(28px);
-  backdrop-filter: saturate(180%) blur(28px);
-}
-
-.ap-app[data-design='b']:not(#dd) :is(.ap-stage-overlay-controls button, .ap-icon-close) {
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-stage-shell {
-  box-shadow:
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
-    0 24px 50px -28px rgba(0, 0, 0, 0.9);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-detail-card {
-  box-shadow: var(--dd-card-shadow);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-source-pills button[aria-pressed='true'] {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 2px 8px rgba(0, 0, 0, 0.3);
-}
-
-/* The reveal */
-.ap-app[data-design='b']:not(#dd) .ap-stage-img {
-  animation: dd-develop 760ms var(--dd-ease) both;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-bbox-svg rect {
-  stroke: #ffffff;
-  stroke-width: 1.75px;
-  stroke-dasharray: 3000;
-  fill: rgba(255, 255, 255, 0.06);
-  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.45));
-  animation: dd-frame-draw 1100ms 380ms var(--dd-ease) both;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-stage-tag {
-  border-radius: 999px;
-  padding: 5px 11px;
-  background: rgba(20, 20, 22, 0.62);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
-  backdrop-filter: saturate(160%) blur(16px);
-  border-color: rgba(255, 255, 255, 0.22);
-  animation: dd-tag-in 520ms 1000ms var(--dd-spring) both;
-}
-
-@keyframes dd-develop {
-  from {
-    filter: blur(14px) saturate(0.6) brightness(0.8);
-    transform: scale(1.04);
-  }
-  to {
-    filter: none;
-    transform: none;
-  }
-}
-
-@keyframes dd-frame-draw {
-  from {
-    stroke-dashoffset: 3000;
-    fill: rgba(255, 255, 255, 0);
-  }
-  to {
-    stroke-dashoffset: 0;
-    fill: rgba(255, 255, 255, 0.06);
-  }
-}
-
-@keyframes dd-tag-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Listening: a slow breath of light around the card, not a colour. */
-.ap-app[data-design='b'] {
-  --dd-rec-bg: linear-gradient(180deg, #232326, #141416);
-  --dd-rec-border: rgba(255, 255, 255, 0.28);
-}
-
-.ap-app[data-design='b'].ap-mono-light {
-  --dd-rec-bg: linear-gradient(180deg, #2a2a2d, #1d1d1f);
-  --dd-rec-border: #1d1d1f;
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-question-card.is-recording {
-  animation: dd-breathe 2.8s ease-in-out infinite;
-}
-
-@keyframes dd-breathe {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 0 color-mix(in srgb, var(--ap-fg-light) 22%, transparent),
-      var(--dd-card-shadow);
-  }
-  50% {
-    box-shadow:
-      0 0 0 7px color-mix(in srgb, var(--ap-fg-light) 4%, transparent),
-      var(--dd-card-shadow);
-  }
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-appt-card {
-  border-color: rgba(0, 0, 0, 0.05);
-  box-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.04),
-    0 14px 30px -20px rgba(0, 0, 0, 0.35);
-}
-
-.ap-app[data-design='b']:not(#dd) .ap-light-action {
-  background: #f5f5f7;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.1);
-}
-
-/* ==========================================================================
-   4c. Direction C · Werkzeug
-   Wow: the zone strip as one ruler of the whole visit. Each zone is as wide as its number of
-   items, and every item is one tick, so what is left per room reads at a glance.
-   ========================================================================== */
-
-.ap-app[data-design='c']:not(#dd) .ap-zones {
-  display: flex;
-  gap: 4px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-card {
-  flex: calc(var(--dd-zone-weight, 1) + 9) 1 0;
-  padding: 9px 8px 10px;
-  gap: 2px;
-  box-shadow: inset 0 0 0 1px var(--ap-border-dark);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-card.selected {
-  box-shadow: none;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-name {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-count {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -0.04em;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-bar {
-  --dd-tick: calc(100% / var(--dd-zone-weight, 1));
-  height: 6px;
-  margin-top: 6px;
-  border-radius: 1px;
-  -webkit-mask: repeating-linear-gradient(
-    90deg,
-    #000 0 calc(var(--dd-tick) - 2px),
-    transparent calc(var(--dd-tick) - 2px) var(--dd-tick)
-  );
-  mask: repeating-linear-gradient(
-    90deg,
-    #000 0 calc(var(--dd-tick) - 2px),
-    transparent calc(var(--dd-tick) - 2px) var(--dd-tick)
-  );
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-bar span {
-  border-radius: 0;
-  background: #3ccb8f;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
-  background: #0b7a52;
-}
-
-.ap-app[data-design='c'].ap-mono-light:not(#dd) .ap-zone-bar span {
-  background: #0b7a52;
-}
-
-.ap-app[data-design='c'].ap-mono-light:not(#dd) .ap-zone-card.selected .ap-zone-bar span {
-  background: #3ccb8f;
-}
-
-/* Visit counter: plain numerals next to the name. */
-.ap-app[data-design='c']:not(#dd) .ap-visit-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-visit-title h1 {
-  min-width: 0;
-}
-
-.ap-app[data-design='c']:not(#dd) .dd-visit-progress {
-  display: inline-flex;
-  flex-shrink: 0;
-  font-family: var(--dd-font-num);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  color: var(--ap-fg-light);
-}
-
-.ap-app[data-design='c']:not(#dd) .dd-visit-progress-count span {
-  color: var(--ap-fg-muted);
-  font-weight: 500;
-}
-
-.ap-app[data-design='c']:not(#dd)[data-layout][data-screen='visit'] .ap-visit-title {
-  align-items: center;
-  justify-content: center;
-}
-
-.ap-app[data-design='c']:not(#dd)[data-layout][data-screen='visit'] .dd-visit-progress {
-  font-size: 15px;
-  line-height: 44px;
-}
-
-/* Crisp list: tighter rows, firm separators, checkbox squares. */
-.ap-app[data-design='c']:not(#dd) .ap-row {
-  min-height: 58px;
-  padding-top: 9px;
-  padding-bottom: 9px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-row::after {
-  left: 8px;
-  background: var(--ap-stone-line);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-row.active {
-  background: var(--ap-stone-elevated);
-  box-shadow: inset 3px 0 0 var(--ap-ink);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-row-title {
-  font-weight: 650;
-  letter-spacing: -0.012em;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-row-sub {
-  font-weight: 500;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-check {
-  border-width: 2px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-check-cost {
-  border-radius: 4px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-sheet-head h2 {
-  font-weight: 800;
-}
-
-/* Tactile controls: a firm base edge, press moves down one pixel. */
-.ap-app[data-design='c']:not(#dd)
-  :is(.ap-camera-cta, .ap-dark-action, .ap-conflict-action, .ap-summary-primary):active {
-  transform: translateY(1px);
-  box-shadow: none;
-}
-
-.ap-app[data-design='c']:not(#dd) :is(.ap-light-action, .ap-summary-secondary) {
-  background: #ffffff;
-  border: 1px solid rgba(16, 24, 40, 0.2);
-  box-shadow: inset 0 -2px 0 rgba(16, 24, 40, 0.08);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-quiet-tabs {
-  border-radius: 10px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-quiet-tabs button {
-  border-radius: 8px;
-}
-
-.ap-app[data-design='c'] {
-  --dd-rec-bg: #0a0d12;
-  --dd-rec-border: #f04438;
-  --dd-rec-shadow: 0 0 0 1px #f04438, 0 10px 24px -14px rgba(0, 0, 0, 0.8);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-stage-tag {
-  border-radius: 4px;
-  background: #0a0d12;
-  border-color: #ffffff;
-  font-family: var(--dd-font-num);
-  font-size: 11px;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-bbox-svg rect {
-  stroke: #ffffff;
-  stroke-width: 2.5px;
-  stroke-dasharray: none;
-  rx: 4;
-  fill: rgba(255, 255, 255, 0.04);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-stage-shell {
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-appt-card {
-  border: 1px solid rgba(16, 24, 40, 0.14);
-  box-shadow: none;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-appt-card.featured {
-  border-color: #0a0d12;
-  box-shadow: inset 4px 0 0 #0a0d12;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-time-col {
-  font-weight: 700;
-}
-
-.ap-app[data-design='c']:not(#dd) .ap-row-sub.has-cost,
-.ap-app[data-design='c']:not(#dd) .ap-risk-top strong {
-  color: var(--ap-ink);
+.ap-app[data-design='a']:not(#dd) .ap-appt-card .ap-chevron {
+  color: #c4cad4;
 }
 
 /* ---------- 5. Reduced motion ---------- */
