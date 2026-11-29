@@ -1,1 +1,709 @@
-/* Design A · sheets. All rules scoped by .ap-app[data-design='a'] (or the camera root) and built on the --dd-* tokens of designDirections.css. */
+/* Design A · sheets (Einwilligung, Unterschrift, Abschluss, Demo-Auswahl, Konfliktkarte).
+   All rules scoped by .ap-app[data-design='a']:not(#dd) and built on the --dd-* tokens of
+   designDirections.css. Pure white (#ffffff), navy (#0f1a33), blue (#1f6beb), cool grays
+   (#f2f4f7 / #e4e7ec / #8a93a3) in both ap-mono-dark and ap-mono-light. Zero black surfaces,
+   zero beige. */
+
+/* ==========================================================================
+   1. Shared backdrops, sheet shells, close buttons & action buttons
+   ========================================================================== */
+
+.ap-app[data-design='a'].ap-mono-dark:not(#dd) :is(.ap-summary-backdrop, .ap-demo-photo-backdrop) {
+  background: rgba(10, 18, 38, 0.58);
+}
+
+.ap-app[data-design='a'].ap-mono-light:not(#dd) :is(.ap-summary-backdrop, .ap-demo-photo-backdrop) {
+  background: rgba(15, 26, 51, 0.36);
+}
+
+.ap-app[data-design='a']:not(#dd) :is(.ap-summary-sheet, .ap-demo-photo-sheet) {
+  background: #ffffff;
+  color: var(--ap-ink);
+  border: 1px solid var(--dd-gray-2);
+  box-shadow: var(--dd-float-shadow);
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy']
+  :is(.ap-summary-sheet, .ap-demo-photo-sheet) {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+  border-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  .ap-app[data-design='a']:not(#dd) :is(.ap-summary-sheet, .ap-demo-photo-sheet) {
+    border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+    border-bottom: 0;
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-grabber {
+  background: #d0d5dd;
+}
+
+.ap-app[data-design='a']:not(#dd) :is(.ap-summary-close, .ap-demo-photo-sheet .ap-eval-close-btn) {
+  background: var(--dd-gray-1);
+  border: 0;
+  color: var(--ap-ink);
+  transition:
+    background-color 160ms var(--dd-ease),
+    transform 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd)
+    :is(.ap-summary-close, .ap-demo-photo-sheet .ap-eval-close-btn):hover {
+    background: var(--dd-gray-2);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-summary-close, .ap-demo-photo-sheet .ap-eval-close-btn):active {
+  transform: scale(0.94);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-actions {
+  border-top: 1px solid var(--dd-gray-2);
+}
+
+/* Primary sheet buttons: Reonic blue (#1f6beb) with crisp white text; calm disabled state. */
+.ap-app[data-design='a']:not(#dd)
+  :is(
+    .ap-summary-primary,
+    .ap-signature-actions .ap-dark-action,
+    .ap-demo-check-actions .ap-dark-action,
+    .ap-conflict-action
+  ) {
+  background: var(--dd-blue);
+  color: #ffffff;
+  border: 0;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd)
+    :is(
+      .ap-summary-primary,
+      .ap-signature-actions .ap-dark-action,
+      .ap-demo-check-actions .ap-dark-action,
+      .ap-conflict-action
+    ):not(:disabled):hover {
+    background: #195dd4;
+  }
+}
+
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-summary-primary, .ap-signature-actions .ap-dark-action):disabled {
+  background: #dbe7fd;
+  color: #3a68b8;
+  opacity: 1;
+  cursor: default;
+  transform: none;
+}
+
+/* Secondary sheet buttons: cool light gray (#f2f4f7) with dark ink text, zero black outlines. */
+.ap-app[data-design='a']:not(#dd)
+  :is(.ap-summary-secondary, .ap-signature-actions .ap-light-action, .ap-signature-resign) {
+  background: var(--dd-gray-1);
+  color: var(--ap-ink);
+  border: 0;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd)
+    :is(.ap-summary-secondary, .ap-signature-actions .ap-light-action, .ap-signature-resign):not(
+      :disabled
+    ):hover {
+    background: var(--dd-gray-2);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-actions .ap-light-action:disabled {
+  background: var(--dd-gray-1);
+  color: var(--dd-gray-3);
+  opacity: 1;
+  cursor: default;
+  transform: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-quiet {
+  color: var(--ap-ink-soft);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-summary-quiet:hover {
+    background: var(--dd-gray-1);
+    color: var(--ap-ink);
+  }
+}
+
+/* Unified blue focus rings across all sheet controls (never black). */
+.ap-app[data-design='a']:not(#dd)
+  :is(
+    .ap-summary-primary,
+    .ap-summary-secondary,
+    .ap-summary-quiet,
+    .ap-summary-open-row,
+    .ap-summary-close,
+    .ap-summary-sms-link,
+    .ap-consent-link,
+    .ap-consent-add,
+    .ap-consent-details-toggle,
+    .ap-signature-actions button,
+    .ap-signature-resign,
+    .ap-signature-cancel,
+    .ap-demo-photo-sheet .ap-eval-close-btn,
+    .ap-demo-photo-card,
+    .ap-demo-check-actions button,
+    .ap-conflict-action
+  ):focus-visible {
+  outline: 2px solid var(--dd-blue);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   2. RecordingConsentSheet & ConsentRecordSheet
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd)[data-device='tablet'] .ap-consent-form {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+  border-bottom: 0;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy'] .ap-consent-form {
+  max-height: 96dvh;
+  padding-top: 8px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-form .ap-summary-body {
+  -webkit-mask-image: none;
+  mask-image: none;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-form .ap-summary-actions {
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-form :is(.ap-summary-primary, .ap-summary-secondary) {
+  min-height: 44px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-points {
+  background: var(--dd-gray-1);
+  border: 1px solid var(--dd-gray-2);
+  border-radius: var(--dd-r-inner);
+  padding: 10px 12px;
+  gap: 5px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-points li {
+  color: var(--ap-ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-points li::before {
+  background: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-details-toggle {
+  min-height: 36px;
+  color: var(--dd-blue);
+  transition: background-color 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-consent-details-toggle:hover {
+    background: var(--dd-blue-tint);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-details-body {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border-radius: var(--dd-r-inner);
+  background: var(--dd-gray-1);
+  border: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-details-heading {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-details-text {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-declaration {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-signer {
+  border-top-color: var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-meta {
+  color: var(--dd-gray-3);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-field-label {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-input {
+  border-radius: var(--dd-r-inner);
+  border: 1px solid var(--dd-gray-2);
+  background: var(--dd-gray-1);
+  color: var(--ap-ink);
+  transition:
+    border-color 160ms var(--dd-ease),
+    background-color 160ms var(--dd-ease),
+    box-shadow 160ms var(--dd-ease);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-input:focus,
+.ap-app[data-design='a']:not(#dd) .ap-consent-input:focus-visible {
+  background: #ffffff;
+  border-color: var(--dd-blue);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--dd-blue-tint);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-link {
+  color: var(--dd-blue);
+  text-decoration: none;
+  transition: background-color 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-consent-link:hover {
+    background: var(--dd-blue-tint);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-add {
+  border: 1px solid transparent;
+  background: var(--dd-blue-tint);
+  color: var(--dd-blue);
+  transition:
+    border-color 160ms var(--dd-ease),
+    background-color 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-consent-add:hover {
+    border-color: var(--dd-blue);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-form .ap-summary-source-pill {
+  background: #fff1eb;
+  color: var(--dd-warn);
+  border: 1px solid #ffd5c2;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-consent-entry {
+  color: var(--ap-ink-soft);
+  transition:
+    background-color 160ms var(--dd-ease),
+    color 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-consent-entry:hover {
+    background: var(--dd-blue-tint);
+    color: var(--dd-blue);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-consent-entry {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-question-card.is-recording .ap-consent-entry:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+  }
+}
+
+/* ==========================================================================
+   3. SignaturePad & SignatureImage
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-surface {
+  background: #ffffff;
+  border: 1px solid var(--dd-gray-2);
+  border-radius: var(--dd-r-card);
+  box-shadow: none;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-canvas {
+  color: var(--dd-navy);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-baseline {
+  background: var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-placeholder {
+  color: var(--dd-gray-3);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-signature-cancel {
+  color: var(--ap-ink-soft);
+  border-radius: 8px;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-signature-cancel:hover {
+    color: var(--ap-ink);
+  }
+}
+
+/* ==========================================================================
+   4. VisitSummarySheet (Abschluss, SMS-Rückfrage, Erfolgsbanner & Export)
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-eyebrow,
+.ap-app[data-design='a']:not(#dd) .ap-summary-sub,
+.ap-app[data-design='a']:not(#dd) .ap-summary-section-label {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-title {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-source-pill {
+  background: var(--dd-blue-tint);
+  color: var(--dd-blue);
+  border: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-reconcile-note {
+  background: var(--dd-blue-tint);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-counts-card {
+  background: var(--dd-gray-1);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-counts-line {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-human-line {
+  color: var(--ap-ink-soft);
+}
+
+/* Standalone consent row directly inside .ap-summary-body (outside .ap-summary-list). */
+.ap-app[data-design='a']:not(#dd) .ap-summary-body > .ap-summary-open-row {
+  background: var(--dd-gray-1);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-summary-body > .ap-summary-open-row:hover {
+    background: var(--dd-gray-2);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-open-row svg {
+  color: var(--dd-gray-3);
+}
+
+/* Grouped risk rows inside .ap-summary-list sit flush on white with crisp hairline dividers. */
+.ap-app[data-design='a']:not(#dd) .ap-summary-list > .ap-summary-risk-card {
+  background: #ffffff;
+  border: 0;
+  border-radius: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-list > .ap-summary-risk-card + .ap-summary-risk-card {
+  border-top: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-risk-title {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-risk-range {
+  color: var(--ap-ink-soft);
+}
+
+/* SMS follow-up link & confirmed state inside open-point entries. */
+.ap-app[data-design='a']:not(#dd) .ap-summary-sms-link {
+  margin: 0 8px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--dd-blue);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-summary-sms-link:hover {
+    background: var(--dd-blue-tint);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-sms-sent {
+  display: inline-flex;
+  align-items: center;
+  margin: 2px 12px 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--dd-blue-tint);
+  color: var(--dd-blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-all-clear {
+  background: var(--dd-blue-tint);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+  color: var(--dd-blue);
+  font-weight: 600;
+}
+
+/* Completion banner ("Übergabeprotokoll bereit") & export feedback. */
+.ap-app[data-design='a']:not(#dd) .ap-summary-file-box {
+  background: var(--dd-blue-tint);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-file-name {
+  color: var(--dd-navy);
+  font-weight: 650;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-file-note {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-feedback {
+  background: var(--dd-blue-tint);
+  border: 0;
+  border-radius: var(--dd-r-inner);
+  color: var(--dd-blue);
+  font-weight: 600;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-feedback.is-error {
+  background: #fff1eb;
+  border: 1px solid #ffd5c2;
+  color: var(--dd-warn);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-summary-honesty {
+  color: var(--dd-gray-3);
+}
+
+/* ==========================================================================
+   5. DemoPhotoPicker & DemoCameraPicker
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-sheet {
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+}
+
+@media (min-width: 768px) {
+  .ap-app[data-design='a']:not(#dd) .ap-demo-photo-sheet {
+    border-radius: var(--dd-r-card);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy'] .ap-demo-photo-backdrop {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.ap-app[data-design='a']:not(#dd)[data-device='handy'] .ap-demo-photo-sheet {
+  max-width: 390px;
+  border-radius: var(--dd-r-sheet) var(--dd-r-sheet) 0 0;
+  border-bottom: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-head h3 {
+  font-family: var(--dd-font-display);
+  letter-spacing: var(--dd-title-track);
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-head .ap-demo-tag {
+  background: var(--dd-blue-tint);
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-slot-bar label,
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-section-title {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-select {
+  border-radius: var(--dd-r-inner);
+  border: 1px solid var(--dd-gray-2);
+  background: var(--dd-gray-1);
+  color: var(--ap-ink);
+  transition:
+    border-color 160ms var(--dd-ease),
+    background-color 160ms var(--dd-ease),
+    box-shadow 160ms var(--dd-ease);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-select:focus,
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-select:focus-visible {
+  background: #ffffff;
+  border-color: var(--dd-blue);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--dd-blue-tint);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-card {
+  border: 1px solid var(--dd-gray-2);
+  border-radius: var(--dd-r-card);
+  background: var(--dd-gray-1);
+  color: var(--ap-ink);
+  transition:
+    border-color 160ms var(--dd-ease),
+    background-color 160ms var(--dd-ease),
+    transform 160ms var(--dd-ease);
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-demo-photo-card:hover {
+    border-color: var(--dd-blue);
+    background: var(--dd-blue-tint);
+  }
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-thumb {
+  border-radius: var(--dd-r-inner);
+  background: var(--dd-navy);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-chip {
+  background: var(--dd-navy-glass);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-copy strong {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-photo-copy span {
+  color: var(--ap-ink-soft);
+}
+
+/* Result & check stage inside DemoPhotoPicker (zero black preview/badges). */
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-preview {
+  border-radius: var(--dd-r-card);
+  background: var(--dd-navy);
+  border: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-card {
+  border-radius: var(--dd-r-card);
+  background: var(--dd-gray-1);
+  border: 1px solid var(--dd-gray-2);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-badge.is-pass {
+  background: var(--dd-blue);
+  color: #ffffff;
+  border: 0;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-badge.is-reject {
+  background: #ffffff;
+  color: var(--dd-warn);
+  border: 1.5px solid var(--dd-warn);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-badge.is-checking {
+  border: 2px solid var(--dd-blue-tint);
+  border-top-color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-status-row strong {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-detail {
+  color: var(--ap-ink-soft);
+}
+
+/* Secondary button sits on a #f2f4f7 check card, so white + hairline keeps crisp separation. */
+.ap-app[data-design='a']:not(#dd) .ap-demo-check-actions .ap-light-action {
+  background: #ffffff;
+  color: var(--ap-ink);
+  border: 1px solid var(--dd-gray-2);
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .ap-app[data-design='a']:not(#dd) .ap-demo-check-actions .ap-light-action:hover {
+    background: var(--dd-gray-2);
+    border-color: var(--dd-gray-2);
+  }
+}
+
+/* ==========================================================================
+   6. ConflictCard (side-by-side cards with flush bottom-aligned action buttons)
+   ========================================================================== */
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-choices {
+  align-items: stretch;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: var(--dd-r-inner);
+  background: var(--dd-gray-1);
+  border: 1px solid var(--dd-gray-2);
+  box-shadow: none;
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-source {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-source svg {
+  color: var(--dd-blue);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-value {
+  color: var(--ap-ink);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-detail {
+  color: var(--ap-ink-soft);
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-choice > :nth-last-child(2) {
+  margin-bottom: 6px;
+}
+
+.ap-app[data-design='a']:not(#dd) .ap-conflict-action {
+  margin-top: auto;
+}

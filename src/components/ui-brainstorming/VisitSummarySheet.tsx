@@ -231,9 +231,11 @@ export function VisitSummarySheet({
               <span className="ap-summary-eyebrow">
                 {completedDoc ? 'Übergabe bereit' : 'Übergabe an Planung'}
               </span>
-              <span className="ap-summary-source-pill" title={doc.meta.sourceLabel}>
-                {doc.meta.sourceLabel}
-              </span>
+              {sourceLabel === 'Beispielfall' && (
+                <span className="ap-summary-source-pill" title={doc.meta.sourceLabel}>
+                  Demo
+                </span>
+              )}
             </div>
             <h3 className="ap-summary-title">
               {completedDoc ? 'Hausbesuch abgeschlossen' : doc.meta.customer}
