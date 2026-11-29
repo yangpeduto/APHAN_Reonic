@@ -1322,7 +1322,7 @@ export function CameraViewfinderModal({
 
   const warnWord = probe
     ? !probe.steady && mode === 'video' && liveActive
-      ? 'Langsamer schwenken · kurz ruhig halten'
+      ? 'Langsamer schwenken'
       : qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
     : null;
   const fallbackTitle = targetLabel ?? 'Aufnahme';
@@ -1335,21 +1335,15 @@ export function CameraViewfinderModal({
 
   if (mode === 'video' && !notice) {
     if (isOffline && !tour) {
-      line = recordingVideo
-        ? 'Aufnahme läuft · wird offline gesichert (KI-Prüfung folgt online)'
-        : 'Rundgang filmen · wird lokal gesichert (KI-Prüfung folgt online)';
+      line = recordingVideo ? 'Aufnahme läuft · offline gesichert' : 'Wird offline gesichert';
     } else {
       switch (live.kind) {
         case 'searching':
           line = recordingVideo
-            ? `Aufnahme läuft · 2 Sek. ruhig auf „${currentSlot?.label ?? 'Bauteil'}“ halten bis es grün blitzt`
-            : tour
-              ? busy
-                ? 'Prüfe Schärfe & Infos …'
-                : `Anleitung: ${currentSlot?.requirement ?? currentSlot?.hint ?? 'Bauteil ins Bild halten'}`
-              : busy
-                ? `Prüft live · kurz ruhig halten (${currentSlot?.hint ?? 'scharf zeigen'})`
-                : `2 Sek. ruhig in die Vorlage halten · automatisch grün ✓ bei Treffer`;
+            ? 'Aufnahme läuft · ruhig halten'
+            : busy
+              ? 'Prüft live'
+              : (currentSlot?.hint ?? 'Ruhig in den Rahmen halten');
           break;
         case 'retry':
           title = live.label;
@@ -1359,22 +1353,22 @@ export function CameraViewfinderModal({
         case 'check':
           title = live.label;
           line = live.nextLabel
-            ? `Erfasst ✓ · weiter zu ${live.nextLabel}`
-            : 'Erfasst ✓ · alle Punkte vollständig';
+            ? `Erfasst · weiter zu ${live.nextLabel}`
+            : 'Erfasst · alles vollständig';
           confirmed = true;
           break;
         case 'known':
           title = live.label;
           line = live.nextLabel
-            ? `Schon erfasst ✓ · weiter zu ${live.nextLabel}`
-            : 'Schon erfasst ✓ · alle Punkte fertig';
+            ? `Schon erfasst · weiter zu ${live.nextLabel}`
+            : 'Schon erfasst · alles vollständig';
           confirmed = true;
           break;
         case 'error':
-          line = tour ? 'Verbindung hängt · Auslöser tippen' : 'Rundgang filmen & sprechen';
+          line = tour ? 'Verbindung hängt · Auslöser tippen' : 'Rundgang filmen und sprechen';
           break;
         case 'unavailable':
-          line = tour ? 'Live-Check nicht verfügbar' : 'Rundgang filmen & sprechen';
+          line = tour ? 'Live-Check nicht verfügbar' : 'Rundgang filmen und sprechen';
           break;
         case 'tour-failed':
           title = 'Testrundgang';
@@ -1392,23 +1386,17 @@ export function CameraViewfinderModal({
   const tag = recordingVideo
     ? formatDuration(recordSeconds)
     : tour
-      ? 'Demo · Testbilder'
+      ? 'Demo'
       : cameraState === 'none'
-        ? 'Demo-Bild · keine Kamera'
+        ? 'Demo-Bild'
         : isOffline
           ? 'Offline'
           : liveActive
-            ? 'Live-Scan'
+            ? 'Live'
             : null;
 
   const showDots = slots.length > 1 && slots.length <= 9;
   const doneCount = slots.filter((s) => isSlotDone(s)).length;
-  const currentStepIdx = currentSlot
-    ? Math.max(
-        0,
-        slots.findIndex((s) => s.id === currentSlot.id),
-      ) + 1
-    : 1;
   const isPhotoPass = photoReview?.phase === 'pass';
   const isPhotoReject = photoReview?.phase === 'reject';
   const shellToneClass =
@@ -1467,7 +1455,7 @@ export function CameraViewfinderModal({
             }}
             aria-label="Kamera schließen"
           >
-            <X size={18} strokeWidth={2.2} />
+            <X size={18} strokeWidth={2} />
           </button>
 
           {showDots ? (
@@ -1500,7 +1488,7 @@ export function CameraViewfinderModal({
 
           <div className="apc-top-right">
             {tag && (
-              <span className={`apc-tag ${tag === 'Live-Scan' || recordingVideo ? 'is-live' : ''}`}>
+              <span className={`apc-tag ${tag === 'Live' || recordingVideo ? 'is-live' : ''}`}>
                 {tag}
               </span>
             )}
@@ -1513,37 +1501,11 @@ export function CameraViewfinderModal({
                 aria-label="Kamera umdrehen"
                 title="Kamera umdrehen"
               >
-                <SwitchCamera size={18} strokeWidth={2.1} />
+                <SwitchCamera size={18} strokeWidth={2} />
               </button>
             )}
           </div>
         </div>
-
-        {/* Video-Anleitungs-Banner oben (QR-Scanner-Führung: erklärt konkret WAS & WIE gefilmt wird) */}
-        {mode === 'video' && !photoReview && currentSlot && (
-          <div
-            className={`apc-guide-banner ${confirmed ? 'is-confirmed' : retrying ? 'is-retry' : ''}`}
-            role="status"
-          >
-            <div className="apc-guide-head">
-              <span className="apc-guide-step">
-                {confirmed ? '✓ Erfasst' : `Schritt ${currentStepIdx}/${Math.max(1, slots.length)}`}
-              </span>
-              <strong className="apc-guide-title">
-                {confirmed ? currentSlot.label : `Jetzt filmen: ${currentSlot.label}`}
-              </strong>
-            </div>
-            <span className="apc-guide-text">
-              {confirmed
-                ? live.kind === 'check' && live.nextLabel
-                  ? `Weiter zu: ${live.nextLabel}`
-                  : 'Alle Punkte vollständig'
-                : retrying
-                  ? line
-                  : currentSlot.requirement}
-            </span>
-          </div>
-        )}
 
         {/* Sucher-Rahmen (Foto & Video mit Ausweis-Scan-Vorlage) */}
         {!photoReview && (
@@ -1582,7 +1544,7 @@ export function CameraViewfinderModal({
             {photoReview.phase === 'checking' && (
               <div className="apc-review-card is-checking">
                 <span className="apc-spinner" aria-hidden="true" />
-                <strong>Prüfe Schärfe &amp; Infos …</strong>
+                <strong>Foto wird geprüft</strong>
                 <span>{photoReview.slotLabel}</span>
               </div>
             )}
@@ -1590,7 +1552,7 @@ export function CameraViewfinderModal({
             {photoReview.phase === 'pass' && (
               <div className="apc-review-card is-pass">
                 <span className="apc-review-badge is-pass" aria-hidden="true">
-                  <Check size={38} strokeWidth={3} />
+                  <Check size={26} strokeWidth={2.6} />
                 </span>
                 <strong>{photoReview.decision.headline}</strong>
                 <span>{photoReview.decision.detail}</span>
@@ -1600,7 +1562,7 @@ export function CameraViewfinderModal({
             {photoReview.phase === 'reject' && (
               <div className="apc-review-card is-reject">
                 <span className="apc-review-badge is-reject" aria-hidden="true">
-                  <X size={38} strokeWidth={3} />
+                  <X size={26} strokeWidth={2.6} />
                 </span>
                 <strong>{photoReview.decision.headline}</strong>
                 <span>{photoReview.decision.detail}</span>
@@ -1610,7 +1572,7 @@ export function CameraViewfinderModal({
                     className="apc-retake-btn"
                     onClick={() => updatePhotoReview(null)}
                   >
-                    <RotateCcw size={16} strokeWidth={2.2} />
+                    <RotateCcw size={16} strokeWidth={2} />
                     <span>Neu aufnehmen</span>
                   </button>
                   <button
@@ -1626,7 +1588,7 @@ export function CameraViewfinderModal({
                         decision: {
                           status: 'pass',
                           headline: `Übernommen · ${kept.slotLabel}`,
-                          detail: 'Manuell trotz Warnung gespeichert',
+                          detail: 'Trotz Hinweis gespeichert',
                           source: 'offline-local',
                           reasons: [],
                         },
@@ -1693,7 +1655,7 @@ export function CameraViewfinderModal({
                 className={`apc-side-btn ${recordingVideo ? 'is-disabled' : ''}`}
                 title="Foto oder Video auswählen"
               >
-                <ImagePlus size={20} strokeWidth={1.9} />
+                <ImagePlus size={20} strokeWidth={1.8} />
                 <span className="apc-sr">Foto oder Video auswählen</span>
                 <input
                   type="file"
