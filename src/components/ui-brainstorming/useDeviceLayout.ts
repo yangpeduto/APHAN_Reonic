@@ -2,115 +2,181 @@ import { useEffect, useState } from 'react';
 
 export type DeviceView = 'handy' | 'tablet' | 'pc';
 export type TabletOrientation = 'landscape' | 'portrait';
+export type TabletLayout = 'landscape' | 'portrait';
 
-/** Below this viewport width the phone layout always applies. */
-const PHONE_MAX_WIDTH = 768;
-/** Narrowest viewport that gets the side-by-side (landscape) layout. */
+/** `< 768px`: full-screen native phone layout. */
+export const PHONE_MAX_WIDTH = 768;
+
+/** `768px – 1179px`: tablet layout; `>= 1180px`: two-column PC/planner layout. */
+export const PC_MIN_WIDTH = 1180;
+
+/** Minimum width for side-by-side columns when PC mode is manually forced in `?studio=1`. */
 const LANDSCAPE_MIN_WIDTH = 1024;
-/** Simulated tablet surface in the preview frame (logical px, long and short edge). */
+
+/** Simulated tablet surface size (iPad Air 11", 1180 x 820 CSS px) in `?studio=1` mode only. */
 const TABLET_FRAME_LONG = 1180;
 const TABLET_FRAME_SHORT = 820;
-/** Space the preview frame needs around itself before it stops filling the viewport. */
 const FRAME_MARGIN = 32;
 
-export interface DeviceLayout {
-  /** `null` keeps the phone layout untouched. */
-  layout: TabletOrientation | null;
-  /** True when the tablet is drawn as a preview frame inside a larger viewport. */
-  framed: boolean;
-  /** How the device is held (frame shape in the preview); independent of the arrangement. */
-  orientation: TabletOrientation | null;
+/**
+ * Checks whether the optional studio/devtools bar (`Handy | Tablet | PC`, demo menu, eval)
+ * was explicitly enabled via `?studio=1` or `?devtools=1`.
+ * Standard product URLs (`/` without these flags) adapt natively without a switcher bar.
+ */
+export function isStudioDevtoolsSearch(search: string): boolean {
+  const params = new URLSearchParams(search);
+  for (const key of ['studio', 'devtools']) {
+    if (!params.has(key)) continue;
+    const raw = (params.get(key) ?? '').trim().toLowerCase();
+    if (raw === '' || raw === '1' || raw === 'true' || raw === 'yes') {
+      return true;
+    }
+  }
+  return false;
 }
 
-export function detectDeviceView(): DeviceView {
-  if (window.innerWidth < PHONE_MAX_WIDTH) return 'handy';
-  const touchFirst = window.matchMedia('(pointer: coarse)').matches;
-  const longEdge = Math.max(window.innerWidth, window.innerHeight);
-  return touchFirst && longEdge <= 1400 ? 'tablet' : 'pc';
+export function detectStudioDevtoolsMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  return isStudioDevtoolsSearch(window.location.search);
 }
 
 /**
- * Tablet and PC share one layout concept with two arrangements. A real tablet follows its
- * own orientation; the preview frame can force one; the PC view is the landscape
- * arrangement and only falls back to the upright one when the window is too narrow.
+ * Pure responsive device resolver from viewport dimensions:
+ * - `< 768px` (or a touch phone rotated sideways with `height <= 500px`): `'handy'`
+ * - `768px – 1179px`: `'tablet'`
+ * - `>= 1180px`: `'pc'`
+ */
+export function detectDeviceViewForViewport(
+  width: number,
+  height = 900,
+  coarsePointer = false,
+): DeviceView {
+  if (width < PHONE_MAX_WIDTH) return 'handy';
+  if (coarsePointer && height <= 500 && width < 960) return 'handy';
+  if (width < PC_MIN_WIDTH) return 'tablet';
+  return 'pc';
+}
+
+/** Current device view from the live browser viewport. */
+export function detectDeviceView(): DeviceView {
+  if (typeof window === 'undefined') return 'pc';
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  return detectDeviceViewForViewport(window.innerWidth, window.innerHeight, coarse);
+}
+
+/**
+ * Decides the arrangement (`landscape` = two columns, `portrait` = one column + bottom sheet)
+ * and whether a simulated tablet preview frame is shown (`studioMode` desktop preview only).
  */
 export function resolveDeviceLayout(
   deviceView: DeviceView,
-  forcedOrientation: TabletOrientation | null,
   width: number,
   height: number,
-  touchFirst = false,
-): DeviceLayout {
-  if (deviceView === 'handy' || width < PHONE_MAX_WIDTH) {
+  touchFirst: boolean,
+  forcedOrientation: TabletOrientation | null,
+  studioMode = false,
+): {
+  layout: TabletLayout | null;
+  framed: boolean;
+  orientation: TabletOrientation | null;
+} {
+  if (deviceView === 'handy') {
     return { layout: null, framed: false, orientation: null };
   }
   const viewportOrientation: TabletOrientation = width >= height ? 'landscape' : 'portrait';
   if (deviceView === 'pc') {
-    const sideBySide = width >= LANDSCAPE_MIN_WIDTH && viewportOrientation === 'landscape';
+    const sideBySide =
+      width >= PC_MIN_WIDTH ||
+      (width >= LANDSCAPE_MIN_WIDTH && viewportOrientation === 'landscape');
     return {
       layout: sideBySide ? 'landscape' : 'portrait',
       framed: false,
-      orientation: viewportOrientation,
+      orientation: sideBySide ? 'landscape' : viewportOrientation,
     };
   }
-  const orientation = forcedOrientation ?? viewportOrientation;
+  const orientation = studioMode ? (forcedOrientation ?? viewportOrientation) : viewportOrientation;
   const frameWidth = orientation === 'landscape' ? TABLET_FRAME_LONG : TABLET_FRAME_SHORT;
   // Sascha's call (29.11.): a tablet uses the calm one-column arrangement in both
-  // orientations (checklist full width, detail as a sheet from below), like the narrow PC view.
-  // A real (touch) tablet always fills its screen; the frame is only a desktop preview.
+  // orientations (checklist full width, detail as a sheet from below).
+  // Native product mode (`!studioMode`) and real touch tablets always fill the screen edge-to-edge.
   return {
     layout: 'portrait',
-    framed: !touchFirst && width >= frameWidth + FRAME_MARGIN,
+    framed: studioMode && !touchFirst && width >= frameWidth + FRAME_MARGIN,
     orientation,
   };
 }
 
-export function useDeviceLayout(deviceView: DeviceView) {
-  const [viewport, setViewport] = useState(() => ({
-    width: window.innerWidth,
-    height: window.innerHeight,
-  }));
+function readViewportSnapshot() {
+  if (typeof window === 'undefined') {
+    return { w: 1280, h: 800, touch: false };
+  }
+  return {
+    w: window.innerWidth,
+    h: window.innerHeight,
+    touch: window.matchMedia?.('(pointer: coarse)').matches ?? false,
+  };
+}
+
+/** Tracks real viewport size via `window.innerWidth`, `ResizeObserver`, and media queries. */
+export function useDeviceLayout(options?: {
+  studioMode?: boolean;
+  manualDeviceView?: DeviceView | null;
+}) {
+  const studioMode = options?.studioMode ?? false;
+  const manualDeviceView = options?.manualDeviceView ?? null;
+
+  const [viewport, setViewport] = useState(readViewportSnapshot);
   const [forcedOrientation, setForcedOrientation] = useState<TabletOrientation | null>(null);
 
   useEffect(() => {
-    let wasLandscape = window.innerWidth >= window.innerHeight;
-    const sync = () => {
-      const isLandscape = window.innerWidth >= window.innerHeight;
-      // Turning a real tablet always wins over a manually chosen preview orientation.
-      if (isLandscape !== wasLandscape) {
-        wasLandscape = isLandscape;
-        setForcedOrientation(null);
-      }
-      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    const update = () => {
+      const next = readViewportSnapshot();
+      setViewport((prev) =>
+        prev.w === next.w && prev.h === next.h && prev.touch === next.touch ? prev : next,
+      );
     };
-    const orientationQuery = window.matchMedia('(orientation: portrait)');
-    window.addEventListener('resize', sync);
-    orientationQuery.addEventListener('change', sync);
+
+    update();
+    window.addEventListener('resize', update);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && typeof document !== 'undefined') {
+      ro = new ResizeObserver(update);
+      ro.observe(document.documentElement);
+    }
+
+    const orientMedia = window.matchMedia?.('(orientation: landscape)');
+    const pointerMedia = window.matchMedia?.('(pointer: coarse)');
+    orientMedia?.addEventListener('change', update);
+    pointerMedia?.addEventListener('change', update);
+
     return () => {
-      window.removeEventListener('resize', sync);
-      orientationQuery.removeEventListener('change', sync);
+      window.removeEventListener('resize', update);
+      ro?.disconnect();
+      orientMedia?.removeEventListener('change', update);
+      pointerMedia?.removeEventListener('change', update);
     };
   }, []);
 
-  useEffect(() => {
-    if (deviceView !== 'tablet') setForcedOrientation(null);
-  }, [deviceView]);
+  const autoDeviceView = detectDeviceViewForViewport(viewport.w, viewport.h, viewport.touch);
+  const effectiveDeviceView: DeviceView =
+    studioMode && manualDeviceView ? manualDeviceView : autoDeviceView;
 
   const resolved = resolveDeviceLayout(
-    deviceView,
+    effectiveDeviceView,
+    viewport.w,
+    viewport.h,
+    viewport.touch,
     forcedOrientation,
-    viewport.width,
-    viewport.height,
-    window.matchMedia('(pointer: coarse)').matches,
+    studioMode,
   );
+
   return {
+    deviceView: effectiveDeviceView,
+    autoDeviceView,
     ...resolved,
-    // A touch tablet is turned by hand; the switch is for previewing on a desktop.
-    canSwitchOrientation:
-      deviceView === 'tablet' &&
-      resolved.layout !== null &&
-      !window.matchMedia('(pointer: coarse)').matches,
     setOrientation: setForcedOrientation,
+    canSwitchOrientation: studioMode && effectiveDeviceView === 'tablet' && resolved.framed,
   };
 }
 

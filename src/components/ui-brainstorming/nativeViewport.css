@@ -1,0 +1,84 @@
+/* ==========================================================================
+   APHAN · Native Responsive Product Viewport (default `/`, without `?studio=1`)
+   - Handy (`< 768px`): edge-to-edge 100dvh full-screen layout, no simulated
+     phone bezel, no 375px width cap, safe-area aware header & sticky bottom CTA.
+   - Tablet (`768px – 1179px`) & PC (`>= 1180px`): edge-to-edge 100dvh surface
+     without simulator toolbar or outer preview borders.
+   ========================================================================== */
+
+.ap-app[data-native][data-device='handy']:not(#dd) {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ap-bg-dark);
+}
+
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-container {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-left-pane {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-dark-header {
+  padding-top: max(20px, calc(env(safe-area-inset-top, 0px) + 10px));
+  padding-left: max(18px, env(safe-area-inset-left, 0px));
+  padding-right: max(18px, env(safe-area-inset-right, 0px));
+}
+
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-sheet,
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-appointments-sheet {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding-left: max(18px, env(safe-area-inset-left, 0px));
+  padding-right: max(18px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-sticky-camera-bar {
+  order: 3;
+  position: sticky;
+  top: auto;
+  bottom: 0;
+  padding: 10px 0 calc(8px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to bottom, transparent, var(--ap-stone) 28%);
+}
+
+/* Native phone bottom sheets span the full phone width (390px / 430px / <768px) */
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-detail-panel,
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-summary-sheet,
+.ap-app[data-native][data-device='handy']:not(#dd) .ap-demo-photo-sheet {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Native Tablet (`768px – 1179px`) & PC (`>= 1180px`): unified surface without outer bezel */
+.ap-app[data-native][data-layout]:not(#dd) {
+  background: var(--ap-bg-dark);
+}
+
+.ap-app[data-native][data-layout]:not(#dd) .ap-container {
+  border-inline: 0;
+  padding-top: max(18px, calc(env(safe-area-inset-top, 0px) + 12px));
+  padding-left: max(24px, env(safe-area-inset-left, 0px));
+  padding-right: max(24px, env(safe-area-inset-right, 0px));
+}
