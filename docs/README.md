@@ -17,7 +17,7 @@ APHAN ist ein Copilot für den Hausbesuch eines Energieberaters (PV, Wärmepumpe
 1. **Termin öffnen.** Die Startseite zeigt die heutigen Termine. Ein Tipp öffnet den Besuch mit seiner Checkliste.
 2. **Aufnahme wählen.** Vor der ersten Aufnahme fragt ein Blatt: „Kunde ist einverstanden“ (Gespräch aufnehmen) oder „Nur eigene Notizen“. Ohne Auswahl läuft keine Aufnahme.
 3. **Gespräch führen.** Die Aufnahme läuft im Hintergrund weiter, auch im Keller ohne Netz. Die Fragekarte zeigt die nächste offene Frage. Klare Antworten haken sofort ab.
-4. **Fotos machen.** Die geführte Kamera zeigt, was ins Bild gehört. Unscharfe oder zu dunkle Fotos fängt das Gerät sofort ab. Mit Netz prüft der Server zusätzlich, ob das richtige Bauteil im Bild ist. Ein Rundgang-Video ist möglich.
+4. **Fotos machen.** Die geführte Kamera zeigt, was ins Bild gehört. Unscharfe oder zu dunkle Fotos fängt das Gerät sofort ab. Mit Netz prüft der Server zusätzlich, ob das richtige Bauteil im Bild ist. Im Rundgang-Video erkennt die Kamera selbst, welches Bauteil im Bild ist, und erfasst jeden Schritt, den sie sicher sieht, in beliebiger Reihenfolge. Ein schnelles Modell sucht, die strenge Foto-Prüfung bestätigt.
 5. **Offene Punkte klären.** Die Detailkarte zeigt den Beleg und genau eine Entscheidung: Vorschlag bestätigen, Konflikt entscheiden, Wert von Hand eintragen oder diktieren.
 6. **Unterschreiben.** Kunde und Berater unterschreiben von Hand auf dem Gerät.
 7. **Abschließen.** Das Abschluss-Blatt zeigt, was noch offen ist. Für fehlende Fotos kann hier der Kunde per SMS gefragt werden. Die Übergabe geht als JSON-Datei und als Kurztext hinaus.
@@ -209,7 +209,9 @@ node --experimental-strip-types --test tests/*.test.ts tests/pipeline/*.test.ts
 
 Stand 29.11., 01:45: 186 Tests, alle grün.
 
-UI-Änderungen werden im Browser auf `:5173` angesehen, zuerst in Handy-Breite. Wenn auf `:5173` schon etwas läuft, keinen zweiten Server starten.
+UI-Änderungen werden im Browser auf `:5173` angesehen, zuerst in Handy-Breite. Wenn auf `:5173` schon etwas läuft, keinen zweiten Server starten. Ein zweites Paar in einem eigenen Worktree: `API_PORT=8851 npm run server` und `API_PORT=8851 npx vite --port 5351`; Vite leitet `/api` dann auf diesen Port.
+
+Kamera-Rundgang messen (Testkamera, echte Prüfung, Google Chrome nötig): `node scripts/eval-camera-walk.mjs --media "Keller Rundgang" --seconds 60` zeigt, welche Schritte nach N Sekunden erfasst sind, wie oft die Pille wechselt und wie schnell der Server antwortet. Optionen stehen im Kopf der Datei.
 
 ---
 
