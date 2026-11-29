@@ -12,8 +12,8 @@ export type LiveFrameTarget = {
   requirement?: string;
   /** The point's chips: the model judges exactly these (see `cameraGuide.ts`). */
   elements?: { name: string; check?: string }[];
-  /** Which shot of the point the camera asks for (roof overview or tile close-up). */
-  shot?: 'roof_overview' | 'roof_tile';
+  /** Which shot of the point the camera asks for (see `CameraShotKey` in `cameraGuide.ts`). */
+  shot?: string;
 };
 
 export type LiveFrameMode = 'video-scan' | 'photo-verify';

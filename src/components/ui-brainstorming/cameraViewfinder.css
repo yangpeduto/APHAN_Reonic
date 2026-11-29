@@ -974,6 +974,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: calc(100% - 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: apc-review-pop 200ms var(--apc-ease);
 }
 

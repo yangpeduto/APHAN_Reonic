@@ -16,6 +16,8 @@ export type DemoCameraFeed = {
   url: string;
   /** The checklist point the camera opens on, when the visit has one of this part. */
   part: CameraPartKind;
+  /** Step of that point the camera starts on (heating nameplate = 1). */
+  step?: number;
 };
 
 let currentFeed: DemoCameraFeed | null = null;

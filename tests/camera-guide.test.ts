@@ -10,6 +10,8 @@ import {
   allChipsSeen,
   cameraFailLine,
   cameraPassLine,
+  cameraGuideContext,
+  cameraRouteRank,
   cameraShotCount,
   cameraShotGuide,
   hasRoofTilePoint,
@@ -196,6 +198,7 @@ test('fail line: reason and action match the part, one short line', () => {
   const foreign: Record<string, RegExp> = {
     roof: /typenschild|sicherung|zähler|kessel|plombe/i,
     roof_tile: /typenschild|sicherung|zähler|kessel|plombe|zurück/i,
+    meter_reading: /ziegel|dach|kessel|plombe/i,
     hak: /ziegel|dach|kessel/i,
     meter: /ziegel|dach|kessel|plombe/i,
     heating: /ziegel|dach|sicherung|plombe/i,
@@ -255,9 +258,9 @@ test('roof shots: one roof point guides overview then tile; a visit with a tile 
   );
   // Out of range stays on the last shot; a point with one shot is its own shot.
   assert.equal(cameraShotGuide(single, 5).short, 'Ziegel nah');
-  const meter = inferCameraGuideForItem({ id: 'photos_meter_cabinet', label: 'Zählerschrank' });
-  assert.equal(cameraShotCount(meter), 1);
-  assert.equal(cameraShotGuide(meter, 1), meter);
+  const hak = inferCameraGuideForItem({ id: 'hak-photo', label: 'Hausanschlusskasten' });
+  assert.equal(cameraShotCount(hak), 1);
+  assert.equal(cameraShotGuide(hak, 1), hak);
 
   // Reonic checklist: "Photos of the roof surfaces" and "Photo of a roof tile" are two points.
   const visit = [
@@ -309,5 +312,126 @@ test('roof shots: the live check gets the shot and judges with the same toleranc
   assert.doesNotMatch(
     [overview.requirement, ...overview.chips.map((c) => `${c.name} ${c.check}`)].join(' '),
     /ganze Fläche ist Hauptmotiv|Ganze Fläche|Ziegelprofil/,
+  );
+});
+
+test('heating steps: room, nameplate close-up, optional storage and distribution', () => {
+  const heating = inferCameraGuideForItem({
+    id: 'photos_heating_system',
+    label: 'Fotos der bestehenden Heizungsanlage',
+  });
+  const steps = heating.shots ?? [];
+  assert.deepEqual(
+    steps.map((s) => s.short),
+    ['Heizraum', 'Typenschild nah', 'Speicher', 'Verteiler'],
+  );
+  assert.ok(steps.length <= 4);
+  assert.deepEqual(
+    steps.map((s) => Boolean(s.optional)),
+    [false, false, true, true],
+  );
+  assert.deepEqual(
+    steps.map((s) => s.chips.map((c) => c.name)),
+    [
+      ['Wärmeerzeuger', 'Platz daneben'],
+      ['Modell', 'Leistung kW', 'Baujahr'],
+      ['Speicher', 'Liter-Angabe'],
+      ['Pumpen', 'Heizkreise'],
+    ],
+  );
+  // The nameplate photo is tagged so the analysis routes it to the nameplate part.
+  assert.equal(steps[1].fileTag, 'typenschild');
+  // An overview of the boiler for the nameplate step: "Schild zu klein · näher ran".
+  assert.equal(
+    cameraFailLine({ guide: steps[1], reasons: ['cropped'], missing: ['Modell', 'Leistung kW'] })
+      .line,
+    'Schild zu klein · näher ran',
+  );
+  assert.equal(
+    cameraFailLine({ guide: steps[1], reasons: ['wrong_subject'] }).line,
+    'Typenschild nicht erkannt · neu ausrichten',
+  );
+});
+
+test('meter cabinet: overview then meter close-up, unless the visit has its own 1.8.0 point', () => {
+  const cabinet = { id: 'photos_meter_cabinet', label: 'Fotos vom Zählerschrank' };
+  const reading = { id: 'meter-180', label: 'Photo of meter 1.8.0' };
+  const alone = inferCameraGuideForItem(cabinet, cameraGuideContext([cabinet]));
+  assert.deepEqual(
+    alone.shots?.map((s) => s.short),
+    ['Zählerschrank', 'Zähler nah'],
+  );
+  const context = cameraGuideContext([cabinet, reading]);
+  assert.equal(context.hasMeterReadingSlot, true);
+  assert.equal(cameraShotCount(inferCameraGuideForItem(cabinet, context)), 1);
+  const readingGuide = inferCameraGuideForItem(reading, context);
+  assert.equal(readingGuide.kind, 'meter_reading');
+  assert.deepEqual(
+    readingGuide.chips.map((c) => c.name),
+    ['Zählernummer', 'Zählerstand'],
+  );
+  // Existing slots of the long Reonic list map to their own guides, no new points.
+  assert.equal(
+    inferCameraPartKind({ id: 'x', label: "Location of the new heat pump's indoor unit" }),
+    'indoor',
+  );
+  assert.equal(inferCameraPartKind({ id: 'y', label: 'Wall penetration, inside/outside' }), 'wall');
+});
+
+test('walk order: cellar first, then outside', () => {
+  const labels = [
+    ['photos_hp_location', 'Fotos des geplanten Außen-Aufstellorts'],
+    ['photos_roof_surfaces', 'Fotos der Dachflächen'],
+    ['photos_heating_system', 'Fotos der bestehenden Heizungsanlage'],
+    ['photos_meter_cabinet', 'Fotos vom Zählerschrank'],
+    ['photo_house_connection_box', 'Foto vom Hausanschlusskasten (HAK)'],
+    ['wall', 'Wall penetration, inside/outside'],
+  ];
+  const sorted = [...labels]
+    .sort(
+      (a, b) =>
+        cameraRouteRank(inferCameraPartKind({ id: a[0], label: a[1] })) -
+        cameraRouteRank(inferCameraPartKind({ id: b[0], label: b[1] })),
+    )
+    .map(([id]) => id);
+  assert.deepEqual(sorted, [
+    'photo_house_connection_box',
+    'photos_meter_cabinet',
+    'photos_heating_system',
+    'photos_roof_surfaces',
+    'photos_hp_location',
+    'wall',
+  ]);
+});
+
+test('heating and meter shots: the AI check gets the same tolerance per step', () => {
+  const heating = inferCameraGuideForItem({
+    id: 'photos_heating_system',
+    label: 'Fotos der bestehenden Heizungsanlage',
+  });
+  const nameplate = cameraShotGuide(heating, 1);
+  const body = validateLiveFrameBody({
+    imageBase64: Buffer.alloc(96, 7).toString('base64'),
+    mimeType: 'image/jpeg',
+    mode: 'photo-verify',
+    focusItemId: 'photos_heating_system',
+    targets: [
+      {
+        id: 'photos_heating_system',
+        label: 'Fotos der bestehenden Heizungsanlage',
+        requirement: nameplate.requirement,
+        elements: liveFrameElements(nameplate),
+        shot: nameplate.shot,
+      },
+    ],
+  });
+  assert.equal(body.targets[0].shot, 'heating_nameplate');
+  const criteria = componentCriteria(body.targets[0]) ?? '';
+  assert.match(criteria, /Typenschild/);
+  assert.match(criteria, /Übersichtsfoto des ganzen Kessels .* cropped/);
+  // Without a shot the heating point keeps its overview criteria.
+  assert.match(
+    componentCriteria({ id: 'photos_heating_system', label: 'Heizung' }) ?? '',
+    /Heizkessel oder Therme/,
   );
 });

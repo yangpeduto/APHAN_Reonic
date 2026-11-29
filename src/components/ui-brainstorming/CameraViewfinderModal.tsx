@@ -22,8 +22,10 @@ import {
   cameraPartName,
   cameraPassLine,
   cameraShotCount,
+  cameraGuideContext,
+  cameraRouteRank,
   cameraShotGuide,
-  hasRoofTilePoint,
+  inferCameraPartKind,
   inferCameraGuideForItem,
   liveFrameElements,
   type CameraGuide,
@@ -53,6 +55,8 @@ type InternalCameraSlot = CameraTargetSlot & {
   guide: CameraGuide;
   shotIndex: number;
   shotCount: number;
+  /** Every step of the point, in order (one entry for a single photo point). */
+  steps: CameraGuide[];
   /** Key for the chips seen: per point and shot. */
   chipKey: string;
   /** Real example photo ("so fotografieren"), when the point has one. */
@@ -266,6 +270,8 @@ export function CameraViewfinderModal({
   const [pointsOpen, setPointsOpen] = useState(false);
   /** Which shot each point is on (roof: overview, then tile close-up). */
   const [shotBySlot, setShotBySlot] = useState<Record<string, number>>({});
+  /** Steps captured in this session, by `slotId#shot`. */
+  const [doneSteps, setDoneSteps] = useState<string[]>([]);
   /** Testkamera: a test video or photo is the live feed. Always labelled "Demo". */
   const [demoFeedActive, setDemoFeedActive] = useState(false);
   const demoFeedRef = useRef<ReturnType<typeof getDemoCameraFeed>>(null);
@@ -291,13 +297,17 @@ export function CameraViewfinderModal({
   }
   const slots = useMemo<InternalCameraSlot[]>(() => {
     const order = slotOrderRef.current;
-    const hasRoofTileSlot = hasRoofTilePoint(targetSlots);
+    const context = cameraGuideContext(targetSlots);
+    // Walking order: cellar first (service box, meter, heating), then outside (roof, location).
+    const rank = (slot: CameraTargetSlot) => cameraRouteRank(inferCameraPartKind(slot));
     return [...targetSlots]
-      .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+      .sort((a, b) => rank(a) - rank(b) || order.indexOf(a.id) - order.indexOf(b.id))
       .map((slot) => {
-        const pointGuide = inferCameraGuideForItem(slot, { hasRoofTileSlot });
+        const pointGuide = inferCameraGuideForItem(slot, context);
         const shotCount = cameraShotCount(pointGuide);
-        const shotIndex = Math.min(shotBySlot[slot.id] ?? 0, shotCount - 1);
+        // A point that already had a photo starts on its second step (the overview is there).
+        const startIndex = slot.status === 'filled' && shotCount > 1 ? 1 : 0;
+        const shotIndex = Math.min(shotBySlot[slot.id] ?? startIndex, shotCount - 1);
         const guide = cameraShotGuide(pointGuide, shotIndex);
         const exampleKey = guide.exampleKey ?? matchExamplePhotoKey(slot);
         return {
@@ -306,6 +316,7 @@ export function CameraViewfinderModal({
           guide,
           shotIndex,
           shotCount,
+          steps: pointGuide.shots ?? [pointGuide],
           chipKey: `${slot.id}#${shotIndex}`,
           exampleUrl: exampleKey ? EXAMPLE_PHOTO_URL_BY_KEY[exampleKey] : undefined,
         };
@@ -324,6 +335,7 @@ export function CameraViewfinderModal({
     cameraState,
     mode,
     seenChips,
+    doneSteps,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -335,6 +347,7 @@ export function CameraViewfinderModal({
     cameraState,
     mode,
     seenChips,
+    doneSteps,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -420,9 +433,7 @@ export function CameraViewfinderModal({
   function nextShotOf(slotId: string | undefined) {
     const slot = latest.current.slots.find((s) => s.id === slotId);
     if (!slot || slot.shotIndex + 1 >= slot.shotCount) return undefined;
-    const pointGuide = inferCameraGuideForItem(slot, {
-      hasRoofTileSlot: hasRoofTilePoint(latest.current.slots),
-    });
+    const pointGuide = inferCameraGuideForItem(slot, cameraGuideContext(latest.current.slots));
     return {
       slot,
       index: slot.shotIndex + 1,
@@ -436,8 +447,29 @@ export function CameraViewfinderModal({
     selectSlot(slotId);
   }
 
-  function isSlotDone(slot: { id: string; status: Status }) {
-    return slot.status === 'filled' || latest.current.capturedSlotIds.includes(slot.id);
+  /**
+   * A step is done when it was taken here. A photo from before the camera opened counts for a
+   * single photo point and for the first step (overview) of a point with several steps.
+   */
+  function isStepDone(slot: InternalCameraSlot, index: number) {
+    if (latest.current.capturedSlotIds.includes(slot.id)) return true;
+    if (latest.current.doneSteps.includes(`${slot.id}#${index}`)) return true;
+    return slot.status === 'filled' && (slot.shotCount === 1 || index === 0);
+  }
+
+  /** Done when every step that is not optional is done. */
+  function isSlotDone(slot: InternalCameraSlot) {
+    return slot.steps.every((step, index) => step.optional || isStepDone(slot, index));
+  }
+
+  /** First step of a point still to take (0 when all are done). */
+  function firstOpenStep(slot: InternalCameraSlot) {
+    const open = slot.steps.findIndex((_, index) => !isStepDone(slot, index));
+    return open < 0 ? 0 : open;
+  }
+
+  function goToPoint(slot: InternalCameraSlot) {
+    goToShot(slot.id, firstOpenStep(slot));
   }
 
   function nextOpenSlot(afterId: string, alsoDone: string[] = []) {
@@ -471,10 +503,12 @@ export function CameraViewfinderModal({
     setExampleOpen(false);
     setPointsOpen(false);
     bestFrameRef.current = null;
+    setDoneSteps([]);
     setTourEnded(false);
     const demoFeed = tour ? null : getDemoCameraFeed();
-    // Testkamera "Ziegel nah" on a roof point with two shots starts on the tile shot.
-    setShotBySlot(demoFeed?.part === 'roof_tile' && activeSlotId ? { [activeSlotId]: 1 } : {});
+    // Testkamera: "Ziegel nah" or "Typenschild nah" start on that step of the point.
+    const startStep = demoFeed?.step ?? (demoFeed?.part === 'roof_tile' ? 1 : 0);
+    setShotBySlot(startStep && activeSlotId ? { [activeSlotId]: startStep } : {});
     demoFeedRef.current = demoFeed;
     setDemoFeedActive(Boolean(demoFeed));
     let stopDemoFeed: (() => void) | null = null;
@@ -794,6 +828,13 @@ export function CameraViewfinderModal({
       return;
     }
 
+    // A point with several steps is only captured while it is the step being aimed at, so an
+    // overview never counts as the close-up. Seeing it elsewhere just brings it up.
+    if (matched.shotCount > 1 && matched.id !== focus?.id) {
+      selectSlot(matched.id);
+      setLive({ kind: 'searching' });
+      return;
+    }
     // Every chip of the point was seen across frames: take the best still and move on.
     const autoStill = chipsComplete && matched.id === focus?.id && res.verdict !== 'check';
     if (res.verdict === 'retry' && !autoStill) {
@@ -820,7 +861,8 @@ export function CameraViewfinderModal({
           : cameraState === 'live'
             ? 'live'
             : 'demo-live';
-      const file = new File([blob], `${prefix}-${safeName(matched.id)}-${Date.now()}.jpg`, {
+      const tag = matched.guide.fileTag ? `-${matched.guide.fileTag}` : '';
+      const file = new File([blob], `${prefix}-${safeName(matched.id)}${tag}-${Date.now()}.jpg`, {
         type: 'image/jpeg',
       });
       // Same local check the checklist runs on every photo: a frame it would reject is no ✓.
@@ -864,7 +906,7 @@ export function CameraViewfinderModal({
         tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       }
       later(() => {
-        if (next) selectSlot(next.id);
+        if (next) goToPoint(next);
         setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
       }, LIVE_CONFIRM_HOLD_MS);
     })();
@@ -1045,6 +1087,12 @@ export function CameraViewfinderModal({
   }
 
   function rememberCapture(slotId: string | undefined, blob: Blob) {
+    const stepKey = latest.current.slots.find((s) => s.id === slotId)?.chipKey;
+    if (stepKey && !latest.current.doneSteps.includes(stepKey)) {
+      const nextDone = [...latest.current.doneSteps, stepKey];
+      latest.current.doneSteps = nextDone;
+      setDoneSteps(nextDone);
+    }
     if (slotId && !nextShotOf(slotId)) {
       setCapturedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
     }
@@ -1081,7 +1129,7 @@ export function CameraViewfinderModal({
     later(() => {
       updatePhotoReview(null);
       if (next) {
-        selectSlot(next.id);
+        goToPoint(next);
       } else {
         latest.current.onClose();
       }
@@ -1107,7 +1155,10 @@ export function CameraViewfinderModal({
         : cameraState === 'live'
           ? (slot?.id ?? 'kamera')
           : 'demo';
-    const file = new File([blob], `${safeName(prefix)}-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    const tag = slot?.guide.fileTag ? `-${slot.guide.fileTag}` : '';
+    const file = new File([blob], `${safeName(prefix)}${tag}-${Date.now()}.jpg`, {
+      type: 'image/jpeg',
+    });
 
     // Video-tour manual shutter keeps the instant QR-green capture behavior
     if (mode === 'video') {
@@ -1142,7 +1193,7 @@ export function CameraViewfinderModal({
       setGreenFlashKey((k) => k + 1);
       holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       later(() => {
-        if (next) selectSlot(next.id);
+        if (next) goToPoint(next);
         setLive({ kind: 'searching' });
       }, LIVE_CONFIRM_HOLD_MS);
       return;
@@ -1294,7 +1345,7 @@ export function CameraViewfinderModal({
   useEffect(() => {
     setExampleOpen(false);
     setPointsOpen(false);
-  }, [currentSlot?.id]);
+  }, [currentSlot?.chipKey]);
 
   if (!open) return null;
 
@@ -1374,6 +1425,14 @@ export function CameraViewfinderModal({
             : null;
 
   const currentIndex = currentSlot ? slots.findIndex((s) => s.id === currentSlot.id) : -1;
+  // The counter runs over every step of the walk ("4/9 · Typenschild nah").
+  const totalSteps = slots.reduce((sum, s) => sum + s.shotCount, 0);
+  const currentStep =
+    currentIndex < 0
+      ? 0
+      : slots.slice(0, currentIndex).reduce((sum, s) => sum + s.shotCount, 0) +
+        (currentSlot?.shotIndex ?? 0) +
+        1;
   const currentSeen = currentSlot ? (seenChips[currentSlot.chipKey] ?? []) : [];
   // The chips guide this shot, also on a point that already has a photo: open until seen.
   const liveChips: ReviewChip[] = (currentSlot?.guide.chips ?? []).map((c) => ({
@@ -1448,15 +1507,15 @@ export function CameraViewfinderModal({
               className="apc-point-chip"
               aria-haspopup="listbox"
               aria-expanded={pointsOpen}
-              aria-label={`Punkt ${currentIndex + 1} von ${slots.length}: ${currentSlot.label}`}
-              disabled={Boolean(photoReview) || slots.length < 2}
+              aria-label={`Schritt ${currentStep} von ${totalSteps}: ${currentSlot.guide.short}`}
+              disabled={Boolean(photoReview) || totalSteps < 2}
               onClick={() => setPointsOpen((v) => !v)}
             >
               <span className="apc-point-count">
-                {currentIndex + 1}/{slots.length}
+                {currentStep}/{totalSteps}
               </span>
               <span className="apc-point-name">{currentSlot.guide.short}</span>
-              {slots.length > 1 && <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />}
+              {totalSteps > 1 && <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />}
             </button>
           ) : (
             <span />
@@ -1485,26 +1544,36 @@ export function CameraViewfinderModal({
 
         {pointsOpen && !photoReview && (
           <div className="apc-points" role="listbox" aria-label="Aufnahmepunkte">
-            {slots.map((slot, index) => (
-              <button
-                key={slot.id}
-                type="button"
-                role="option"
-                aria-selected={currentSlot?.id === slot.id}
-                className={`apc-points-row ${currentSlot?.id === slot.id ? 'is-active' : ''}`}
-                onClick={() => {
-                  selectSlot(slot.id);
-                  setPointsOpen(false);
-                  setExampleOpen(false);
-                  if (mode === 'video') setLive({ kind: 'searching' });
-                }}
-              >
-                <span className={`apc-points-mark ${isSlotDone(slot) ? 'is-done' : ''}`}>
-                  {isSlotDone(slot) ? <Check size={12} strokeWidth={3} /> : index + 1}
-                </span>
-                <span className="apc-points-name">{slot.guide.short}</span>
-              </button>
-            ))}
+            {slots.flatMap((slot, slotIndex) =>
+              slot.steps.map((step, stepIndex) => {
+                const number =
+                  slots.slice(0, slotIndex).reduce((sum, s) => sum + s.shotCount, 0) +
+                  stepIndex +
+                  1;
+                const active = currentSlot?.id === slot.id && slot.shotIndex === stepIndex;
+                const done = isStepDone(slot, stepIndex);
+                return (
+                  <button
+                    key={`${slot.id}#${stepIndex}`}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`apc-points-row ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      goToShot(slot.id, stepIndex);
+                      setPointsOpen(false);
+                      setExampleOpen(false);
+                      if (mode === 'video') setLive({ kind: 'searching' });
+                    }}
+                  >
+                    <span className={`apc-points-mark ${done ? 'is-done' : ''}`}>
+                      {done ? <Check size={12} strokeWidth={3} /> : number}
+                    </span>
+                    <span className="apc-points-name">{step.short}</span>
+                  </button>
+                );
+              }),
+            )}
           </div>
         )}
 
