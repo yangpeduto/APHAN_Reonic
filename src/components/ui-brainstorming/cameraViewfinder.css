@@ -914,7 +914,7 @@
   opacity: 1;
 }
 
-/* ---------- Punkt oben: "1/5 · Dach", Tipp öffnet die Liste ---------- */
+/* ---------- Bauteil oben: "Heizung · 2/4", Tipp öffnet die Liste ---------- */
 
 .apc-point-chip {
   justify-self: center;
@@ -948,8 +948,8 @@
   color: rgba(255, 255, 255, 0.62);
 }
 
-.apc-point-count::after {
-  content: ' ·';
+.apc-point-count::before {
+  content: '· ';
 }
 
 .apc-point-name {
@@ -964,7 +964,7 @@
   top: calc(64px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  width: min(240px, calc(100% - 32px));
+  width: min(280px, calc(100% - 32px));
   padding: 6px;
   border-radius: 20px;
   border: 1px solid var(--apc-glass-line);
@@ -1023,10 +1023,75 @@
 }
 
 .apc-points-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Teilschritte eines Bauteils: Punkt voll = erfasst, Punkt matt = offen, Ring = optional */
+.apc-points-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.apc-points-dots {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.apc-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.32);
+  box-sizing: border-box;
+}
+
+.apc-dot.is-done {
+  background: #ffffff;
+}
+
+.apc-dot.is-optional {
+  background: transparent;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+}
+
+.apc-dot.is-current {
+  outline: 1.5px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.apc-points-progress {
+  flex-shrink: 0;
+  min-width: 26px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.apc-points-row.is-step {
+  min-height: 40px;
+  padding-left: 40px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.apc-points-row.is-step .apc-dot {
+  width: 8px;
+  height: 8px;
+}
+
+.apc-points-step-check {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.8);
 }
 
 /* ---------- Beispielfoto: klein oben links, Tipp vergrößert ---------- */

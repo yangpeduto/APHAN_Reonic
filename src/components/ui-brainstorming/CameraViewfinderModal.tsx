@@ -25,11 +25,21 @@ import {
   cameraGuideContext,
   cameraRouteRank,
   cameraShotGuide,
+  confirmedWalkChecks,
   inferCameraPartKind,
   inferCameraGuideForItem,
+  isTankStep,
   liveFrameElements,
+  loadWalkDone,
+  saveWalkDone,
+  suggestWalkStep,
+  tankStepWanted,
+  walkStepKey,
+  walkGroups,
+  walkTarget,
   type CameraGuide,
   type FrameShape,
+  type WalkStep,
 } from './cameraGuide';
 import { matchExamplePhotoKey } from './detailManualAndExampleLogic';
 import { EXAMPLE_PHOTO_URL_BY_KEY } from './examplePhotos';
@@ -166,13 +176,16 @@ function qualityWord(issues: QualityIssueCode[]): string | null {
   return null;
 }
 
-type ProbeState = { issues: QualityIssueCode[]; steady: boolean };
+/** `motion`: mean luma change per pixel against the last sample (0 = still). */
+type ProbeState = { issues: QualityIssueCode[]; steady: boolean; motion: number };
 
 type LiveStatus =
   | { kind: 'searching' }
-  | { kind: 'retry'; label: string; text: string }
+  /** Why nothing is captured right now, in a few words ("Unscharf · Handy ruhig halten"). */
+  | { kind: 'reason'; text: string }
+  /** The fast scan found a step, the stronger photo check confirms it before it counts. */
+  | { kind: 'confirming'; label: string }
   | { kind: 'check'; label: string; nextLabel?: string }
-  | { kind: 'known'; label: string; nextLabel?: string }
   | { kind: 'error' }
   | { kind: 'unavailable' }
   | { kind: 'tour-failed' }
@@ -215,15 +228,28 @@ type PhotoReviewState =
       view: ReviewView;
     };
 
-/** Gap between two live checks after an answer arrived. The check itself takes ~2–3 s. */
-const LIVE_GAP_MS = 500;
+/** Gap between two live checks after an answer arrived. The check itself takes about 1 s. */
+const LIVE_GAP_MS = 250;
+/** The suggested step changes by itself (following what is seen) at most this often. */
+const FOCUS_FOLLOW_MIN_MS = 4000;
+/** No step change for this long: the live check pauses until a tap (cost guard). */
+const LIVE_IDLE_PAUSE_MS = 3 * 60_000;
+/** A status reason stays at least this long, so the line does not flicker frame by frame. */
+const REASON_MIN_MS = 2500;
+/** Video walk: frames with more motion than this (mean luma change) are not sent. */
+const WALK_MAX_MOTION = 22;
+/** A step the photo check turned down is not checked again for this long. */
+const VERIFY_COOLDOWN_MS = 6000;
 /** How long a confirmed point stays green on screen before the next one is searched. */
 const LIVE_CONFIRM_HOLD_MS = 1650;
 /** How long an accepted photo shows its green e-scooter check before moving on. */
 const PHOTO_PASS_HOLD_MS = 1000;
 /** A steady but soft frame is sent anyway after this time, so the model decides. */
 const LIVE_BLUR_PATIENCE_MS = 2500;
-const LIVE_FRAME_MAX_SIDE = 896;
+/** Live frames: 640 px was as good as 896 px on the walk and fault videos, and smaller. */
+const LIVE_FRAME_MAX_SIDE = 640;
+/** The photo check after the shutter keeps the larger frame. */
+const VERIFY_FRAME_MAX_SIDE = 896;
 const EVIDENCE_MAX_SIDE = 1600;
 
 export function CameraViewfinderModal({
@@ -233,11 +259,17 @@ export function CameraViewfinderModal({
   tour = false,
   targetSlots = [],
   activeSlotId,
+  visitId,
+  hotWaterTank,
   onSelectSlot,
   onClose,
   onCaptureFiles,
 }: {
   open: boolean;
+  /** Steps captured in an earlier camera session of this visit stay done. */
+  visitId?: string;
+  /** Checklist answer: the house has a hot-water tank (null or undefined: not answered yet). */
+  hotWaterTank?: boolean | null;
   targetLabel?: string;
   isOffline?: boolean;
   /** Office test tour: test-case photos replace the camera, the live check stays real. */
@@ -251,12 +283,10 @@ export function CameraViewfinderModal({
   const [mode, setMode] = useState<CaptureMode>('photo');
   const [cameraState, setCameraState] = useState<CameraState>('pending');
   const [probe, setProbe] = useState<ProbeState | null>(null);
-  const [capturedSlotIds, setCapturedSlotIds] = useState<string[]>([]);
   const [captureCount, setCaptureCount] = useState(0);
   const [lastThumbUrl, setLastThumbUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [live, setLive] = useState<LiveStatus>({ kind: 'searching' });
-  const [busy, setBusy] = useState(false);
   const [flashKey, setFlashKey] = useState(0);
   const [greenFlashKey, setGreenFlashKey] = useState(0);
   const [confirmKey, setConfirmKey] = useState(0);
@@ -268,10 +298,16 @@ export function CameraViewfinderModal({
   const [seenChips, setSeenChips] = useState<Record<string, string[]>>({});
   const [exampleOpen, setExampleOpen] = useState(false);
   const [pointsOpen, setPointsOpen] = useState(false);
+  /** Part whose steps the list shows (one part at a time). */
+  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   /** Which shot each point is on (roof: overview, then tile close-up). */
   const [shotBySlot, setShotBySlot] = useState<Record<string, number>>({});
-  /** Steps captured in this session, by `slotId#shot`. */
+  /** Steps captured in this or an earlier camera session of the visit, by `slotId#shot`. */
   const [doneSteps, setDoneSteps] = useState<string[]>([]);
+  /** The camera saw a hot-water tank (decides the tank step when the checklist has no answer). */
+  const [tankSeen, setTankSeen] = useState(false);
+  /** Cost guard: no step change for a while, the live check waits for a tap. */
+  const [paused, setPaused] = useState(false);
   /** Testkamera: a test video or photo is the live feed. Always labelled "Demo". */
   const [demoFeedActive, setDemoFeedActive] = useState(false);
   const demoFeedRef = useRef<ReturnType<typeof getDemoCameraFeed>>(null);
@@ -305,8 +341,16 @@ export function CameraViewfinderModal({
       .map((slot) => {
         const pointGuide = inferCameraGuideForItem(slot, context);
         const shotCount = cameraShotCount(pointGuide);
-        // A point that already had a photo starts on its second step (the overview is there).
-        const startIndex = slot.status === 'filled' && shotCount > 1 ? 1 : 0;
+        const steps = pointGuide.shots ?? [pointGuide];
+        // A point starts on its first open step: a photo from before counts for the first step,
+        // steps from an earlier camera session of the visit stay done, a hidden tank is skipped.
+        const firstOpen = steps.findIndex(
+          (step, index) =>
+            !doneSteps.includes(walkStepKey(slot.id, index)) &&
+            !(slot.status === 'filled' && (shotCount === 1 || index === 0)) &&
+            (!isTankStep(step) || tankStepWanted(hotWaterTank, tankSeen)),
+        );
+        const startIndex = Math.max(0, firstOpen);
         const shotIndex = Math.min(shotBySlot[slot.id] ?? startIndex, shotCount - 1);
         const guide = cameraShotGuide(pointGuide, shotIndex);
         const exampleKey = guide.exampleKey ?? matchExamplePhotoKey(slot);
@@ -316,26 +360,62 @@ export function CameraViewfinderModal({
           guide,
           shotIndex,
           shotCount,
-          steps: pointGuide.shots ?? [pointGuide],
+          steps,
           chipKey: `${slot.id}#${shotIndex}`,
           exampleUrl: exampleKey ? EXAMPLE_PHOTO_URL_BY_KEY[exampleKey] : undefined,
         };
       });
-  }, [targetSlots, shotBySlot]);
+    // doneSteps only moves the start step of points nobody picked a step for yet.
+  }, [targetSlots, shotBySlot, doneSteps, hotWaterTank, tankSeen]);
   const currentSlot = useMemo(
     () => (slots.length ? (slots.find((s) => s.id === activeSlotId) ?? slots[0]) : undefined),
     [slots, activeSlotId],
   );
 
+  /** Every step of the walk in walking order; the tank only when the house has one. */
+  const walk = useMemo<WalkStep[]>(
+    () =>
+      slots.flatMap((slot) =>
+        slot.steps.map((guide, index) => ({
+          key: walkStepKey(slot.id, index),
+          slotId: slot.id,
+          slotLabel: slot.label,
+          index,
+          guide,
+          multi: slot.steps.length > 1,
+        })),
+      ),
+    [slots],
+  );
+  const visibleWalk = useMemo(
+    () =>
+      walk.filter(
+        (step) =>
+          !isTankStep(step.guide) ||
+          tankStepWanted(hotWaterTank, tankSeen || doneSteps.includes(step.key)),
+      ),
+    [walk, hotWaterTank, tankSeen, doneSteps],
+  );
+  /** What the live check may recognise: also a tank nobody answered for yet. */
+  const scanWalk = useMemo(
+    () => walk.filter((step) => !isTankStep(step.guide) || hotWaterTank !== false),
+    [walk, hotWaterTank],
+  );
+  const focusKey = currentSlot ? walkStepKey(currentSlot.id, currentSlot.shotIndex) : undefined;
+
   // Async work (camera frames, server answers) always reads the latest props and state.
   const latest = useRef({
     slots,
     currentSlot,
-    capturedSlotIds,
+    walk,
+    visibleWalk,
+    scanWalk,
+    focusKey,
     cameraState,
     mode,
     seenChips,
     doneSteps,
+    paused,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -343,11 +423,15 @@ export function CameraViewfinderModal({
   latest.current = {
     slots,
     currentSlot,
-    capturedSlotIds,
+    walk,
+    visibleWalk,
+    scanWalk,
+    focusKey,
     cameraState,
     mode,
     seenChips,
     doneSteps,
+    paused,
     onSelectSlot,
     onClose,
     onCaptureFiles,
@@ -358,7 +442,26 @@ export function CameraViewfinderModal({
   const lastAnswerAtRef = useRef(0);
   const holdUntilRef = useRef(0);
   const blurSinceRef = useRef(0);
+  /** Video walk: since when the picture keeps swinging too fast to check. */
+  const shakeSinceRef = useRef(0);
   const probeRef = useRef<ProbeState | null>(null);
+  /** Steps the last live answer saw pass, for the two-in-a-row confirmation. */
+  const lastChecksRef = useRef<string[]>([]);
+  /** Open step the last answer matched, and when the suggestion last changed by itself. */
+  const lastMatchRef = useRef<string | null>(null);
+  const focusChangedAtRef = useRef(0);
+  /** Last capture, tap or step change: the idle pause counts from here. */
+  const progressAtRef = useRef(0);
+  /** When the current status reason was set (it stays at least `REASON_MIN_MS`). */
+  const reasonAtRef = useRef(0);
+  /**
+   * Steps whose found frame is in the photo check now. Two at a time, so a part that follows
+   * quickly (tank, then nameplate) is not missed while the first one is checked.
+   */
+  const confirmingRef = useRef(new Set<string>());
+  const verifyCooldownRef = useRef(new Map<string, number>());
+  /** Failed live requests in a row: the next one waits longer (no hammering a dead server). */
+  const liveErrorsRef = useRef(0);
   const prevLumaRef = useRef<Float32Array | null>(null);
   const timersRef = useRef<number[]>([]);
   const thumbUrlRef = useRef<string | null>(null);
@@ -406,7 +509,7 @@ export function CameraViewfinderModal({
     latest.current.onSelectSlot?.(slotId);
   }
 
-  /** Live check targets: every point, the chips only for the one being aimed at. */
+  /** Photo check targets: every point, the chips only for the one being aimed at. */
   function liveTargets(focusId: string | undefined) {
     return latest.current.slots.map((s) => ({
       id: s.id,
@@ -418,63 +521,64 @@ export function CameraViewfinderModal({
     }));
   }
 
-  function markChipsSeen(slotId: string, names: string[]) {
-    const key = latest.current.slots.find((s) => s.id === slotId)?.chipKey ?? slotId;
-    const prev = latest.current.seenChips[key] ?? [];
+  /** Live scan targets: every step of the walk, so whatever part is in view can be captured. */
+  function walkTargets(focus: string | undefined) {
+    return latest.current.scanWalk.map((step) => walkTarget(step, step.key === focus));
+  }
+
+  function stepByKey(key: string | null | undefined) {
+    return key ? latest.current.walk.find((s) => s.key === key) : undefined;
+  }
+
+  function markChipsSeen(chipKey: string, names: string[]) {
+    const prev = latest.current.seenChips[chipKey] ?? [];
     const union = [...new Set([...prev, ...names])];
     if (union.length === prev.length) return union;
-    const next = { ...latest.current.seenChips, [key]: union };
+    const next = { ...latest.current.seenChips, [chipKey]: union };
     latest.current.seenChips = next;
     setSeenChips(next);
     return union;
   }
 
-  /** The next shot of a point that asks for several photos, if one is left. */
-  function nextShotOf(slotId: string | undefined) {
-    const slot = latest.current.slots.find((s) => s.id === slotId);
-    if (!slot || slot.shotIndex + 1 >= slot.shotCount) return undefined;
-    const pointGuide = inferCameraGuideForItem(slot, cameraGuideContext(latest.current.slots));
-    return {
-      slot,
-      index: slot.shotIndex + 1,
-      guide: cameraShotGuide(pointGuide, slot.shotIndex + 1),
-    };
-  }
-
   function goToShot(slotId: string, index: number) {
     bestFrameRef.current = null;
+    progressAtRef.current = performance.now();
     setShotBySlot((prev) => ({ ...prev, [slotId]: index }));
     selectSlot(slotId);
   }
 
+  function goToStep(step: WalkStep) {
+    goToShot(step.slotId, step.index);
+  }
+
   /**
-   * A step is done when it was taken here. A photo from before the camera opened counts for a
-   * single photo point and for the first step (overview) of a point with several steps.
+   * A step is done when it was captured in this or an earlier camera session of the visit. A
+   * photo from before counts for a single photo point and for the first step of a point.
    */
+  function isStepKeyDone(key: string, extraDone: string[] = []) {
+    if (extraDone.includes(key) || latest.current.doneSteps.includes(key)) return true;
+    const step = stepByKey(key);
+    const slot = step && latest.current.slots.find((s) => s.id === step.slotId);
+    return Boolean(slot && slot.status === 'filled' && (slot.shotCount === 1 || step.index === 0));
+  }
+
   function isStepDone(slot: InternalCameraSlot, index: number) {
-    if (latest.current.capturedSlotIds.includes(slot.id)) return true;
-    if (latest.current.doneSteps.includes(`${slot.id}#${index}`)) return true;
-    return slot.status === 'filled' && (slot.shotCount === 1 || index === 0);
+    return isStepKeyDone(walkStepKey(slot.id, index));
   }
 
-  /** Done when every step that is not optional is done. */
-  function isSlotDone(slot: InternalCameraSlot) {
-    return slot.steps.every((step, index) => step.optional || isStepDone(slot, index));
+  /** The step the pill suggests after `afterKey`, skipping what is done (also `extraDone`). */
+  function suggestAfter(afterKey: string | undefined, extraDone: string[] = []) {
+    return suggestWalkStep(
+      latest.current.visibleWalk,
+      (key) => isStepKeyDone(key, extraDone),
+      afterKey,
+    );
   }
 
-  /** First step of a point still to take (0 when all are done). */
-  function firstOpenStep(slot: InternalCameraSlot) {
-    const open = slot.steps.findIndex((_, index) => !isStepDone(slot, index));
-    return open < 0 ? 0 : open;
-  }
-
-  function goToPoint(slot: InternalCameraSlot) {
-    goToShot(slot.id, firstOpenStep(slot));
-  }
-
-  function nextOpenSlot(afterId: string, alsoDone: string[] = []) {
-    return latest.current.slots.find(
-      (s) => s.id !== afterId && !alsoDone.includes(s.id) && !isSlotDone(s),
+  /** True while no required step of the walk is open. */
+  function walkComplete(extraDone: string[] = []) {
+    return latest.current.visibleWalk.every(
+      (s) => s.guide.optional || isStepKeyDone(s.key, extraDone),
     );
   }
 
@@ -489,12 +593,10 @@ export function CameraViewfinderModal({
     setMode(tour ? 'video' : 'photo');
     setCameraState('pending');
     setProbe(null);
-    setCapturedSlotIds([]);
     setCaptureCount(0);
     setLastThumbUrl(null);
     setNotice(null);
     setLive({ kind: 'searching' });
-    setBusy(false);
     updatePhotoReview(null);
     setRecordingVideo(false);
     setRecordSeconds(0);
@@ -503,12 +605,29 @@ export function CameraViewfinderModal({
     setExampleOpen(false);
     setPointsOpen(false);
     bestFrameRef.current = null;
-    setDoneSteps([]);
+    const remembered = tour ? [] : loadWalkDone(visitId);
+    latest.current.doneSteps = remembered;
+    setDoneSteps(remembered);
+    setTankSeen(false);
+    setPaused(false);
+    lastChecksRef.current = [];
+    lastMatchRef.current = null;
+    liveErrorsRef.current = 0;
+    verifyCooldownRef.current.clear();
+    confirmingRef.current.clear();
+    focusChangedAtRef.current = performance.now();
+    progressAtRef.current = performance.now();
+    reasonAtRef.current = 0;
     setTourEnded(false);
     const demoFeed = tour ? null : getDemoCameraFeed();
     // Testkamera: "Ziegel nah" or "Typenschild nah" start on that step of the point.
     const startStep = demoFeed?.step ?? (demoFeed?.part === 'roof_tile' ? 1 : 0);
-    setShotBySlot(startStep && activeSlotId ? { [activeSlotId]: startStep } : {});
+    // A Testkamera photo shows one step on purpose: start there, also on a done overview.
+    setShotBySlot(
+      activeSlotId && (startStep || demoFeed?.kind === 'photo')
+        ? { [activeSlotId]: startStep }
+        : {},
+    );
     demoFeedRef.current = demoFeed;
     setDemoFeedActive(Boolean(demoFeed));
     let stopDemoFeed: (() => void) | null = null;
@@ -659,6 +778,20 @@ export function CameraViewfinderModal({
     };
   }, [open, tour]);
 
+  // Opening on a step that is already done (earlier session, photo from before): the pill
+  // starts on the next open step instead.
+  const openedSessionRef = useRef(0);
+  useEffect(() => {
+    if (!open || !focusKey || openedSessionRef.current === sessionRef.current) return;
+    openedSessionRef.current = sessionRef.current;
+    // A Testkamera photo is aimed at its own step on purpose, done or not.
+    if (demoFeedRef.current?.kind === 'photo') return;
+    const visible = latest.current.visibleWalk.some((s) => s.key === focusKey);
+    if (!isStepKeyDone(focusKey) && visible) return;
+    const next = suggestAfter(focusKey);
+    if (next) goToStep(next);
+  }, [open, focusKey]);
+
   async function flipCamera() {
     if (tour || demoFeedRef.current || recordingVideo || !navigator.mediaDevices?.getUserMedia) {
       return;
@@ -752,14 +885,16 @@ export function CameraViewfinderModal({
       }
       const prev = prevLumaRef.current;
       let steady = false;
+      let motion = 255;
       if (prev && prev.length === pixels) {
         let diff = 0;
         for (let i = 0; i < pixels; i++) diff += Math.abs(luma[i] - prev[i]);
-        steady = diff / pixels < 7;
+        motion = diff / pixels;
+        steady = motion < 7;
       }
       prevLumaRef.current = luma;
 
-      const next: ProbeState = { issues: report.issues, steady };
+      const next: ProbeState = { issues: report.issues, steady, motion };
       probeRef.current = next;
       setProbe((old) =>
         old && old.steady === next.steady && old.issues.join() === next.issues.join() ? old : next,
@@ -771,36 +906,76 @@ export function CameraViewfinderModal({
     return () => window.clearInterval(timer);
   }, [open, cameraState]);
 
-  /* ---------------- Live check loop (Video) ---------------- */
+  /* ---------------- Live check loop (photo: chips, video: assisted walk) ---------------- */
+
+  /** One status reason at a time, kept long enough to read (no flicker between frames). */
+  function showReason(text: string) {
+    const now = performance.now();
+    setLive((s) => {
+      if (s.kind === 'reason' && s.text === text) return s;
+      if (s.kind === 'check' || s.kind === 'confirming') return s;
+      if (s.kind === 'reason' && now - reasonAtRef.current < REASON_MIN_MS) return s;
+      reasonAtRef.current = now;
+      return { kind: 'reason', text };
+    });
+  }
+
+  function clearReason() {
+    const now = performance.now();
+    setLive((s) =>
+      s.kind === 'reason' && now - reasonAtRef.current >= REASON_MIN_MS ? { kind: 'searching' } : s,
+    );
+  }
+
+  /** Short line for a live answer that captures nothing: cause first, then what is seen. */
+  function reasonFor(res: LiveFrameResponse, step: WalkStep | undefined): string | null {
+    const reasons = res.rejectReasons ?? [];
+    if (step && res.verdict === 'retry') {
+      return cameraFailLine({
+        guide: step.guide,
+        reasons,
+        missing: res.elements?.filter((e) => !e.visible).map((e) => e.name),
+      }).line;
+    }
+    if (reasons.includes('too_dark')) return 'Zu dunkel · Licht einschalten';
+    if (reasons.includes('blurry')) return 'Unscharf · Handy ruhig halten';
+    if (res.verdict === 'none' && res.component) {
+      return `${res.component.split(' ').slice(0, 3).join(' ')} · nicht gesucht`;
+    }
+    return null;
+  }
 
   function handleLiveAnswer(
     res: LiveFrameResponse,
     evidence: HTMLCanvasElement,
     session: number,
-    focusId: string | undefined,
+    focus: string | undefined,
   ): Promise<void> | void {
     if (res.mode === 'unavailable') {
       setLive({ kind: 'unavailable' });
       return;
     }
+    const { mode: currentMode } = latest.current;
+    const matched = res.verdict !== 'none' ? stepByKey(res.matchedItemId) : undefined;
 
-    // Chips: a chip gets its check as soon as one frame of this point shows it.
-    const focus = latest.current.slots.find((s) => s.id === focusId);
+    // Chips: a chip gets its check as soon as one frame of this step shows it.
+    const focusStep = stepByKey(focus);
     let chipsComplete = false;
-    if (focus && res.matchedItemId === focus.id && res.elements?.length) {
+    if (focusStep && matched?.key === focusStep.key && res.elements?.length) {
       const visible = res.elements.filter((e) => e.visible).map((e) => e.name);
-      const union = markChipsSeen(focus.id, visible);
+      const union = markChipsSeen(focusStep.key, visible);
       const best = bestFrameRef.current;
       if (
         visible.length &&
-        (!best || best.slotId !== focus.chipKey || visible.length >= best.score)
+        (!best || best.slotId !== focusStep.key || visible.length >= best.score)
       ) {
-        bestFrameRef.current = { slotId: focus.chipKey, canvas: evidence, score: visible.length };
+        bestFrameRef.current = { slotId: focusStep.key, canvas: evidence, score: visible.length };
       }
-      chipsComplete = allChipsSeen(focus.guide, union);
+      chipsComplete = allChipsSeen(focusStep.guide, union);
     }
     // Photo mode: the chips are all the live loop does. The shutter stays with the person.
-    if (latest.current.mode === 'photo') return;
+    if (currentMode === 'photo') return;
+
     const scene = tourScenesRef.current?.[tourIndexRef.current];
     const endSceneOn = (kind: 'none' | 'retry', afterMs: number) => {
       if (scene?.advanceOn?.includes(kind)) {
@@ -808,113 +983,254 @@ export function CameraViewfinderModal({
       }
     };
 
-    const matched = res.matchedItemId
-      ? latest.current.slots.find((s) => s.id === res.matchedItemId)
-      : undefined;
-    if (!matched || res.verdict === 'none') {
-      setLive({ kind: 'searching' });
+    // Steps this frame passes: the main match and what it fulfils too (overview shows the tank).
+    const passed =
+      res.verdict === 'check' && matched
+        ? [matched.key, ...(res.alsoCheckedIds ?? []).filter((k) => stepByKey(k))]
+        : [];
+    if (passed.some((k) => isTankStep(stepByKey(k)!.guide)) || /speicher/i.test(res.component)) {
+      if (res.verdict !== 'none') setTankSeen(true);
+    }
+    const visibleKeys = (k: string) =>
+      latest.current.scanWalk.some((s) => s.key === k) && !isStepKeyDone(k);
+    const openPassed = passed.filter(visibleKeys);
+    const confirmed = confirmedWalkChecks(lastChecksRef.current, openPassed);
+    lastChecksRef.current = openPassed;
+
+    if (confirmed.length) {
+      // A step the frame fulfils "too" (the tank in the room overview) is judged by the photo
+      // check of the main match: that is what the frame shows as a whole.
+      const judge = matched && passed[0] === matched.key ? matched : stepByKey(confirmed[0])!;
+      startConfirm(
+        confirmed.map((k) => stepByKey(k)!),
+        evidence,
+        session,
+        judge,
+      );
+      return;
+    }
+    // Every chip of the suggested step was seen across frames: the best still is checked.
+    if (chipsComplete && focusStep && matched?.key === focusStep.key) {
+      const best = bestFrameRef.current;
+      startConfirm([focusStep], best?.slotId === focusStep.key ? best.canvas : evidence, session);
+      return;
+    }
+
+    if (!matched) {
+      lastMatchRef.current = null;
+      const text = reasonFor(res, undefined);
+      if (text) showReason(text);
+      else clearReason();
       endSceneOn('none', 1400);
       return;
     }
 
-    if (isSlotDone(matched)) {
-      setLive({
-        kind: 'known',
-        label: matched.label,
-        nextLabel: nextOpenSlot(matched.id)?.label,
-      });
-      holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
+    if (isStepKeyDone(matched.key)) {
+      lastMatchRef.current = null;
+      showReason(`Schon erfasst · ${matched.guide.short}`);
       if (scene) tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       return;
     }
 
-    // A point with several steps is only captured while it is the step being aimed at, so an
-    // overview never counts as the close-up. Seeing it elsewhere just brings it up.
-    if (matched.shotCount > 1 && matched.id !== focus?.id) {
-      selectSlot(matched.id);
-      setLive({ kind: 'searching' });
+    // An open step in view that is not the suggested one: the pill follows it, but only when
+    // two answers in a row saw it and not more often than every few seconds.
+    const now = performance.now();
+    if (
+      matched.key !== focus &&
+      lastMatchRef.current === matched.key &&
+      now - focusChangedAtRef.current >= FOCUS_FOLLOW_MIN_MS &&
+      latest.current.visibleWalk.some((s) => s.key === matched.key)
+    ) {
+      focusChangedAtRef.current = now;
+      goToStep(matched);
+    }
+    lastMatchRef.current = matched.key;
+
+    if (res.verdict === 'check') {
+      // First of two answers: hold still, the next one captures.
+      clearReason();
       return;
     }
-    // Every chip of the point was seen across frames: take the best still and move on.
-    const autoStill = chipsComplete && matched.id === focus?.id && res.verdict !== 'check';
-    if (res.verdict === 'retry' && !autoStill) {
-      selectSlot(matched.id);
-      setLive({ kind: 'retry', label: matched.label, text: res.hint });
-      endSceneOn('retry', 2800);
-      return;
-    }
-    const best = bestFrameRef.current;
-    const still = autoStill && best?.slotId === matched.chipKey ? best.canvas : evidence;
-    if (res.verdict === 'check')
-      markChipsSeen(
-        matched.id,
-        matched.guide.chips.map((c) => c.name),
-      );
+    const text = reasonFor(res, matched);
+    if (text) showReason(text);
+    endSceneOn('retry', 2800);
+  }
 
-    return (async () => {
-      const blob = await canvasToJpegBlob(still, 0.9);
-      if (!blob || session !== sessionRef.current) return;
-      const prefix = tour
-        ? 'demo-rundgang'
-        : demoFeedRef.current
-          ? demoCaptureName('live')
-          : cameraState === 'live'
-            ? 'live'
-            : 'demo-live';
-      const tag = matched.guide.fileTag ? `-${matched.guide.fileTag}` : '';
-      const file = new File([blob], `${prefix}-${safeName(matched.id)}${tag}-${Date.now()}.jpg`, {
-        type: 'image/jpeg',
-      });
-      // Same local check the checklist runs on every photo: a frame it would reject is no ✓.
-      const report = await addCenterSharpnessCheck(file, await analyzeImageBlob(file));
-      if (session !== sessionRef.current) return;
-      if (report.status === 'warn') {
-        selectSlot(matched.id);
-        setLive({
-          kind: 'retry',
-          label: matched.label,
-          text: qualityWord(report.issues) ?? 'Nochmal ruhig halten',
-        });
-        return;
+  /**
+   * A step the fast scan found twice in a row is confirmed by the same photo check the shutter
+   * uses (`walk-confirm` is the photo-verify request under its own name) before it counts:
+   * measured 29.11.2026, it kept every true walk frame and turned down the two false ones
+   * (garden view as "Aufstellort", conservatory photo). Scanning goes on meanwhile; at most
+   * two checks at a time.
+   */
+  function startConfirm(
+    steps: WalkStep[],
+    still: HTMLCanvasElement,
+    session: number,
+    judge: WalkStep = steps[0],
+  ) {
+    const now = performance.now();
+    const busy = confirmingRef.current;
+    const fresh = steps.filter(
+      (s) =>
+        !isStepKeyDone(s.key) &&
+        !busy.has(s.key) &&
+        (verifyCooldownRef.current.get(s.key) ?? 0) <= now,
+    );
+    if (!fresh.length || busy.size >= 2 || busy.has(judge.key)) return;
+    if ((verifyCooldownRef.current.get(judge.key) ?? 0) > now) return;
+    const keys = [...new Set([judge.key, ...fresh.map((s) => s.key)])];
+    keys.forEach((k) => busy.add(k));
+    const main = fresh[0];
+    setLive({ kind: 'confirming', label: main.guide.short });
+    void (async () => {
+      try {
+        const verdict = await verifyWalkStill(judge, still, session);
+        if (session !== sessionRef.current) return;
+        if (verdict === true) {
+          await captureSteps(fresh, still, session, latest.current.focusKey);
+          return;
+        }
+        verifyCooldownRef.current.set(judge.key, performance.now() + VERIFY_COOLDOWN_MS);
+        verifyCooldownRef.current.set(main.key, performance.now() + VERIFY_COOLDOWN_MS);
+        lastChecksRef.current = lastChecksRef.current.filter((k) => !keys.includes(k));
+        reasonAtRef.current = performance.now();
+        setLive((s) =>
+          s.kind === 'confirming'
+            ? verdict
+              ? { kind: 'reason', text: verdict }
+              : { kind: 'searching' }
+            : s,
+        );
+      } finally {
+        keys.forEach((k) => busy.delete(k));
       }
-
-      const nextShot = nextShotOf(matched.id);
-      latest.current.onCaptureFiles([file], matched.id);
-      rememberCapture(matched.id, blob);
-      bestFrameRef.current = null;
-      if (nextShot) {
-        // Same point, next photo (roof: tile close-up after the overview).
-        setLive({ kind: 'check', label: matched.label, nextLabel: nextShot.guide.short });
-        setConfirmKey((k) => k + 1);
-        setGreenFlashKey((k) => k + 1);
-        navigator.vibrate?.([30, 40, 30]);
-        holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
-        later(() => {
-          goToShot(matched.id, nextShot.index);
-          setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
-        }, LIVE_CONFIRM_HOLD_MS);
-        return;
-      }
-      const next = nextOpenSlot(matched.id, [matched.id]);
-      setLive({ kind: 'check', label: matched.label, nextLabel: next?.label });
-      setConfirmKey((k) => k + 1);
-      setGreenFlashKey((k) => k + 1);
-      navigator.vibrate?.([30, 40, 30]);
-      holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
-      if (scene) {
-        tourCheckedRef.current += 1;
-        tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
-      }
-      later(() => {
-        if (next) goToPoint(next);
-        setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
-      }, LIVE_CONFIRM_HOLD_MS);
     })();
   }
 
+  /** True when the still passes the local and the photo check for the step, else the reason. */
+  async function verifyWalkStill(
+    step: WalkStep,
+    still: HTMLCanvasElement,
+    session: number,
+  ): Promise<true | string> {
+    const blob = await canvasToJpegBlob(still, 0.9);
+    if (!blob || session !== sessionRef.current) return '';
+    const probeFile = new File([blob], 'probe.jpg', { type: 'image/jpeg' });
+    // Same local check the checklist runs on every photo: a frame it would reject is no ✓.
+    const report = await addCenterSharpnessCheck(probeFile, await analyzeImageBlob(probeFile));
+    if (report.status === 'warn') {
+      return `${qualityWord(report.issues) ?? 'Unscharf'} · ${step.guide.short} nochmal`;
+    }
+    const small = document.createElement('canvas');
+    const scale = Math.min(1, VERIFY_FRAME_MAX_SIDE / Math.max(still.width, still.height));
+    small.width = Math.max(1, Math.round(still.width * scale));
+    small.height = Math.max(1, Math.round(still.height * scale));
+    small.getContext('2d')?.drawImage(still, 0, 0, small.width, small.height);
+    const smallBlob = await canvasToJpegBlob(small, 0.74);
+    if (!smallBlob) return '';
+    try {
+      const res = await requestLiveFrameCheck(
+        {
+          imageBase64: await blobToBase64(smallBlob),
+          mimeType: 'image/jpeg',
+          targets: latest.current.slots.map((s) => {
+            const guide = s.id === step.slotId ? step.guide : s.guide;
+            return {
+              id: s.id,
+              label: s.label,
+              requirement: guide.requirement,
+              ...(s.id === step.slotId
+                ? {
+                    elements: liveFrameElements(guide),
+                    ...(guide.shot ? { shot: guide.shot } : {}),
+                  }
+                : {}),
+            };
+          }),
+          mode: 'walk-confirm',
+          focusItemId: step.slotId,
+        },
+        15_000,
+      );
+      if (res.verdict === 'check' && res.matchedItemId === step.slotId) return true;
+      return cameraFailLine({
+        guide: step.guide,
+        reasons: res.rejectReasons ?? [],
+        missing: res.elements?.filter((e) => !e.visible).map((e) => e.name),
+      }).line;
+    } catch {
+      return '';
+    }
+  }
+
+  /** Captures one frame for one or more steps, then moves the pill on if needed. */
+  async function captureSteps(
+    steps: WalkStep[],
+    still: HTMLCanvasElement,
+    session: number,
+    focus: string | undefined,
+  ) {
+    // Another check may have captured one of them meanwhile.
+    steps = steps.filter((s) => !isStepKeyDone(s.key));
+    if (!steps.length) return;
+    const blob = await canvasToJpegBlob(still, 0.9);
+    if (!blob || session !== sessionRef.current) return;
+    const prefix = tour
+      ? 'demo-rundgang'
+      : demoFeedRef.current
+        ? demoCaptureName('live')
+        : latest.current.cameraState === 'live'
+          ? 'live'
+          : 'demo-live';
+    for (const step of steps) {
+      const tag = step.guide.fileTag ? `-${step.guide.fileTag}` : '';
+      const file = new File([blob], `${prefix}-${safeName(step.slotId)}${tag}-${Date.now()}.jpg`, {
+        type: 'image/jpeg',
+      });
+      latest.current.onCaptureFiles([file], step.slotId);
+      markChipsSeen(
+        step.key,
+        step.guide.chips.map((c) => c.name),
+      );
+    }
+    const keys = steps.map((s) => s.key);
+    rememberCapture(keys, blob);
+    // Sightings of other steps stay: a part right after this one still needs only one more.
+    lastChecksRef.current = lastChecksRef.current.filter((k) => !keys.includes(k));
+    lastMatchRef.current = null;
+    const captured = steps[0];
+    const focusDone = !focus || keys.includes(focus) || isStepKeyDone(focus);
+    const next = focusDone ? suggestAfter(focus ?? captured.key) : stepByKey(focus);
+    setLive({
+      kind: 'check',
+      label: steps.map((s) => s.guide.short).join(' · '),
+      nextLabel: walkComplete() ? undefined : next?.guide.short,
+    });
+    setConfirmKey((k) => k + 1);
+    setGreenFlashKey((k) => k + 1);
+    navigator.vibrate?.([30, 40, 30]);
+    // The scan keeps going while the green check shows: the next part may already be in view.
+    if (tourScene()) {
+      tourCheckedRef.current += 1;
+      tourAdvanceAtRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
+    }
+    later(() => {
+      if (focusDone && next) {
+        focusChangedAtRef.current = performance.now();
+        goToStep(next);
+      }
+      setLive((s) => (s.kind === 'check' ? { kind: 'searching' } : s));
+    }, LIVE_CONFIRM_HOLD_MS);
+  }
+
+  function tourScene() {
+    return tourScenesRef.current?.[tourIndexRef.current];
+  }
+
   async function sendLiveFrame() {
-    const focusId = latest.current.currentSlot?.id;
-    const targets = liveTargets(focusId);
+    const focus = latest.current.focusKey;
+    const targets = walkTargets(focus);
     if (!targets.length) return;
     const small = grabVisibleFrame(LIVE_FRAME_MAX_SIDE);
     const evidence = grabVisibleFrame(EVIDENCE_MAX_SIDE);
@@ -922,20 +1238,24 @@ export function CameraViewfinderModal({
 
     const session = sessionRef.current;
     inFlightSessionRef.current = session;
-    setBusy(true);
     try {
       const blob = await canvasToJpegBlob(small, 0.72);
       if (!blob) return;
-      const res = await requestLiveFrameCheck({
-        imageBase64: await blobToBase64(blob),
-        mimeType: 'image/jpeg',
-        targets,
-        mode: 'video-scan',
-        focusItemId: focusId,
-      });
+      const res = await requestLiveFrameCheck(
+        {
+          imageBase64: await blobToBase64(blob),
+          mimeType: 'image/jpeg',
+          targets,
+          mode: 'video-scan',
+          focusItemId: focus,
+        },
+        8_000,
+      );
       if (session !== sessionRef.current) return;
-      await handleLiveAnswer(res, evidence, session, focusId);
+      liveErrorsRef.current = 0;
+      await handleLiveAnswer(res, evidence, session, focus);
     } catch {
+      liveErrorsRef.current += 1;
       if (session === sessionRef.current && latest.current.mode === 'video') {
         setLive({ kind: 'error' });
       }
@@ -943,34 +1263,66 @@ export function CameraViewfinderModal({
       if (inFlightSessionRef.current === session) inFlightSessionRef.current = 0;
       if (session === sessionRef.current) {
         lastAnswerAtRef.current = performance.now();
-        setBusy(false);
       }
     }
   }
 
   useEffect(() => {
-    if (!liveActive) return;
+    if (!liveActive || paused) return;
     const tick = () => {
       const now = performance.now();
+      // Cost guard: nothing is sent from a hidden tab, and after a long time without any step
+      // change the check pauses until a tap.
+      if (document.hidden) return;
+      if (now - progressAtRef.current > LIVE_IDLE_PAUSE_MS) {
+        setPaused(true);
+        return;
+      }
       if (inFlightSessionRef.current === sessionRef.current) return;
-      if (now < holdUntilRef.current || now - lastAnswerAtRef.current < LIVE_GAP_MS) return;
+      const gap = liveErrorsRef.current
+        ? Math.min(10_000, 1000 * 2 ** (liveErrorsRef.current - 1))
+        : LIVE_GAP_MS;
+      if (now < holdUntilRef.current || now - lastAnswerAtRef.current < gap) return;
       const state = probeRef.current;
-      if (!state || !state.steady || state.issues.includes('too_dark')) {
+      if (!state) return;
+      const walking = latest.current.mode === 'video';
+      if (state.issues.includes('too_dark')) {
+        blurSinceRef.current = 0;
+        if (walking) showReason('Zu dunkel · Licht einschalten');
+        return;
+      }
+      // Photo: wait for a steady aim. Video walk: the camera moves, only a fast swing waits.
+      if (walking ? state.motion > WALK_MAX_MOTION : !state.steady) {
+        if (!shakeSinceRef.current) shakeSinceRef.current = now;
+        if (walking && now - shakeSinceRef.current > 1500) {
+          showReason('Verwackelt · Handy ruhig halten');
+        }
         blurSinceRef.current = 0;
         return;
       }
+      shakeSinceRef.current = 0;
       if (state.issues.includes('blurry')) {
         if (!blurSinceRef.current) blurSinceRef.current = now;
-        if (now - blurSinceRef.current < LIVE_BLUR_PATIENCE_MS) return;
+        if (now - blurSinceRef.current < LIVE_BLUR_PATIENCE_MS) {
+          if (walking && now - blurSinceRef.current > 1200) {
+            showReason('Unscharf · Handy ruhig halten');
+          }
+          return;
+        }
       } else {
         blurSinceRef.current = 0;
       }
       void sendLiveFrame();
     };
-    const timer = window.setInterval(tick, 250);
+    const timer = window.setInterval(tick, 200);
     return () => window.clearInterval(timer);
     // sendLiveFrame only reads refs, so the loop does not restart on every render.
-  }, [liveActive]);
+  }, [liveActive, paused]);
+
+  function resumeLive() {
+    progressAtRef.current = performance.now();
+    setPaused(false);
+  }
 
   useEffect(() => {
     if (!recordingVideo) return;
@@ -1086,16 +1438,16 @@ export function CameraViewfinderModal({
     }
   }
 
-  function rememberCapture(slotId: string | undefined, blob: Blob) {
-    const stepKey = latest.current.slots.find((s) => s.id === slotId)?.chipKey;
-    if (stepKey && !latest.current.doneSteps.includes(stepKey)) {
-      const nextDone = [...latest.current.doneSteps, stepKey];
+  /** Marks steps as done (also for later camera sessions of this visit) and shows the thumb. */
+  function rememberCapture(stepKeys: string[], blob: Blob) {
+    const fresh = stepKeys.filter((k) => !latest.current.doneSteps.includes(k));
+    if (fresh.length) {
+      const nextDone = [...latest.current.doneSteps, ...fresh];
       latest.current.doneSteps = nextDone;
       setDoneSteps(nextDone);
+      if (!tour) saveWalkDone(visitId, nextDone);
     }
-    if (slotId && !nextShotOf(slotId)) {
-      setCapturedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
-    }
+    progressAtRef.current = performance.now();
     setCaptureCount((n) => n + 1);
     if (thumbUrlRef.current) URL.revokeObjectURL(thumbUrlRef.current);
     thumbUrlRef.current = URL.createObjectURL(blob);
@@ -1107,32 +1459,28 @@ export function CameraViewfinderModal({
     later(() => setNotice((current) => (current === text ? null : current)), 2600);
   }
 
+  /** The step key the shutter captures for: the suggested step of that point. */
+  function shutterStepKey(slotId: string | undefined) {
+    const slot = latest.current.slots.find((s) => s.id === slotId);
+    return slot ? walkStepKey(slot.id, slot.shotIndex) : undefined;
+  }
+
   function acceptCapturedPhoto(file: File, blob: Blob, slotId: string | undefined) {
-    const nextShot = nextShotOf(slotId);
+    const key = shutterStepKey(slotId);
     latest.current.onCaptureFiles([file], slotId);
-    rememberCapture(slotId, blob);
-    if (slotId && nextShot) {
-      later(() => {
-        updatePhotoReview(null);
-        goToShot(slotId, nextShot.index);
-      }, PHOTO_PASS_HOLD_MS);
-      return;
-    }
-    if (!slotId) {
+    rememberCapture(key ? [key] : [], blob);
+    if (!slotId || !key) {
       later(() => {
         updatePhotoReview(null);
         latest.current.onClose();
       }, PHOTO_PASS_HOLD_MS);
       return;
     }
-    const next = nextOpenSlot(slotId, [slotId]);
+    const next = suggestAfter(key, [key]);
     later(() => {
       updatePhotoReview(null);
-      if (next) {
-        goToPoint(next);
-      } else {
-        latest.current.onClose();
-      }
+      if (next) goToStep(next);
+      else latest.current.onClose();
     }, PHOTO_PASS_HOLD_MS);
   }
 
@@ -1140,7 +1488,7 @@ export function CameraViewfinderModal({
     if (photoReview) return;
     const frame = grabVisibleFrame(EVIDENCE_MAX_SIDE);
     if (!frame) return;
-    const checkCanvas = grabVisibleFrame(LIVE_FRAME_MAX_SIDE) ?? frame;
+    const checkCanvas = grabVisibleFrame(VERIFY_FRAME_MAX_SIDE) ?? frame;
     const slot = latest.current.currentSlot;
     const slotLabel = slot?.label ?? targetLabel ?? 'Aufnahme';
     const session = sessionRef.current;
@@ -1168,32 +1516,25 @@ export function CameraViewfinderModal({
         showNotice(`${qualityWord(report.issues) ?? 'Unscharf'} · nochmal aufnehmen`);
         return;
       }
-      const nextShot = nextShotOf(slot?.id);
+      const key = shutterStepKey(slot?.id);
       latest.current.onCaptureFiles([file], slot?.id);
-      rememberCapture(slot?.id, blob);
+      rememberCapture(key ? [key] : [], blob);
       navigator.vibrate?.([25, 35, 25]);
-      if (!slot) {
+      if (!slot || !key) {
         later(() => latest.current.onClose(), 450);
         return;
       }
-      if (nextShot) {
-        setLive({ kind: 'check', label: slot.label, nextLabel: nextShot.guide.short });
-        setConfirmKey((k) => k + 1);
-        setGreenFlashKey((k) => k + 1);
-        holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
-        later(() => {
-          goToShot(slot.id, nextShot.index);
-          setLive({ kind: 'searching' });
-        }, LIVE_CONFIRM_HOLD_MS);
-        return;
-      }
-      const next = nextOpenSlot(slot.id, [slot.id]);
-      setLive({ kind: 'check', label: slot.label, nextLabel: next?.label });
+      const next = suggestAfter(key, [key]);
+      setLive({
+        kind: 'check',
+        label: slot.guide.short,
+        nextLabel: walkComplete([key]) ? undefined : next?.guide.short,
+      });
       setConfirmKey((k) => k + 1);
       setGreenFlashKey((k) => k + 1);
       holdUntilRef.current = performance.now() + LIVE_CONFIRM_HOLD_MS;
       later(() => {
-        if (next) goToPoint(next);
+        if (next) goToStep(next);
         setLive({ kind: 'searching' });
       }, LIVE_CONFIRM_HOLD_MS);
       return;
@@ -1262,7 +1603,7 @@ export function CameraViewfinderModal({
     if (decision.status === 'pass') {
       setGreenFlashKey((k) => k + 1);
       navigator.vibrate?.([25, 35, 25]);
-      if (slot) markChipsSeen(slot.id, aiElements ? guide.chips.map((c) => c.name) : []);
+      if (slot) markChipsSeen(slot.chipKey, aiElements ? guide.chips.map((c) => c.name) : []);
       updatePhotoReview({
         phase: 'pass',
         previewUrl,
@@ -1315,15 +1656,18 @@ export function CameraViewfinderModal({
     }
   }
 
+  /** Swipe or arrow key: the previous or next step of the walk. */
   function stepSlot(direction: 1 | -1) {
-    const list = latest.current.slots;
+    const list = latest.current.visibleWalk;
     if (list.length < 2) return;
     const index = Math.max(
       0,
-      list.findIndex((s) => s.id === latest.current.currentSlot?.id),
+      list.findIndex((s) => s.key === latest.current.focusKey),
     );
     const next = list[(index + direction + list.length) % list.length];
-    selectSlot(next.id);
+    focusChangedAtRef.current = performance.now();
+    goToStep(next);
+    setPaused(false);
     if (mode === 'video') setLive({ kind: 'searching' });
   }
 
@@ -1351,44 +1695,40 @@ export function CameraViewfinderModal({
 
   /* ---------------- What the person sees ---------------- */
 
-  const warnWord = probe
-    ? !probe.steady && mode === 'video' && liveActive
-      ? 'Langsamer schwenken'
-      : qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
-    : null;
+  // Photo: a quality word in the frame while aiming. Video: the status line says it instead.
+  const warnWord =
+    probe && mode === 'photo'
+      ? qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
+      : null;
   const fallbackTitle = targetLabel ?? 'Aufnahme';
 
-  let title = currentSlot?.label ?? fallbackTitle;
+  // Title: the step being asked for ("Typenschild nah"); the pill names the part.
+  let title = currentSlot?.guide.short || currentSlot?.label || fallbackTitle;
   // No hint line by default: the chips say what is needed. A line only for a status.
   let line: string | null = notice;
   let confirmed = false;
-  let retrying = false;
 
-  if (mode === 'video' && !notice) {
+  if (paused && liveActive && !notice) {
+    line = 'Pausiert · tippen zum Weitermachen';
+  } else if (mode === 'video' && !notice) {
     if (isOffline && !tour) {
       line = recordingVideo ? 'Aufnahme läuft · offline gesichert' : 'Wird offline gesichert';
     } else {
       switch (live.kind) {
         case 'searching':
-          line = recordingVideo ? 'Aufnahme läuft · ruhig halten' : busy ? 'Prüft live' : null;
+          line = recordingVideo ? 'Aufnahme läuft · ruhig halten' : null;
           break;
-        case 'retry':
-          title = live.label;
+        case 'reason':
           line = live.text;
-          retrying = true;
+          break;
+        case 'confirming':
+          line = `Prüft · ${live.label}`;
           break;
         case 'check':
           title = live.label;
           line = live.nextLabel
             ? `Erfasst · weiter zu ${live.nextLabel}`
             : 'Erfasst · alles vollständig';
-          confirmed = true;
-          break;
-        case 'known':
-          title = live.label;
-          line = live.nextLabel
-            ? `Schon erfasst · weiter zu ${live.nextLabel}`
-            : 'Schon erfasst · alles vollständig';
           confirmed = true;
           break;
         case 'error':
@@ -1424,15 +1764,17 @@ export function CameraViewfinderModal({
             ? 'Live'
             : null;
 
-  const currentIndex = currentSlot ? slots.findIndex((s) => s.id === currentSlot.id) : -1;
-  // The counter runs over every step of the walk ("4/9 · Typenschild nah").
-  const totalSteps = slots.reduce((sum, s) => sum + s.shotCount, 0);
-  const currentStep =
-    currentIndex < 0
-      ? 0
-      : slots.slice(0, currentIndex).reduce((sum, s) => sum + s.shotCount, 0) +
-        (currentSlot?.shotIndex ?? 0) +
-        1;
+  // Grouped by part: the pill says "Heizung · 2/4", the list has one row per part.
+  const totalSteps = visibleWalk.length;
+  const doneKeys = visibleWalk.filter((s) => isStepKeyDone(s.key)).map((s) => s.key);
+  const groups = walkGroups(visibleWalk, (key) => doneKeys.includes(key));
+  const currentGroup = groups.find((g) => g.slotId === currentSlot?.id);
+  const groupStep = currentGroup
+    ? Math.max(
+        0,
+        currentGroup.steps.findIndex((s) => s.key === focusKey),
+      ) + 1
+    : 0;
   const currentSeen = currentSlot ? (seenChips[currentSlot.chipKey] ?? []) : [];
   // The chips guide this shot, also on a point that already has a photo: open until seen.
   const liveChips: ReviewChip[] = (currentSlot?.guide.chips ?? []).map((c) => ({
@@ -1443,7 +1785,7 @@ export function CameraViewfinderModal({
   const isPhotoPass = photoReview?.phase === 'pass';
   const isPhotoReject = photoReview?.phase === 'reject';
   const shellToneClass =
-    confirmed || isPhotoPass ? 'is-confirmed' : retrying || isPhotoReject ? 'is-rejected' : '';
+    confirmed || isPhotoPass ? 'is-confirmed' : isPhotoReject ? 'is-rejected' : '';
 
   return (
     <div className="apc-overlay" role="dialog" aria-modal="true" aria-label="Geführte Kamera">
@@ -1454,10 +1796,18 @@ export function CameraViewfinderModal({
           if (photoReview) return;
           swipeStartRef.current = { x: e.clientX, y: e.clientY };
         }}
+        data-steps={visibleWalk.map((s) => `${s.key}:${s.guide.short}`).join('|')}
+        data-done-steps={doneKeys
+          .map((k) => `${k}:${visibleWalk.find((s) => s.key === k)?.guide.short ?? ''}`)
+          .join('|')}
         onPointerUp={(e) => {
           const start = swipeStartRef.current;
           swipeStartRef.current = null;
           if (photoReview || !start || (e.target as HTMLElement).closest('button, label')) return;
+          if (paused) {
+            resumeLive();
+            return;
+          }
           const dx = e.clientX - start.x;
           const dy = e.clientY - start.y;
           if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.5) stepSlot(dx < 0 ? 1 : -1);
@@ -1501,20 +1851,25 @@ export function CameraViewfinderModal({
             <X size={18} strokeWidth={2} />
           </button>
 
-          {currentSlot ? (
+          {currentSlot && currentGroup ? (
             <button
               type="button"
               className="apc-point-chip"
               aria-haspopup="listbox"
               aria-expanded={pointsOpen}
-              aria-label={`Schritt ${currentStep} von ${totalSteps}: ${currentSlot.guide.short}`}
+              aria-label={`${currentGroup.name} ${groupStep} von ${currentGroup.steps.length}: ${currentSlot.guide.short}`}
               disabled={Boolean(photoReview) || totalSteps < 2}
-              onClick={() => setPointsOpen((v) => !v)}
+              onClick={() => {
+                setExpandedGroup(currentGroup.slotId);
+                setPointsOpen((v) => !v);
+              }}
             >
-              <span className="apc-point-count">
-                {currentStep}/{totalSteps}
-              </span>
-              <span className="apc-point-name">{currentSlot.guide.short}</span>
+              <span className="apc-point-name">{currentGroup.name}</span>
+              {currentGroup.steps.length > 1 && (
+                <span className="apc-point-count">
+                  {groupStep}/{currentGroup.steps.length}
+                </span>
+              )}
               {totalSteps > 1 && <ChevronDown size={14} strokeWidth={2.2} aria-hidden="true" />}
             </button>
           ) : (
@@ -1544,55 +1899,108 @@ export function CameraViewfinderModal({
 
         {pointsOpen && !photoReview && (
           <div className="apc-points" role="listbox" aria-label="Aufnahmepunkte">
-            {slots.flatMap((slot, slotIndex) =>
-              slot.steps.map((step, stepIndex) => {
-                const number =
-                  slots.slice(0, slotIndex).reduce((sum, s) => sum + s.shotCount, 0) +
-                  stepIndex +
-                  1;
-                const active = currentSlot?.id === slot.id && slot.shotIndex === stepIndex;
-                const done = isStepDone(slot, stepIndex);
-                return (
+            {groups.map((group) => {
+              const expanded = expandedGroup === group.slotId && group.steps.length > 1;
+              const activeGroup = group.slotId === currentSlot?.id;
+              return (
+                <div key={group.slotId} className="apc-points-group">
                   <button
-                    key={`${slot.id}#${stepIndex}`}
                     type="button"
                     role="option"
-                    aria-selected={active}
-                    className={`apc-points-row ${active ? 'is-active' : ''}`}
+                    aria-selected={activeGroup}
+                    aria-expanded={group.steps.length > 1 ? expanded : undefined}
+                    className={`apc-points-row ${activeGroup ? 'is-active' : ''}`}
                     onClick={() => {
-                      goToShot(slot.id, stepIndex);
+                      if (group.steps.length > 1) {
+                        setExpandedGroup(expanded ? null : group.slotId);
+                        return;
+                      }
+                      focusChangedAtRef.current = performance.now();
+                      goToStep(group.steps[0]);
                       setPointsOpen(false);
                       setExampleOpen(false);
+                      setPaused(false);
                       if (mode === 'video') setLive({ kind: 'searching' });
                     }}
                   >
-                    <span className={`apc-points-mark ${done ? 'is-done' : ''}`}>
-                      {done ? <Check size={12} strokeWidth={3} /> : number}
+                    <span className={`apc-points-mark ${group.complete ? 'is-done' : ''}`}>
+                      {group.complete && <Check size={12} strokeWidth={3} />}
                     </span>
-                    <span className="apc-points-name">{step.short}</span>
+                    <span className="apc-points-name">{group.name}</span>
+                    <span className="apc-points-dots" aria-hidden="true">
+                      {group.steps.map((step) => (
+                        <span
+                          key={step.key}
+                          className={`apc-dot ${doneKeys.includes(step.key) ? 'is-done' : step.guide.optional ? 'is-optional' : ''} ${step.key === focusKey ? 'is-current' : ''}`}
+                        />
+                      ))}
+                    </span>
+                    {group.steps.length > 1 && (
+                      <span className="apc-points-progress">
+                        {group.done}/{group.steps.length}
+                      </span>
+                    )}
                   </button>
-                );
-              }),
-            )}
+                  {expanded &&
+                    group.steps.map((step) => {
+                      const done = doneKeys.includes(step.key);
+                      return (
+                        <button
+                          key={step.key}
+                          type="button"
+                          role="option"
+                          aria-selected={step.key === focusKey}
+                          className={`apc-points-row is-step ${step.key === focusKey ? 'is-active' : ''}`}
+                          onClick={() => {
+                            focusChangedAtRef.current = performance.now();
+                            goToStep(step);
+                            setPointsOpen(false);
+                            setExampleOpen(false);
+                            setPaused(false);
+                            if (mode === 'video') setLive({ kind: 'searching' });
+                          }}
+                        >
+                          <span
+                            className={`apc-dot ${done ? 'is-done' : step.guide.optional ? 'is-optional' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span className="apc-points-name">{step.guide.short}</span>
+                          <span className="apc-sr">
+                            {done ? ' erfasst' : step.guide.optional ? ' optional' : ' offen'}
+                          </span>
+                          {done && (
+                            <Check
+                              className="apc-points-step-check"
+                              size={13}
+                              strokeWidth={3}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              );
+            })}
           </div>
         )}
 
         {/* Sucher-Rahmen: vier Ecken, das Beispielfoto liegt klein oben links */}
         {!photoReview && (
           <div
-            className={`apc-frame shape-${currentSlot?.frameShape ?? 'plate'} ${mode === 'video' && liveActive && !confirmed && !retrying ? 'is-scanning' : ''}`}
-            aria-hidden={!warnWord && !retrying}
+            className={`apc-frame shape-${currentSlot?.guide.frameShape ?? currentSlot?.frameShape ?? 'plate'} ${mode === 'video' && liveActive && !paused && !confirmed ? 'is-scanning' : ''}`}
+            aria-hidden={!warnWord}
           >
             <span className="corner tl" />
             <span className="corner tr" />
             <span className="corner bl" />
             <span className="corner br" />
-            {mode === 'video' && liveActive && !confirmed && !retrying && (
+            {mode === 'video' && liveActive && !paused && !confirmed && (
               <span className="apc-scan-line" aria-hidden="true" />
             )}
-            {(retrying || (warnWord && !confirmed)) && (
-              <span className={`apc-quality ${retrying ? 'is-retry' : ''}`} role="status">
-                {retrying ? line : warnWord}
+            {warnWord && !confirmed && (
+              <span className="apc-quality" role="status">
+                {warnWord}
               </span>
             )}
             {confirmKey > 0 && (
@@ -1708,12 +2116,8 @@ export function CameraViewfinderModal({
                 )}
                 <span>{title}</span>
               </strong>
-              {line && (
-                <span className={mode === 'video' && busy && !confirmed ? 'is-busy' : ''}>
-                  {line}
-                </span>
-              )}
-              {!retrying && <ChipRow chips={liveChips} />}
+              {line && <span>{line}</span>}
+              <ChipRow chips={liveChips} />
             </div>
 
             <div className="apc-modes" role="tablist" aria-label="Aufnahmemodus">

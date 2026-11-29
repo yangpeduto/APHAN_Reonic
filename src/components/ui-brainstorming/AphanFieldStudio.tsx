@@ -44,7 +44,7 @@ import {
   inferCameraGuideForItem,
   type CameraTargetSlot,
 } from './CameraViewfinderModal';
-import { inferCameraPartKind } from './cameraGuide';
+import { hotWaterTankFromAnswer, inferCameraPartKind } from './cameraGuide';
 import {
   useContinuousVoiceCopilot,
   type ActiveQuestionContext,
@@ -2009,6 +2009,14 @@ export function AphanFieldStudio({
       };
     });
   }, [scopedItems, evidenceMap, displayLabels]);
+
+  // Hot-water answer decides whether the camera asks for the tank ("Speicher") step.
+  const hotWaterTank = useMemo(() => {
+    const answer = items.find(
+      (it) => /^hot[-_]water/.test(it.id) || /warmwasser.*erzeugt/i.test(it.label),
+    );
+    return answer && answer.status !== 'missing' ? hotWaterTankFromAnswer(answer.value) : null;
+  }, [items]);
 
   const demoPhotoSlots = useMemo<DemoTargetPhotoSlot[]>(
     () =>
@@ -4453,6 +4461,8 @@ export function AphanFieldStudio({
         tour={cameraTour}
         targetSlots={cameraSlotsInView}
         activeSlotId={cameraSlotId}
+        visitId={activeAppointment.id}
+        hotWaterTank={hotWaterTank}
         onSelectSlot={setCameraSlotId}
         onClose={() => setCameraOpen(false)}
         onCaptureFiles={(files, slotId) => void handleFiles(files, slotId)}

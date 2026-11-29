@@ -477,7 +477,12 @@ export function createApiServer(): http.Server {
 
       if (req.method === 'POST' && url.pathname === '/api/live-frame') {
         const rawBody = await readJsonBody<Record<string, unknown>>(req, LIVE_FRAME_MAX_BODY_BYTES);
-        const out = await checkLiveFrame(validateLiveFrameBody(rawBody));
+        const input = validateLiveFrameBody(rawBody);
+        const out = await checkLiveFrame(input);
+        // One line per frame, so the live latency can be read from the server log.
+        console.log(
+          `[live-frame] ${input.mode} ${out.latencyMs}ms ${out.modelUsed ?? out.mode} ${out.verdict} ${out.matchedItemId ?? '-'}`,
+        );
         sendJson(res, 200, out);
         return;
       }
