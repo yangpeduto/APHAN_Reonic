@@ -141,6 +141,7 @@ export const ROUTE_LIMITS: Record<string, RouteRateLimit> = {
   '/api/customer-request/upload': { perSession: 20, global: 80, windowMs: 10 * 60_000 },
   '/api/voice-note': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
   '/api/voice-live-turn': { perSession: 120, global: 360, windowMs: 10 * 60_000 },
+  '/api/voice-live-turn-batch': { perSession: 60, global: 180, windowMs: 10 * 60_000 },
   '/api/live-frame': { perSession: 300, global: 900, windowMs: 10 * 60_000 }, // one still every ~2.5 s while the live check runs
   '/api/video-ingest': { perSession: 10, global: 30, windowMs: 10 * 60_000 },
   '/api/voice-warning': { perSession: 30, global: 90, windowMs: 10 * 60_000 },
@@ -585,6 +586,19 @@ export function validateVoiceWarningBody(body: Record<string, unknown>): { text?
   return { text };
 }
 
+function parseOptionalActiveQuestion(
+  raw: unknown,
+): { itemId: string; label: string; question: string } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object') throw new InputError('activeQuestion muss ein Objekt sein.');
+  const q = raw as Record<string, unknown>;
+  const itemId = shortString(q.itemId, LIMITS.maxIdChars, 'activeQuestion.itemId');
+  const label = shortString(q.label, LIMITS.maxLabelChars, 'activeQuestion.label');
+  const question = shortString(q.question, 240, 'activeQuestion.question');
+  if (!itemId || !question) return undefined;
+  return { itemId, label: label || question, question };
+}
+
 export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   visitId: string;
   audioBase64?: string;
@@ -598,10 +612,12 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     status: 'filled' | 'missing' | 'conflict' | 'needs_human';
     value: string[];
     hasPhotoEvidence?: boolean;
+    requiresPhoto?: boolean;
     photoProposal?: string;
     humanEdited?: boolean;
   }[];
   recentSegments: { timestamp: string; speaker: string; text: string }[];
+  activeQuestion?: { itemId: string; label: string; question: string };
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
@@ -640,6 +656,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
       status,
       value,
       hasPhotoEvidence: Boolean(r.hasPhotoEvidence),
+      requiresPhoto: Boolean(r.requiresPhoto),
       photoProposal: shortString(r.photoProposal, 240, 'item.photoProposal'),
       humanEdited: Boolean(r.humanEdited),
     };
@@ -659,6 +676,8 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     };
   });
 
+  const activeQuestion = parseOptionalActiveQuestion(body.activeQuestion);
+
   return {
     visitId,
     audioBase64,
@@ -667,6 +686,73 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     startSeconds,
     checklistItems,
     recentSegments,
+    activeQuestion,
+  };
+}
+
+export function validateVoiceLiveBatchBody(body: Record<string, unknown>): {
+  visitId: string;
+  chunks: {
+    clientChunkId: string;
+    audioBase64?: string;
+    mimeType?: string;
+    segmentText?: string;
+    startSeconds: number;
+  }[];
+  checklistItems: ReturnType<typeof validateVoiceLiveTurnBody>['checklistItems'];
+  recentSegments: ReturnType<typeof validateVoiceLiveTurnBody>['recentSegments'];
+  activeQuestion?: { itemId: string; label: string; question: string };
+} {
+  const base = validateVoiceLiveTurnBody({
+    visitId: body.visitId,
+    checklistItems: body.checklistItems,
+    recentSegments: body.recentSegments,
+    activeQuestion: body.activeQuestion,
+  });
+
+  const rawChunks = body.chunks;
+  if (!Array.isArray(rawChunks) || rawChunks.length === 0 || rawChunks.length > 6) {
+    throw new InputError('chunks muss zwischen 1 und 6 Einträgen enthalten.');
+  }
+
+  let totalAudioBase64Chars = 0;
+  const chunks = rawChunks.map((raw, idx) => {
+    if (!raw || typeof raw !== 'object') {
+      throw new InputError(`Ungültiger Audio-Chunk an Position ${idx}.`);
+    }
+    const c = raw as Record<string, unknown>;
+    const clientChunkId =
+      shortString(c.clientChunkId, LIMITS.maxIdChars, 'chunk.clientChunkId') || `chunk-${idx}`;
+    const audioBase64 = shortString(c.audioBase64, LIMITS.maxAudioBase64Chars, 'chunk.audioBase64');
+    if (audioBase64) {
+      totalAudioBase64Chars += audioBase64.length;
+      if (totalAudioBase64Chars > LIMITS.maxAudioBase64Chars * 2) {
+        throw new InputError('Gesamtgröße des Audio-Batches überschreitet das Limit.');
+      }
+    }
+    const rawMime = shortString(c.mimeType, 64, 'chunk.mimeType');
+    const mimeType = rawMime ? baseMimeType(rawMime) : undefined;
+    if (mimeType && !LIMITS.allowedAudioMime.test(mimeType)) {
+      throw new InputError('Nicht unterstütztes Audioformat im Batch.');
+    }
+    const segmentText = shortString(c.segmentText, LIMITS.maxSegmentChars, 'chunk.segmentText');
+    const rawSec = Number(c.startSeconds ?? 0);
+    const startSeconds = Number.isFinite(rawSec) && rawSec >= 0 ? Math.min(rawSec, 86_400) : 0;
+    return {
+      clientChunkId,
+      audioBase64,
+      mimeType,
+      segmentText,
+      startSeconds,
+    };
+  });
+
+  return {
+    visitId: base.visitId,
+    chunks,
+    checklistItems: base.checklistItems,
+    recentSegments: base.recentSegments,
+    activeQuestion: base.activeQuestion,
   };
 }
 

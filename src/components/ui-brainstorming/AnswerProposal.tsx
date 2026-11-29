@@ -24,23 +24,7 @@ export type PendingAnswer = {
   evidenceId: string;
 };
 
-const TRADE_ABBREVIATIONS: [RegExp, string][] = [
-  [/\bFBH\b/g, 'Fußbodenheizung'],
-  [/\bHK\b/g, 'Heizkörper'],
-  [/\bDLE\b/g, 'Durchlauferhitzer'],
-  [/\bWW\b/g, 'Warmwasser'],
-  [/\bWP\b/g, 'Wärmepumpe'],
-  [/\bHAK\b/g, 'Hausanschlusskasten'],
-];
-
-/**
- * The live analysis sometimes shortens components to trade abbreviations ("HK (OG)").
- * The consultant confirms what they read, so the card and the checklist spell them out.
- * Floors (EG, OG, DG) stay short.
- */
-export function expandTradeAbbreviations(text: string): string {
-  return TRADE_ABBREVIATIONS.reduce((out, [pattern, word]) => out.replace(pattern, word), text);
-}
+export { expandTradeAbbreviations } from './spokenAnswerPolicy.ts';
 
 /**
  * Three lines and one decision: question · answer · source, then OK.
