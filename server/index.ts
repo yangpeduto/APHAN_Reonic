@@ -1340,5 +1340,53 @@ if (isDirectRun) {
         ? `APHAN Reonic public demo listening on ${bindHost}:${PORT} for ${publicDeployment.origin}`
         : `APHAN Reonic API server listening on http://127.0.0.1:${PORT}`,
     );
+    if (publicDeployment && process.env.APHAN_WARMUP !== '0') {
+      void warmUpDemoCases(server, PORT);
+    }
   });
+}
+
+/**
+ * Public deployment only: the hosting disk cache is empty after every (re)start, so the first
+ * judge would wait ~1 min per demo case. Run the demo cases once through the real pipeline via
+ * loopback (same guards, own session) so the Gemini/Tavily cache is warm. Failures are logged
+ * and ignored; nothing here changes results, it only fills the existing request cache.
+ */
+async function warmUpDemoCases(server: http.Server, port: number): Promise<void> {
+  const base = `http://127.0.0.1:${port}`;
+  const caseIds = [
+    'TC-04-hot-water-conflict',
+    'TC-03-old-meter-cabinet',
+    'TC-02-asbestos-roof',
+    'TC-05-gaps-and-blurry',
+    'TC-01-happy-path',
+  ];
+  try {
+    const sessionRes = await fetch(`${base}/api/session`, {
+      headers: { [LAUNCH_SECRET_HEADER]: getServerLaunchSecret(server) },
+    });
+    const cookie = (sessionRes.headers.get('set-cookie') ?? '').split(';')[0];
+    if (!sessionRes.ok || !cookie) {
+      console.warn(`[warmup] keine Sitzung (HTTP ${sessionRes.status}), übersprungen`);
+      return;
+    }
+    for (const testCaseId of caseIds) {
+      const started = Date.now();
+      try {
+        const res = await fetch(`${base}/api/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ testCaseId, useCache: true }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { mode?: string };
+        console.log(
+          `[warmup] ${testCaseId}: HTTP ${res.status} ${data.mode ?? ''} in ${Math.round((Date.now() - started) / 1000)} s`,
+        );
+      } catch (e) {
+        console.warn(`[warmup] ${testCaseId} fehlgeschlagen: ${redactSecrets(String(e))}`);
+      }
+    }
+  } catch (e) {
+    console.warn(`[warmup] abgebrochen: ${redactSecrets(String(e))}`);
+  }
 }
