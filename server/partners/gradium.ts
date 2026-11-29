@@ -553,7 +553,10 @@ async function transcribeViaGeminiAudio(params: {
         required: ['hasSpeech', 'transcript'],
       },
       thinkingLevel: 'MINIMAL',
-      timeoutMs: 18000,
+      // Small flash-lite model: measured 29.11.2026 at 0.8 to 1.4 s for a 3 to 6 s German answer,
+      // the big default model needed 4 to 8 s (it rejects MINIMAL and thinks on LOW).
+      models: getServerConfig().geminiSttModels,
+      timeoutMs: 6000,
       // Never cached: a transcript must always be produced fresh from exactly this audio.
       useCache: false,
     });

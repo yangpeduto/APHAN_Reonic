@@ -11,6 +11,7 @@
  * Measured 29.11.2026 (3.4 s answer): words 1.8 s after the end of the upload in one piece,
  * 0.5 s when the audio was already written during speech.
  */
+import { getServerConfig } from './env.ts';
 import { parseWavPcm } from './media.ts';
 import {
   groupWordsIntoSegments,
@@ -78,6 +79,10 @@ export function appendLiveSttChunk(
   if (!s) {
     if (input.seq !== 0) return { accepted: false, reason: 'unknown_stream' };
     if (streams.size >= MAX_OPEN_STREAMS) return { accepted: false, reason: 'busy' };
+    // Live answers go to Gemini (LIVE_STT_ENGINE): no Gradium session is opened at all.
+    if (!deps.open && getServerConfig().liveSttEngine !== 'gradium') {
+      return { accepted: false, reason: 'unavailable' };
+    }
     let gradium: GradiumWordStream;
     try {
       gradium = (deps.open ?? openGradiumWordStream)({

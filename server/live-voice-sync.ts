@@ -1749,7 +1749,11 @@ export async function processLiveVoiceTurn(params: {
       const streamId = params.sttStreamId;
       const stt = await transcribeAudioBuffer(
         { audio: audioBuffer, mimeType: params.mimeType, language: 'de' },
-        streamId && cfg.gradiumKey
+        // Default: Gemini writes live answers down (one small model, no session limit). Gradium
+        // only when LIVE_STT_ENGINE=gradium; its 3 sessions per account were full during tests.
+        cfg.liveSttEngine === 'gemini'
+          ? { gradiumStt: null }
+          : streamId && cfg.gradiumKey
           ? {
               // Words of the stream opened during speech; any mismatch falls back to one request.
               gradiumStt: async (wav, opts) =>
@@ -2009,11 +2013,10 @@ export async function processLiveVoiceTurnBatch(params: {
         const audioBuffer = Buffer.from(chunk.audioBase64, 'base64');
         acousticProfile = extractAcousticVoiceProfileFromWav(audioBuffer);
         if (!transcript) {
-          const stt = await transcribeAudioBuffer({
-            audio: audioBuffer,
-            mimeType: chunk.mimeType,
-            language: 'de',
-          });
+          const stt = await transcribeAudioBuffer(
+            { audio: audioBuffer, mimeType: chunk.mimeType, language: 'de' },
+            getServerConfig().liveSttEngine === 'gemini' ? { gradiumStt: null } : undefined,
+          );
           transcript = stt.text.trim();
           transcriptionMode = stt.mode;
         }
