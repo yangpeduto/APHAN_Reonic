@@ -159,5 +159,12 @@ export function shortenDetectionTag(text: string): string {
       tag = (tag + ' ' + w).trim();
     }
   }
+  // Never end on a joining word: "Buderus Heizkessel und" -> "Buderus Heizkessel" (F-11).
+  tag = tag
+    .replace(
+      /(?:\s+(?:und|oder|mit|der|die|das|des|dem|den|an|am|im|auf|für|von|vom|zum|zur))+$/i,
+      '',
+    )
+    .trim();
   return tag || text;
 }

@@ -119,3 +119,10 @@ test('tag text drops "Foto eines" and articles (runde 2)', () => {
     'Typenschild Stiebel Eltron Wärmepumpe',
   );
 });
+
+test('tag never ends on a joining word (F-11 runde 3)', () => {
+  assert.equal(
+    shortenDetectionTag('Buderus Heizkessel und Warmwasserspeicher Logalux im Heizungskeller'),
+    'Buderus Heizkessel',
+  );
+});
