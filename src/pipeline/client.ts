@@ -375,6 +375,43 @@ export function mapPipelineResultToStudioView(
   return { items, evidenceMap, risks };
 }
 
+let lastAnalyzedVisitId: string | null = null;
+
+/** Records the server-registered `visitId` returned by a successful `/api/analyze` call. */
+export function rememberAnalyzedVisitId(visitId: string | undefined | null): void {
+  const clean = typeof visitId === 'string' ? visitId.trim() : '';
+  lastAnalyzedVisitId = clean || null;
+}
+
+/** Returns the most recent server-registered `visitId` for this browser session, if any. */
+export function getLastAnalyzedVisitId(): string | null {
+  return lastAnalyzedVisitId;
+}
+
+/**
+ * Rewrites a `/api/customer-request` fetch body to use the server-registered `visitId` from the
+ * latest `/api/analyze` call so UI callers that build synthetic client suffixes still target the
+ * active session-bound visit.
+ */
+export function bindCustomerRequestInitToRegisteredVisit(
+  init?: RequestInit,
+): RequestInit | undefined {
+  if (!lastAnalyzedVisitId || !init || typeof init.body !== 'string') return init;
+  try {
+    const parsed = JSON.parse(init.body) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return init;
+    return {
+      ...init,
+      body: JSON.stringify({
+        ...parsed,
+        visitId: lastAnalyzedVisitId,
+      }),
+    };
+  } catch {
+    return init;
+  }
+}
+
 /**
  * Frontend integration SDK for Zone 2 (`src/App.tsx` & `AphanFieldStudio.tsx`):
  * Calls `/api/analyze` and safely merges proposals without overwriting `humanEdited: true` answers!
@@ -403,6 +440,7 @@ export async function analyzeVisitViaServer(params: {
     throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
   const mergedAnswers = mergePipelineAnswersPreservingEdits(params.visit.answers, result.items);
 
   return { result, mergedAnswers };
@@ -437,6 +475,7 @@ export async function analyzeTestCaseViaServer(params: {
     throw new Error(err.error || `Analyse fehlgeschlagen (HTTP ${res.status})`);
   }
   const result = (await res.json()) as SiteVisitPipelineResult;
+  rememberAnalyzedVisitId(result.visitId);
   return {
     result,
     studio: mapPipelineResultToStudioView(result, { testCaseId: result.visitId }),

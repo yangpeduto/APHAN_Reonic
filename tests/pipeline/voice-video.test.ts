@@ -13,6 +13,7 @@ const gradium = await import('../../server/partners/gradium.ts');
 const security = await import('../../server/security.ts');
 const { ingestVideo } = await import('../../server/video-ingest.ts');
 const { createApiServer } = await import('../../server/index.ts');
+const { openTestSession } = await import('./test-auth.ts');
 const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
 
 type Deps = import('../../server/partners/gradium.ts').TranscriptionDeps;
@@ -536,9 +537,7 @@ test('HTTP: silent voice note returns empty text; missing ffmpeg gives a clean 5
   const { port } = server.address() as { port: number };
   const prevFfmpeg = process.env.FFMPEG_PATH;
   try {
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     const note = await fetch(`http://127.0.0.1:${port}/api/voice-note`, {
       method: 'POST',
@@ -770,9 +769,7 @@ test('HTTP: raw and base64 video upload both return stills', { skip }, async () 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
   try {
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     const video = fs.readFileSync(makeTestVideo(work, 'clip.mp4', 'anullsrc=r=44100:cl=mono', 4));
     const raw = await fetch(

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApiServer } from '../../server/index.ts';
+import { openTestSession } from './test-auth.ts';
 import {
   detectChecklistFromConversation,
   doesTextAskQuestion,
@@ -186,9 +187,7 @@ test('POST /api/voice-live-turn HTTP endpoint validates input, ignores silence, 
   const { port } = server.address() as { port: number };
 
   try {
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     // 1. Silent WAV chunk -> skipped with 0 model calls and 0 hallucinated patches
     const silentWav = encodePcm16ToWavBytes(new Int16Array(16_000), 16_000);
@@ -342,9 +341,7 @@ test('POST /api/voice-live-turn-batch processes offline-to-online buffered chunk
     ];
     const silentWav = encodePcm16ToWavBytes(new Int16Array(16_000), 16_000);
 
-    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
-    assert.equal(sess.status, 200);
-    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+    const { cookie } = await openTestSession(server, port);
 
     const batchRes = await fetch(`http://127.0.0.1:${port}/api/voice-live-turn-batch`, {
       method: 'POST',
