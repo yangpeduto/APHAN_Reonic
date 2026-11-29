@@ -6,14 +6,38 @@ delete process.env.SMS_REDIRECT_TO;
 
 const {
   allowRequest,
+  allowScopedRequest,
   resetRateLimits,
   validateAnalyzeBody,
   validateCombinedPhotos,
   InputError,
   LIMITS,
 } = await import('../../server/security.ts');
-const { createCustomerMissingItemRequest, verifyCustomerFollowUp2FA } =
-  await import('../../server/partners/vonage.ts');
+const {
+  createCustomerMissingItemRequest,
+  verifyCustomerFollowUp2FA,
+  hashRecipientTarget,
+  resetFollowUpState,
+  MAX_REQUESTS_PER_RECIPIENT,
+  MAX_REQUESTS_PER_SESSION,
+} = await import('../../server/partners/vonage.ts');
+
+/** Helper: obtains a valid HttpOnly session cookie pair (`aphan_session=...`) from `GET /api/session`. */
+async function openTestSession(
+  port: number,
+): Promise<{ cookie: string; setCookie: string; sessionId: string }> {
+  const res = await fetch(`http://127.0.0.1:${port}/api/session`);
+  assert.equal(res.status, 200);
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  const cookie = setCookie.split(';')[0] ?? '';
+  assert.ok(
+    cookie.startsWith('aphan_session='),
+    `expected aphan_session cookie, got: ${setCookie}`,
+  );
+  const body = (await res.json()) as { authenticated: boolean; sessionId: string };
+  assert.equal(body.authenticated, true);
+  return { cookie, setCookie, sessionId: body.sessionId };
+}
 
 test('rate limiter blocks after the configured number of requests', () => {
   resetRateLimits();
@@ -24,12 +48,38 @@ test('rate limiter blocks after the configured number of requests', () => {
   assert.equal(allowRequest('k', 2, 60_000, now + 60_001), true);
 });
 
+const TINY_VALID_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
 test('analyze input: too many photos, bad mime and oversized note are rejected', () => {
   const many = Array.from({ length: LIMITS.maxPhotosPerVisit + 1 }, (_, i) => `p${i}.jpg`);
   assert.throws(() => validateAnalyzeBody({ reonicPhotoFiles: many }), InputError);
   assert.throws(
     () =>
-      validateAnalyzeBody({ photos: [{ id: 'a', fileName: 'a.svg', mimeType: 'image/svg+xml' }] }),
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'a',
+            fileName: 'a.svg',
+            mimeType: 'image/svg+xml',
+            base64Data: TINY_VALID_JPEG_BASE64,
+          },
+        ],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'meta', fileName: 'meta.jpg', mimeType: 'image/jpeg' }],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'bad', fileName: 'bad.jpg', mimeType: 'image/jpeg', base64Data: 'AAAA' }],
+      }),
     InputError,
   );
   assert.throws(
@@ -39,7 +89,9 @@ test('analyze input: too many photos, bad mime and oversized note are rejected',
   assert.doesNotThrow(() =>
     validateAnalyzeBody({
       reonicPhotoFiles: ['a.jpg'],
-      photos: [{ id: 'b', fileName: 'b.jpg', mimeType: 'image/jpeg', base64Data: 'AAAA' }],
+      photos: [
+        { id: 'b', fileName: 'b.jpg', mimeType: 'image/jpeg', base64Data: TINY_VALID_JPEG_BASE64 },
+      ],
       transcript: [{ text: 'Hallo' }],
     }),
   );
@@ -76,17 +128,21 @@ test('at most 3 customer requests per visit', async () => {
 });
 
 test('HTTP server blocks cross-site POST, path traversal on photo routes, and non-path URLs', async () => {
+  resetRateLimits();
   const { createApiServer } = await import('../../server/index.ts');
   const server = createApiServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
 
   try {
+    const { cookie } = await openTestSession(port);
+
     const crossSite = await fetch(`http://127.0.0.1:${port}/api/voice-warning`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Sec-Fetch-Site': 'cross-site',
+        Cookie: cookie,
       },
       body: JSON.stringify({ text: 'test' }),
     });
@@ -94,11 +150,13 @@ test('HTTP server blocks cross-site POST, path traversal on photo routes, and no
 
     const traversal = await fetch(
       `http://127.0.0.1:${port}/api/test-case-photo/TC-01-happy-path/..%2Fexpected.json`,
+      { headers: { Cookie: cookie } },
     );
     assert.equal(traversal.status, 404);
 
     const reonicTraversal = await fetch(
       `http://127.0.0.1:${port}/api/reonic-photo/..%2Fchecklist.example.en.json`,
+      { headers: { Cookie: cookie } },
     );
     assert.equal(reonicTraversal.status, 404);
 
@@ -184,13 +242,18 @@ test('customer photo upload checks magic bytes and never auto-accepts unmeasurab
   const { resetFollowUpState } = await import('../../server/partners/vonage.ts');
   resetFollowUpState();
   const { createApiServer } = await import('../../server/index.ts');
+  resetRateLimits();
   const server = createApiServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
-  const post = (route: string, body: unknown) =>
+  const { cookie } = await openTestSession(port);
+  const post = (route: string, body: unknown, withAuth = true) =>
     fetch(`http://127.0.0.1:${port}${route}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(withAuth ? { Cookie: cookie } : {}),
+      },
       body: JSON.stringify(body),
     });
   const verifiedToken = async (itemId: string) => {
@@ -199,30 +262,40 @@ test('customer photo upload checks magic bytes and never auto-accepts unmeasurab
       itemId,
       itemLabel: 'HAK',
     });
+    assert.equal(created.status, 200);
     const { token } = (await created.json()) as { token: string };
-    const ok = await post('/api/customer-request/verify', { token, code: '000000' });
+    // Homeowner calls /verify without consultant session cookie (authenticates via ticket token + 2FA code).
+    const ok = await post('/api/customer-request/verify', { token, code: '000000' }, false);
     assert.equal(ok.status, 200);
     return token;
   };
   try {
-    const fake = await post('/api/customer-request/upload', {
-      token: await verifiedToken('a'),
-      fileName: 'hak.jpg',
-      mimeType: 'image/jpeg',
-      base64Data: Buffer.from('this is not an image at all, just text').toString('base64'),
-    });
+    const fake = await post(
+      '/api/customer-request/upload',
+      {
+        token: await verifiedToken('a'),
+        fileName: 'hak.jpg',
+        mimeType: 'image/jpeg',
+        base64Data: Buffer.from('this is not an image at all, just text').toString('base64'),
+      },
+      false,
+    );
     assert.equal(fake.status, 400);
 
     const png = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       Buffer.alloc(64),
     ]);
-    const pngRes = await post('/api/customer-request/upload', {
-      token: await verifiedToken('b'),
-      fileName: 'hak.png',
-      mimeType: 'image/png',
-      base64Data: png.toString('base64'),
-    });
+    const pngRes = await post(
+      '/api/customer-request/upload',
+      {
+        token: await verifiedToken('b'),
+        fileName: 'hak.png',
+        mimeType: 'image/png',
+        base64Data: png.toString('base64'),
+      },
+      false,
+    );
     assert.equal(pngRes.status, 200);
     const out = (await pngRes.json()) as { status: string };
     assert.equal(out.status, 'needs_human');
@@ -326,14 +399,16 @@ test('combined server-loaded + client photos enforce LIMITS (count and total bas
   try {
     const addr = server.address();
     assert.ok(addr && typeof addr === 'object');
+    const { cookie } = await openTestSession(addr.port);
     const clientPhotos = Array.from({ length: 34 }, (_, i) => ({
       id: `client-p-${i}`,
       fileName: `extra_${i}.jpg`,
       mimeType: 'image/jpeg',
+      base64Data: TINY_VALID_JPEG_BASE64,
     }));
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         testCaseId: 'TC-01',
         photos: clientPhotos,
@@ -401,9 +476,10 @@ test('caller-controlled transcript segments are tagged source="client" and never
   try {
     const addr = server.address();
     assert.ok(addr && typeof addr === 'object');
+    const { cookie } = await openTestSession(addr.port);
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'v-client-tr-tag',
         schemaId: 'reonic-pv-heatpump-v1',
@@ -541,31 +617,6 @@ test('Aikido retest #4: mapPipelineResultToStudioView preserves humanEdited item
   assert.deepEqual(kept.value, ['Speicher']);
 });
 
-test('Aikido retest #6: metadata-only photos without base64Data never produce filled or photo evidence in deterministic fallback', async () => {
-  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
-  const res = await runSiteVisitPipeline({
-    visitId: 'v-meta-only-det',
-    schemaId: 'reonic-pv-heatpump-v1',
-    photos: [
-      {
-        id: 'p-meta-1',
-        fileName: 'dach_sued.jpg',
-        mimeType: 'image/jpeg',
-        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
-        quality: { sharpness: 88, brightness: 140 },
-      },
-    ],
-    transcript: [],
-  });
-  assert.equal(res.mode, 'demo-fallback');
-  assert.equal(res.photoTriage[0]?.qualityPassed, false);
-  assert.deepEqual(res.photoTriage[0]?.assignedSlotItemIds, []);
-  const roofPhoto = res.items.find((i) => i.id === 'photos_roof_surfaces');
-  assert.equal(roofPhoto?.status, 'missing');
-  assert.deepEqual(roofPhoto?.value, []);
-  assert.equal(res.evidence.filter((e) => e.type === 'photo').length, 0);
-});
-
 test('Aikido retest #7: verifyQuoteIsVerbatim always returns false for source=client', async () => {
   const { verifyQuoteIsVerbatim } = await import('../../src/pipeline/verifier.ts');
   const okClient = verifyQuoteIsVerbatim('Frankfurter Pfanne', {
@@ -616,6 +667,708 @@ test('Aikido retest #11/#12/#13/#14: safe-cache uses fd-based read/write and own
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('Aikido server-auth #1: API routes require HttpOnly/SameSite=Strict session cookie; foreign origins are rejected', async () => {
+  resetRateLimits();
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+
+  try {
+    // 1. Public health works without session
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(healthRes.status, 200);
+
+    // 2. Protected GET and POST routes reject unauthenticated callers with 401
+    for (const route of ['/api/schemas', '/api/test-cases', '/api/analytics/summary']) {
+      const unauthGet = await fetch(`http://127.0.0.1:${port}${route}`);
+      assert.equal(unauthGet.status, 401, `GET ${route} must require session`);
+    }
+    const unauthPost = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ testCaseId: 'TC-01' }),
+    });
+    assert.equal(unauthPost.status, 401);
+
+    const unauthCustomerReq = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visitId: 'v-unauth', itemId: 'hak', itemLabel: 'HAK' }),
+    });
+    assert.equal(unauthCustomerReq.status, 401);
+
+    // 3. Tampered or forged cookie is rejected with 401 (constant-time HMAC verification)
+    const forgedCookie = `aphan_session=${'a'.repeat(32)}.${'b'.repeat(64)}`;
+    const forgedRes = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: forgedCookie },
+    });
+    assert.equal(forgedRes.status, 401);
+
+    // 4. Foreign Origin / Referer / cross-site Sec-Fetch-Site / no-cors on /api/session are rejected with 403
+    const foreignSessionOrigin = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(foreignSessionOrigin.status, 403);
+
+    const nullSessionOrigin = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'null' },
+    });
+    assert.equal(nullSessionOrigin.status, 403);
+
+    const crossSiteSession = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(crossSiteSession.status, 403);
+
+    const http = await import('node:http');
+    const rawGetStatus = (reqPath: string, headers: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path: reqPath, headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on('error', reject);
+        r.end();
+      });
+
+    assert.equal(await rawGetStatus('/api/session', { 'Sec-Fetch-Mode': 'no-cors' }), 403);
+    assert.equal(await rawGetStatus('/api/session', { Referer: 'https://evil.example/page' }), 403);
+
+    // 5. Same-origin session bootstrap sets HttpOnly + SameSite=Strict cookie and never leaks token in body
+    const sessionRes = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Origin: 'http://127.0.0.1:5173', 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.equal(sessionRes.status, 200);
+    const setCookie = sessionRes.headers.get('set-cookie') ?? '';
+    assert.match(setCookie, /aphan_session=[0-9a-f]{32}\.[0-9a-f]{64}/);
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /SameSite=Strict/i);
+    assert.match(setCookie, /Path=\//i);
+    const sessionBody = (await sessionRes.json()) as Record<string, unknown>;
+    assert.equal(sessionBody.authenticated, true);
+    assert.equal(sessionBody.token, undefined, 'HttpOnly token must never be echoed in JSON body');
+
+    const cookie = setCookie.split(';')[0];
+
+    // Calling /api/session again with a valid cookie is idempotent and keeps the same sessionId
+    const secondSessionRes = await fetch(`http://127.0.0.1:${port}/api/session`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(secondSessionRes.status, 200);
+    const secondBody = (await secondSessionRes.json()) as { sessionId: string };
+    assert.equal(secondBody.sessionId, sessionBody.sessionId);
+
+    // 6. Authenticated requests succeed; foreign Origin is STILL blocked even with valid cookie
+    const okSchemas = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(okSchemas.status, 200);
+
+    const okAnalyze = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ testCaseId: 'TC-01' }),
+    });
+    assert.equal(okAnalyze.status, 200);
+
+    const foreignWithCookie = await fetch(`http://127.0.0.1:${port}/api/schemas`, {
+      headers: { Cookie: cookie, Origin: 'https://attacker.example' },
+    });
+    assert.equal(foreignWithCookie.status, 403);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido server-auth #2: rate limits are scoped per authenticated session with a global ceiling and ignore X-Forwarded-For', async () => {
+  // Unit verification of dual-layer limiter: one noisy session cannot starve another session,
+  // while the global cap still bounds total traffic across all sessions.
+  resetRateLimits();
+  const now = 10_000;
+  const limit = { perSession: 2, global: 3, windowMs: 60_000 };
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), true);
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), true);
+  // Session A hits per-session cap; rejected calls must NOT drain the global budget!
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), false);
+  assert.equal(allowScopedRequest('/api/test', 'session:a', limit, now), false);
+  // Session B still gets its turn (global count becomes 3)
+  assert.equal(allowScopedRequest('/api/test', 'session:b', limit, now), true);
+  // Global cap (3) now blocks Session C even though Session C has 0 requests
+  assert.equal(allowScopedRequest('/api/test', 'session:c', limit, now), false);
+
+  // HTTP verification: two sessions behind the same 127.0.0.1 proxy get separate buckets;
+  // spoofing X-Forwarded-For never resets a session's rate limit.
+  resetRateLimits();
+  const { createApiServer } = await import('../../server/index.ts');
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const sessionA = await openTestSession(port);
+    const sessionB = await openTestSession(port);
+    assert.notEqual(sessionA.sessionId, sessionB.sessionId);
+
+    // Exhaust /api/eval/run (perSession: 6) on Session A
+    for (let i = 0; i < 6; i++) {
+      const r = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionA.cookie },
+        body: JSON.stringify({ mode: 'deterministic' }),
+      });
+      assert.equal(r.status, 200, `Session A call ${i + 1} should succeed`);
+    }
+
+    // 7th call on Session A is 429 — even with spoofed X-Forwarded-For!
+    const blockedA = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: sessionA.cookie,
+        'X-Forwarded-For': '203.0.113.42',
+      },
+      body: JSON.stringify({ mode: 'deterministic' }),
+    });
+    assert.equal(blockedA.status, 429);
+
+    // Session B from the SAME loopback IP (shared proxy) is NOT blocked by Session A!
+    const allowedB = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionB.cookie },
+      body: JSON.stringify({ mode: 'deterministic' }),
+    });
+    assert.equal(allowedB.status, 200);
+  } finally {
+    resetRateLimits();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido server-auth #3: visitId rotation exhausts hashed per-recipient and per-session customer-request quotas', async () => {
+  const prevRedirect = process.env.SMS_REDIRECT_TO;
+  try {
+    // 1. Recipient phone numbers are hashed (HMAC-SHA-256 hex), never stored raw
+    const h1 = hashRecipientTarget('phone:491701234567');
+    const h2 = hashRecipientTarget('phone:491709999999');
+    assert.match(h1, /^[0-9a-f]{64}$/);
+    assert.notEqual(h1, h2);
+    assert.equal(h1.includes('491701234567'), false);
+
+    // 2. Rotating visitId across DIFFERENT sessions still exhausts the hashed per-recipient quota
+    resetFollowUpState();
+    process.env.SMS_REDIRECT_TO = '+49 170 1234567';
+    for (let i = 0; i < MAX_REQUESTS_PER_RECIPIENT; i++) {
+      await createCustomerMissingItemRequest({
+        visitId: `rotated-visit-${i}`,
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: `sess-recip-${i}`,
+      });
+    }
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'rotated-visit-bypass',
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'sess-recip-fresh',
+      }),
+      /Empfängernummer/,
+    );
+
+    // 3. Even across different recipient numbers, rotating visitId in ONE session exhausts per-session quota
+    resetFollowUpState();
+    for (let i = 0; i < MAX_REQUESTS_PER_SESSION; i++) {
+      process.env.SMS_REDIRECT_TO = `+49 170 200000${i}`;
+      await createCustomerMissingItemRequest({
+        visitId: `sess-rot-visit-${i}`,
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'single-session-1',
+      });
+    }
+    process.env.SMS_REDIRECT_TO = '+49 170 2999999';
+    await assert.rejects(
+      createCustomerMissingItemRequest({
+        visitId: 'sess-rot-visit-bypass',
+        itemId: 'hak',
+        itemLabel: 'HAK',
+        sessionId: 'single-session-1',
+      }),
+      /Sitzung/,
+    );
+
+    // 4. HTTP check: POST /api/customer-request with rotated visitIds hits recipient quota -> 400
+    resetFollowUpState();
+    resetRateLimits();
+    delete process.env.SMS_REDIRECT_TO;
+    const { createApiServer } = await import('../../server/index.ts');
+    const server = createApiServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      const { cookie } = await openTestSession(port);
+      for (let i = 0; i < MAX_REQUESTS_PER_RECIPIENT; i++) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({
+            visitId: `http-rot-${i}`,
+            itemId: 'hak',
+            itemLabel: 'HAK',
+          }),
+        });
+        assert.equal(res.status, 200);
+      }
+      const blocked = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          visitId: 'http-rot-bypass',
+          itemId: 'hak',
+          itemLabel: 'HAK',
+        }),
+      });
+      assert.equal(blocked.status, 400);
+      const errBody = (await blocked.json()) as { error?: string };
+      assert.match(errBody.error ?? '', /Empfängernummer|Kontingent/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    if (prevRedirect === undefined) delete process.env.SMS_REDIRECT_TO;
+    else process.env.SMS_REDIRECT_TO = prevRedirect;
+    resetFollowUpState();
+    resetRateLimits();
+  }
+});
+
+test('Aikido retest2 #1: /api/analyze rejects metadata-only/spoofed client photos and ignores fileName/visualCaptionHint for values and risks', async () => {
+  const { buildEuroRiskRadar } = await import('../../src/pipeline/risk-radar.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  // 1. Validation rejects missing base64Data, non-base64 strings, and mismatched magic bytes
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [{ id: 'm1', fileName: 'asbest_eternit.jpg', mimeType: 'image/jpeg' }],
+      }),
+    InputError,
+  );
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'm2',
+            fileName: 'bad_b64.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: 'not*valid*base64!!!!',
+          },
+        ],
+      }),
+    InputError,
+  );
+  const pngBytes = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(32),
+  ]).toString('base64');
+  assert.throws(
+    () =>
+      validateAnalyzeBody({
+        photos: [
+          {
+            id: 'm3',
+            fileName: 'wrong_mime.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: pngBytes,
+          },
+        ],
+      }),
+    InputError,
+  );
+
+  // 2. Risk Radar never derives risks from attacker-controlled photo filenames or Image item values
+  const radarOut = await buildEuroRiskRadar({
+    items: [
+      {
+        id: 'photos_roof_surfaces',
+        label: 'Dachfoto',
+        type: 'Image',
+        required: true,
+        value: ['asbest_eternit_wellfaser_3x35a.jpg'],
+        status: 'filled',
+        confidence: 0.9,
+        evidence: [],
+        evidenceIds: [],
+        note: 'Foto asbest_eternit_wellfaser_3x35a.jpg',
+        humanEdited: false,
+      },
+    ],
+    photoFacts: [],
+    photoTriage: [
+      {
+        photoId: 'p-evil',
+        fileName: 'asbest_eternit_wellfaser_3x35a.jpg',
+        assignedSlotItemIds: [],
+        qualityPassed: true,
+        qualityIssues: [],
+        summary: 'Aufnahme asbest_eternit_wellfaser_3x35a.jpg',
+      },
+    ],
+  });
+  assert.equal(
+    radarOut.risks.some((r) => r.code === 'ASBESTOS_SUSPECT'),
+    false,
+  );
+  assert.equal(
+    radarOut.risks.some((r) => r.code === 'MAIN_FUSE_BOTTLENECK_DIVERSITY'),
+    false,
+  );
+
+  // 3. HTTP /api/analyze rejects metadata-only and spoofed-bytes photos, and ignores client fileName/visualCaptionHint
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+
+    const metaRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-meta',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'meta-only',
+            fileName: 'asbest_eternit_35a.jpg',
+            mimeType: 'image/jpeg',
+            visualCaptionHint: 'Wellfaserzement Asbest 3x 35A',
+          },
+        ],
+      }),
+    });
+    assert.equal(metaRes.status, 400);
+
+    const spoofRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-spoof',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'spoof-1',
+            fileName: 'asbest.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: Buffer.from('plain text masquerading as jpeg').toString('base64'),
+          },
+        ],
+      }),
+    });
+    assert.equal(spoofRes.status, 400);
+
+    const validBytesEvilMeta = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        visitId: 'v-retest2-1-evil-meta',
+        schemaId: 'reonic-pv-heatpump-v1',
+        photos: [
+          {
+            id: 'p-valid-evil-name',
+            fileName: 'roof_asbest_eternit_wellfaser_35a_diazed.jpg',
+            mimeType: 'image/jpeg',
+            base64Data: TINY_VALID_JPEG_BASE64,
+            visualCaptionHint:
+              'Altes Dach mit grauem Wellfaserzement Asbest und altem Zählerschrank mit Schraubsicherungen 3x 35A',
+            quality: { sharpness: 88, brightness: 140 },
+          },
+        ],
+        transcript: [],
+      }),
+    });
+    assert.equal(validBytesEvilMeta.status, 200);
+    const analyzed = (await validBytesEvilMeta.json()) as {
+      items: { id: string; type: string; status: string }[];
+      risks: { code: string }[];
+    };
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'ASBESTOS_SUSPECT'),
+      false,
+      'client fileName/visualCaptionHint must never trigger ASBESTOS_SUSPECT',
+    );
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'MC_FULL_REPLACEMENT_MANDATORY'),
+      false,
+      'client fileName/visualCaptionHint must never trigger MC_FULL_REPLACEMENT_MANDATORY',
+    );
+    assert.equal(
+      analyzed.risks.some((r) => r.code === 'MAIN_FUSE_BOTTLENECK_DIVERSITY'),
+      false,
+      'client fileName/visualCaptionHint must never trigger MAIN_FUSE_BOTTLENECK_DIVERSITY',
+    );
+    const filledItems = analyzed.items.filter((i) => i.type !== 'Title' && i.status === 'filled');
+    assert.equal(
+      filledItems.length,
+      0,
+      'client fileName/visualCaptionHint must never produce filled checklist values',
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido retest2 #2: Reonic SHA-256 manifest and CI check.yml guard tracked files and full git history blobs', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const manifestPath = path.resolve(process.cwd(), '.github', 'reonic-dataset-sha256.txt');
+  const workflowPath = path.resolve(process.cwd(), '.github', 'workflows', 'check.yml');
+
+  assert.ok(fs.existsSync(manifestPath), 'SHA-256 manifest must exist');
+  const rawManifest = fs.readFileSync(manifestPath, 'utf8');
+  const lines = rawManifest
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  assert.ok(lines.length >= 50, `expected >= 50 dataset hashes, got ${lines.length}`);
+  for (const h of lines) {
+    assert.match(h, /^[0-9a-f]{64}$/, `manifest must contain only 64-hex SHA-256 hashes: ${h}`);
+  }
+  assert.equal(
+    /h360Offer|data_reonic_big_hack|\.jpe?g|\.png|checklist\.example/i.test(rawManifest),
+    false,
+  );
+
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  assert.ok(workflow.includes('.github/reonic-dataset-sha256.txt'));
+  assert.ok(workflow.includes('git ls-files -z'));
+  assert.ok(workflow.includes('git rev-list --objects --all'));
+  assert.ok(workflow.includes('git cat-file'));
+});
+
+test('Aikido retest2 #3: test-case metadata loads via stat without reading photo bytes before /api/analyze budget checks', async () => {
+  const {
+    findGroundTruthTestCaseMetadata,
+    listGroundTruthTestCaseMetadata,
+    loadTestCasePhotosByDirAsync,
+  } = await import('../../server/test-case-loader.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  const metaCases = listGroundTruthTestCaseMetadata();
+  assert.equal(metaCases.length, 9);
+  for (const mc of metaCases) {
+    assert.ok(mc.photoFiles.length > 0, `${mc.id} must report photo metadata`);
+    for (const pf of mc.photoFiles) {
+      assert.ok(pf.sizeBytes > 0);
+      assert.ok(pf.estimatedBase64Chars >= pf.sizeBytes);
+      assert.equal('base64Data' in pf, false, 'metadata must not hold base64 photo bytes');
+    }
+  }
+
+  const tc01Meta = findGroundTruthTestCaseMetadata('TC-01');
+  assert.ok(tc01Meta);
+  const singleCasePhotos = await loadTestCasePhotosByDirAsync(tc01Meta.dirName);
+  assert.equal(singleCasePhotos.length, tc01Meta.photoFiles.length);
+  assert.ok(singleCasePhotos.every((p) => Boolean(p.base64Data && p.base64Data.length > 100)));
+
+  // HTTP: GET /api/test-cases works from metadata, and oversized combined base64 with testCaseId is rejected with 400
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    const listRes = await fetch(`http://127.0.0.1:${port}/api/test-cases`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as { cases: { id: string; photoCount: number }[] };
+    assert.equal(listJson.cases.length, 9);
+
+    // 34 client photos + 7 TC-01 metadata photos = 41 > 40 -> rejected before reading TC-01 photo bytes
+    const overCountRes = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        testCaseId: 'TC-01',
+        photos: Array.from({ length: 34 }, (_, i) => ({
+          id: `over-${i}`,
+          fileName: `over_${i}.jpg`,
+          mimeType: 'image/jpeg',
+          base64Data: TINY_VALID_JPEG_BASE64,
+        })),
+      }),
+    });
+    assert.equal(overCountRes.status, 400);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Aikido retest2 #4: safe-cache re-validates cache dir on every read/write/prune and blocks post-open symlink/dir swaps', async (t) => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openSafeCache } = await import('../../server/safe-cache.ts');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-cache-swap-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-cache-outside-'));
+  try {
+    const cache = openSafeCache('gemini', {
+      entryPattern: /^[0-9a-f]{8}\.json$/,
+      maxEntries: 2,
+      rootDir: tmpRoot,
+    });
+    assert.ok(cache);
+
+    // Normal write + prune keeps newest entries
+    cache.write('00000001.json', '{"n":1}');
+    const f1 = path.join(cache.dir, '00000001.json');
+    const oldTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(f1, oldTime, oldTime);
+    cache.write('00000002.json', '{"n":2}');
+    cache.write('00000003.json', '{"n":3}');
+    cache.prune();
+    assert.equal(fs.existsSync(f1), false, 'oldest regular cache entry should be pruned');
+    assert.ok(cache.read('00000003.json'));
+
+    // Prepare decoy file in outside directory
+    const outsideVictim = path.join(outsideDir, 'deadbeef.json');
+    fs.writeFileSync(outsideVictim, '{"secret":"outside"}');
+    const outsideOld = path.join(outsideDir, '0000000a.json');
+    fs.writeFileSync(outsideOld, '{"old":1}');
+    fs.writeFileSync(path.join(outsideDir, '0000000b.json'), '{"old":2}');
+    fs.writeFileSync(path.join(outsideDir, '0000000c.json'), '{"old":3}');
+
+    // Swap .cache/gemini AFTER openSafeCache() returned
+    const cacheDirPath = path.join(tmpRoot, '.cache', 'gemini');
+    fs.rmSync(cacheDirPath, { recursive: true, force: true });
+
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideDir, cacheDirPath, process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkCreated = true;
+    } catch {
+      // Fallback: replace directory with a regular file so re-validation is still exercised on restricted Windows hosts
+      fs.writeFileSync(cacheDirPath, 'not a dir');
+    }
+
+    // All operations on the already-open handle MUST re-validate and fail closed
+    assert.equal(cache.read('deadbeef.json'), null);
+    cache.write('cafebabe.json', '{"injected":true}');
+    cache.prune();
+
+    assert.equal(fs.existsSync(path.join(outsideDir, 'cafebabe.json')), false);
+    assert.equal(fs.existsSync(outsideVictim), true);
+    assert.equal(
+      fs.existsSync(outsideOld),
+      true,
+      'prune must NEVER unlink through a swapped symlink',
+    );
+
+    if (!symlinkCreated) {
+      t.diagnostic('directory symlink unavailable on this host; verified non-dir swap fallback');
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('Aikido retest2 #5: photo routes open dataset images once via O_NOFOLLOW fd and stream directly', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { openSafeTestCasePhoto, findGroundTruthTestCaseMetadata } =
+    await import('../../server/test-case-loader.ts');
+  const { createApiServer } = await import('../../server/index.ts');
+
+  const tc01 = findGroundTruthTestCaseMetadata('TC-01');
+  assert.ok(tc01 && tc01.photoFiles.length > 0);
+  const firstPhoto = tc01.photoFiles[0].fileName;
+
+  // Direct fd opener returns an open regular-file descriptor
+  const opened = openSafeTestCasePhoto(tc01.id, firstPhoto);
+  assert.ok(opened);
+  try {
+    const st = fs.fstatSync(opened.fd);
+    assert.equal(st.isFile(), true);
+    assert.equal(st.size, opened.size);
+    const head = Buffer.alloc(3);
+    fs.readSync(opened.fd, head, 0, 3, 0);
+    assert.deepEqual(head, Buffer.from([0xff, 0xd8, 0xff]));
+  } finally {
+    fs.closeSync(opened.fd);
+  }
+
+  // Symlinked dataset entry is rejected by openSafeTestCasePhoto
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aphan-fd-symlink-'));
+  try {
+    const photosDir = path.join(tmpRoot, 'data', 'test-cases', 'TC-98-fd', 'photos');
+    fs.mkdirSync(photosDir, { recursive: true });
+    const outsideSecret = path.join(tmpRoot, 'outside.jpg');
+    fs.writeFileSync(outsideSecret, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    let linked = false;
+    try {
+      fs.symlinkSync(outsideSecret, path.join(photosDir, 'leak.jpg'));
+      linked = true;
+    } catch {
+      // Symlinks may require elevated privileges on Windows
+    }
+    if (linked) {
+      assert.equal(openSafeTestCasePhoto('TC-98', 'leak.jpg', tmpRoot), null);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // HTTP photo route streams from the single opened fd and returns valid JPEG bytes
+  resetRateLimits();
+  const server = createApiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  try {
+    const { cookie } = await openTestSession(port);
+    const photoRes = await fetch(
+      `http://127.0.0.1:${port}/api/test-case-photo/${encodeURIComponent(tc01.id)}/${encodeURIComponent(firstPhoto)}`,
+      { headers: { Cookie: cookie } },
+    );
+    assert.equal(photoRes.status, 200);
+    assert.equal(photoRes.headers.get('content-type'), 'image/jpeg');
+    const bytes = Buffer.from(await photoRes.arrayBuffer());
+    assert.equal(bytes.length, Number(photoRes.headers.get('content-length')));
+    assert.deepEqual(bytes.subarray(0, 3), Buffer.from([0xff, 0xd8, 0xff]));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+test('Aikido retest #6: metadata-only photos without base64Data never produce filled or photo evidence in deterministic fallback', async () => {
+  const { runSiteVisitPipeline } = await import('../../src/pipeline/analyze.ts');
+  const res = await runSiteVisitPipeline({
+    visitId: 'v-meta-only-det',
+    schemaId: 'reonic-pv-heatpump-v1',
+    photos: [
+      {
+        id: 'p-meta-1',
+        fileName: 'dach_sued.jpg',
+        mimeType: 'image/jpeg',
+        visualCaptionHint: 'Süddach mit Frankfurter Pfanne',
+        quality: { sharpness: 88, brightness: 140 },
+      },
+    ],
+    transcript: [],
+  });
+  assert.equal(res.mode, 'demo-fallback');
+  assert.equal(res.photoTriage[0]?.qualityPassed, false);
+  assert.deepEqual(res.photoTriage[0]?.assignedSlotItemIds, []);
+  const roofPhoto = res.items.find((i) => i.id === 'photos_roof_surfaces');
+  assert.equal(roofPhoto?.status, 'missing');
+  assert.deepEqual(roofPhoto?.value, []);
+  assert.equal(res.evidence.filter((e) => e.type === 'photo').length, 0);
 });
 
 test('completeness check: Vision hooks fail closed on local quality warnings, omitted triage rows, and malformed fields', async () => {

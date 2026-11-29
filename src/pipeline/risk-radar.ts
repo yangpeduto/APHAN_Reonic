@@ -202,10 +202,11 @@ export async function buildEuroRiskRadar(params: {
   const pending: PendingRisk[] = [];
 
   const hazardSet = new Set(photoFacts.flatMap((f) => f.hazardTags ?? []));
+  // Derive risk text ONLY from verified photo facts and non-Image checklist items —
+  // never from caller-controlled photo filenames or unverified triage captions.
   const allObsText = [
     ...photoFacts.map((f) => f.observation),
-    ...photoTriage.map((t) => `${t.fileName} ${t.summary}`),
-    ...items.map((i) => `${i.value.join(' ')} ${i.note}`),
+    ...items.filter((i) => i.type !== 'Image').map((i) => `${i.value.join(' ')} ${i.note}`),
   ]
     .join(' \n ')
     .toLowerCase();

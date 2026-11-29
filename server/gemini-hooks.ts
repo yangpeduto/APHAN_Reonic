@@ -244,9 +244,10 @@ export function parseGeminiPhotoAnalysisResponse(params: {
       assignedSlotItemIds: mappedSlots,
       qualityPassed,
       qualityIssues: Array.from(issues),
+      // Never echo caller-controlled file names into evidence summaries (Aikido retest #2, PR #38).
       summary: !hasBytes
-        ? `Metadaten-Foto ohne Bilddaten (${p.fileName}) — abgelehnt.`
-        : String(found?.sum || found?.summary || `Aufnahme ${p.fileName}`),
+        ? 'Metadaten-Foto ohne Bilddaten — abgelehnt.'
+        : String(found?.sum || found?.summary || 'Geprüfte Aufnahme'),
       ...(focusBox2d ? { focusBox2d } : {}),
     };
   });

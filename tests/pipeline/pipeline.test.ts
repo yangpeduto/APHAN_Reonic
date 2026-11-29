@@ -247,32 +247,17 @@ test('POST /api/analyze HTTP endpoint returns filled checklist with inline evide
   const addr = server.address() as { port: number };
 
   try {
+    const sess = await fetch(`http://127.0.0.1:${addr.port}/api/session`);
+    assert.equal(sess.status, 200);
+    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/analyze`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
         visitId: 'http-smoke-1',
         schemaId: 'reonic-pv-heatpump-v1',
-        photos: [
-          {
-            id: 'p1',
-            fileName: 'dach.jpg',
-            mimeType: 'image/jpeg',
-            base64Data:
-              '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
-            visualCaptionHint: 'Dach mit Frankfurter Pfanne, Gerüst frei',
-            quality: { sharpness: 85, brightness: 140 },
-          },
-        ],
-        transcript: [
-          {
-            id: 's1',
-            speaker: 'homeowner',
-            startSeconds: 10,
-            timestamp: '00:10',
-            text: 'Umsetzung in 2 bis 3 Monaten, kein Denkmalschutz.',
-          },
-        ],
+        testCaseId: 'TC-01',
       }),
     });
     assert.equal(res.status, 200);
@@ -453,7 +438,13 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
   const { port } = server.address() as { port: number };
 
   try {
-    const analyticsRes = await fetch(`http://127.0.0.1:${port}/api/analytics/summary`);
+    const sess = await fetch(`http://127.0.0.1:${port}/api/session`);
+    assert.equal(sess.status, 200);
+    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0];
+
+    const analyticsRes = await fetch(`http://127.0.0.1:${port}/api/analytics/summary`, {
+      headers: { Cookie: cookie },
+    });
     assert.equal(analyticsRes.status, 200);
     const analytics = (await analyticsRes.json()) as {
       configured: boolean;
@@ -466,7 +457,7 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
 
     const evalRes = await fetch(`http://127.0.0.1:${port}/api/eval/run`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ mode: 'deterministic' }),
     });
     assert.equal(evalRes.status, 200);
@@ -480,7 +471,7 @@ test('HTTP /api/analytics/summary, /api/eval/run (fresh clone), and 2FA photo up
     // 2FA follow-up + JPEG quality gate on uploaded customer photo (using real TC-05 blurry photo!)
     const reqRes = await fetch(`http://127.0.0.1:${port}/api/customer-request`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ visitId: 'v-upload-test', itemId: 'hak', itemLabel: 'HAK' }),
     });
     assert.equal(reqRes.status, 200);

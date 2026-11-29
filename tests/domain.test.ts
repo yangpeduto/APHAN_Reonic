@@ -10,6 +10,7 @@ import {
 import { adaptPipelineResultForUi } from '../src/components/ui-brainstorming/studioPipelineBridge.ts';
 import tc04Snapshot from '../data/test-cases/TC-04-hot-water-conflict/live-result.json' with { type: 'json' };
 import type { SiteVisitPipelineResult } from '../src/pipeline/types.ts';
+import './ui-security.test.ts';
 
 test('a correction needs an explicit choice and rationale', () => {
   assert.throws(() => resolveHotWater(createVisit(), [], 'confirmed'));

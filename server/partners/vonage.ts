@@ -21,16 +21,60 @@ export class FollowUpError extends Error {
 }
 
 const TICKET_TTL_MS = 15 * 60_000;
+const QUOTA_WINDOW_MS = 60 * 60_000;
 const MAX_VERIFY_ATTEMPTS = 5;
-const MAX_REQUESTS_PER_VISIT = 3;
+export const MAX_REQUESTS_PER_VISIT = 3;
+/** Per-recipient hourly cap (keyed by HMAC-SHA-256 hash) so rotating visitId cannot spam one recipient. */
+export const MAX_REQUESTS_PER_RECIPIENT = 5;
+/** Per-session hourly cap so rotating visitId cannot exhaust follow-up tickets or SMS quotas from one session. */
+export const MAX_REQUESTS_PER_SESSION = 6;
 const MAX_TICKETS = 1000;
-const MAX_VISIT_COUNTERS = 2000;
-/** Global cap on real SMS per hour — independent of the caller-chosen visitId. */
-const MAX_LIVE_SMS_PER_HOUR = 10;
+const MAX_QUOTA_COUNTERS = 2000;
+/** Global cap on real SMS per hour — independent of the caller-chosen visitId and session. */
+export const MAX_LIVE_SMS_PER_HOUR = 10;
 
-const requestsPerVisit = new Map<string, { count: number; resetAt: number }>();
+type QuotaCounter = { count: number; resetAt: number };
+
+const recipientHashSecret = crypto.randomBytes(32);
+const requestsPerVisit = new Map<string, QuotaCounter>();
+const requestsPerRecipient = new Map<string, QuotaCounter>();
+const requestsPerSession = new Map<string, QuotaCounter>();
 const tickets = new Map<string, CustomerFollowUpTicket>();
-let liveSmsWindow = { count: 0, resetAt: 0 };
+let liveSmsWindow: QuotaCounter = { count: 0, resetAt: 0 };
+
+/** Privacy-preserving HMAC-SHA-256 hash of a normalized recipient target (never stored in plaintext). */
+export function hashRecipientTarget(target: string): string {
+  return crypto
+    .createHmac('sha256', recipientHashSecret)
+    .update(target.trim().toLowerCase())
+    .digest('hex');
+}
+
+function pruneCounterMap(map: Map<string, QuotaCounter>, now: number): void {
+  if (map.size < MAX_QUOTA_COUNTERS) return;
+  for (const [k, v] of map) {
+    if (v.resetAt <= now) map.delete(k);
+  }
+  if (map.size >= MAX_QUOTA_COUNTERS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+function activeCount(map: Map<string, QuotaCounter>, key: string, now: number): number {
+  const entry = map.get(key);
+  return entry && entry.resetAt > now ? entry.count : 0;
+}
+
+function incrementCounter(map: Map<string, QuotaCounter>, key: string, now: number): void {
+  const entry = map.get(key);
+  if (entry && entry.resetAt > now) {
+    entry.count += 1;
+    return;
+  }
+  pruneCounterMap(map, now);
+  map.set(key, { count: 1, resetAt: now + QUOTA_WINDOW_MS });
+}
 
 function sweepState(now = Date.now()): void {
   for (const [tok, t] of tickets) {
@@ -38,26 +82,24 @@ function sweepState(now = Date.now()): void {
       tickets.delete(tok);
     }
   }
-  if (requestsPerVisit.size >= MAX_VISIT_COUNTERS) {
-    for (const [k, v] of requestsPerVisit) {
-      if (v.resetAt <= now) requestsPerVisit.delete(k);
-    }
-    if (requestsPerVisit.size >= MAX_VISIT_COUNTERS) {
-      const oldest = requestsPerVisit.keys().next().value;
-      if (oldest !== undefined) requestsPerVisit.delete(oldest);
-    }
-  }
+  pruneCounterMap(requestsPerVisit, now);
+  pruneCounterMap(requestsPerRecipient, now);
+  pruneCounterMap(requestsPerSession, now);
 }
 
 /**
  * F4 ("Beim Kunden anfragen" + Vonage 2FA Side Challenge):
  * Sends a follow-up request for a missing checklist item (e.g., HAK photo).
  * Live SMS is ONLY sent when SMS_REDIRECT_TO is explicitly configured (safety net!).
+ * Enforces four independent quotas before issuing a ticket: per-visit, per-hashed-recipient,
+ * per-authenticated-session, and global live-SMS hourly ceiling so caller-chosen visitIds
+ * cannot bypass follow-up limits.
  */
 export async function createCustomerMissingItemRequest(params: {
   visitId: string;
   itemId: string;
   itemLabel: string;
+  sessionId?: string;
 }): Promise<CustomerFollowUpTicket> {
   const now = Date.now();
   sweepState(now);
@@ -74,22 +116,29 @@ export async function createCustomerMissingItemRequest(params: {
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
     .slice(0, 120);
+  const safeSessionId = params.sessionId?.trim().slice(0, 120) || 'default-session';
 
-  const visitEntry = requestsPerVisit.get(safeVisitId);
-  const currentSent = visitEntry && visitEntry.resetAt > now ? visitEntry.count : 0;
-  if (currentSent >= MAX_REQUESTS_PER_VISIT) {
+  const cleanPhone = cfg.smsRedirectTo ? cfg.smsRedirectTo.replace(/[^\d]/g, '') : '';
+  const recipientHash = hashRecipientTarget(cleanPhone ? `phone:${cleanPhone}` : 'demo-outbox');
+
+  // Validate ALL quotas before mutating any counter.
+  if (activeCount(requestsPerVisit, safeVisitId, now) >= MAX_REQUESTS_PER_VISIT) {
     throw new FollowUpError(
       `Für diesen Besuch wurden schon ${MAX_REQUESTS_PER_VISIT} Anfragen gesendet.`,
     );
   }
-  requestsPerVisit.set(safeVisitId, { count: currentSent + 1, resetAt: now + 60 * 60_000 });
+  if (activeCount(requestsPerRecipient, recipientHash, now) >= MAX_REQUESTS_PER_RECIPIENT) {
+    throw new FollowUpError(
+      'Für diese Empfängernummer ist das Stunden-Kontingent erschöpft. Bitte später erneut senden.',
+    );
+  }
+  if (activeCount(requestsPerSession, safeSessionId, now) >= MAX_REQUESTS_PER_SESSION) {
+    throw new FollowUpError(
+      'Das Anfrage-Kontingent für diese Sitzung ist erschöpft. Bitte später erneut senden.',
+    );
+  }
 
-  const token = crypto.randomBytes(16).toString('hex');
-  let verifyCode = '000000';
-  let deliveryMode: CustomerFollowUpTicket['deliveryMode'] = 'demo-outbox';
-  let targetMasked = 'demo-outbox (Code 000000)';
-
-  if (liveSmsWindow.resetAt <= now) liveSmsWindow = { count: 0, resetAt: now + 60 * 60_000 };
+  if (liveSmsWindow.resetAt <= now) liveSmsWindow = { count: 0, resetAt: now + QUOTA_WINDOW_MS };
   const liveSmsConfigured = Boolean(cfg.vonageKey && cfg.vonageSecret && cfg.smsRedirectTo);
   if (liveSmsConfigured && liveSmsWindow.count >= MAX_LIVE_SMS_PER_HOUR) {
     throw new FollowUpError(
@@ -97,8 +146,16 @@ export async function createCustomerMissingItemRequest(params: {
     );
   }
 
-  if (liveSmsConfigured && cfg.smsRedirectTo) {
-    const cleanPhone = cfg.smsRedirectTo.replace(/[^\d]/g, '');
+  incrementCounter(requestsPerVisit, safeVisitId, now);
+  incrementCounter(requestsPerRecipient, recipientHash, now);
+  incrementCounter(requestsPerSession, safeSessionId, now);
+
+  const token = crypto.randomBytes(16).toString('hex');
+  let verifyCode = '000000';
+  let deliveryMode: CustomerFollowUpTicket['deliveryMode'] = 'demo-outbox';
+  let targetMasked = 'demo-outbox (Code 000000)';
+
+  if (liveSmsConfigured && cleanPhone) {
     if (/^(49|43|41)\d{6,14}$/.test(cleanPhone)) {
       liveSmsWindow.count += 1;
       const candidateCode = String(crypto.randomInt(100000, 1_000_000));
@@ -140,10 +197,12 @@ export async function createCustomerMissingItemRequest(params: {
   return ticket;
 }
 
-/** Test helper: clears tickets, per-visit counters and the live SMS budget. */
+/** Test helper: clears tickets, per-visit/recipient/session counters and the live SMS budget. */
 export function resetFollowUpState(): void {
   tickets.clear();
   requestsPerVisit.clear();
+  requestsPerRecipient.clear();
+  requestsPerSession.clear();
   liveSmsWindow = { count: 0, resetAt: 0 };
 }
 

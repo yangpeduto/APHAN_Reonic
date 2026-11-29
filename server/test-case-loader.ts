@@ -4,7 +4,12 @@ import type { Status } from '../src/domain.ts';
 import type { SyntheticBenchmarkCase } from '../src/pipeline/fixtures.ts';
 import type { InputPhoto, InputTranscriptSegment } from '../src/pipeline/types.ts';
 import { formatSeconds } from './reonic-loader.ts';
-import { isContainedRegularFile, readRegularFileSafe } from './safe-cache.ts';
+import {
+  isContainedRegularFile,
+  openRegularFileSafe,
+  readRegularFileSafe,
+  readRegularFileSafeAsync,
+} from './safe-cache.ts';
 
 /**
  * Validates JPEG structure (SOI + valid SOF0..SOF3 dimensions + SOS + EOI) and computes
@@ -54,7 +59,10 @@ export function inspectJpegBuffer(buf: Buffer): {
       if (segLen < 2 || offset + 2 + segLen > buf.length) break;
 
       // SOF0 (baseline), SOF1 (extended), SOF2 (progressive), SOF3 (lossless)
-      if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) && segLen >= 7) {
+      if (
+        (marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) &&
+        segLen >= 7
+      ) {
         height = buf.readUInt16BE(offset + 5);
         width = buf.readUInt16BE(offset + 7);
       }
@@ -132,6 +140,11 @@ export function listGroundTruthCaseDirs(rootDir = process.cwd()): string[] {
     .sort();
 }
 
+function mimeFromImageExt(fileName: string): 'image/jpeg' | 'image/png' | 'image/webp' {
+  const ext = path.extname(fileName).toLowerCase();
+  return ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+}
+
 export function resolveSafeTestCasePhotoPath(
   requestedCaseId: string,
   requestedFile: string,
@@ -159,7 +172,60 @@ export function resolveSafeTestCasePhotoPath(
   return full;
 }
 
+/**
+ * Single-open TOCTOU-safe opener for test-case photos: resolves the untainted filename,
+ * opens ONCE with `O_NOFOLLOW`, verifies `fstat(fd).isFile()` and realpath containment, and
+ * returns `{ fd, size, mime }`. Callers must stream/read from `fd` without re-opening by path.
+ */
+export function openSafeTestCasePhoto(
+  requestedCaseId: string,
+  requestedFile: string,
+  rootDir = process.cwd(),
+): { fd: number; size: number; mime: 'image/jpeg' | 'image/png' | 'image/webp' } | null {
+  const baseDir = path.resolve(rootDir, 'data', 'test-cases');
+  const validCaseDir = listGroundTruthCaseDirs(rootDir).find(
+    (dir) =>
+      dir === requestedCaseId || dir.toLowerCase().startsWith(`${requestedCaseId.toLowerCase()}-`),
+  );
+  if (!validCaseDir) return null;
+
+  const photosDir = path.resolve(baseDir, validCaseDir, 'photos');
+  if (!photosDir.startsWith(baseDir + path.sep) || !isRealDirectory(photosDir)) return null;
+
+  const availableFiles = fs
+    .readdirSync(photosDir)
+    .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('.'));
+  const targetName = path.basename(requestedFile);
+  const diskFile = availableFiles.find((f) => f === targetName);
+  if (!diskFile) return null;
+
+  const full = path.resolve(photosDir, diskFile);
+  if (!full.startsWith(photosDir + path.sep)) return null;
+  const opened = openRegularFileSafe(full, baseDir);
+  if (!opened) return null;
+  return { ...opened, mime: mimeFromImageExt(diskFile) };
+}
+
+export type GroundTruthTestCasePhotoMeta = {
+  id: string;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  sizeBytes: number;
+  estimatedBase64Chars: number;
+};
+
+export type GroundTruthTestCaseMeta = {
+  id: string;
+  dirName: string;
+  title: string;
+  schemaId: string;
+  photoFiles: GroundTruthTestCasePhotoMeta[];
+  transcript: InputTranscriptSegment[];
+  expectedFlags: string[];
+};
+
 const loadedCasesCache = new Map<string, { signature: string; cases: SyntheticBenchmarkCase[] }>();
+const loadedMetaCache = new Map<string, { signature: string; cases: GroundTruthTestCaseMeta[] }>();
 
 function mtimeOf(p: string): number {
   try {
@@ -169,18 +235,8 @@ function mtimeOf(p: string): number {
   }
 }
 
-/**
- * Cached view of the ground-truth cases: the 46 photos are read and base64-encoded once and
- * reused until a case directory, its JSON files or its photo folder change on disk. Keeps
- * `GET /api/test-cases` from blocking the event loop with synchronous file reads per request.
- */
-export function loadGroundTruthTestCases(
-  rootDir = process.cwd(),
-  schemaId = 'reonic-official-h360-offer',
-): SyntheticBenchmarkCase[] {
-  const baseDir = path.resolve(rootDir, 'data', 'test-cases');
-  const dirs = listGroundTruthCaseDirs(rootDir);
-  const signature = dirs
+function buildCasesSignature(baseDir: string, dirs: string[]): string {
+  return dirs
     .map((d) => {
       const caseDir = path.resolve(baseDir, d);
       return [
@@ -192,6 +248,156 @@ export function loadGroundTruthTestCases(
       ].join(':');
     })
     .join('|');
+}
+
+/**
+ * Lightweight metadata-only listing of ground-truth test cases: reads ONLY `expected.json`,
+ * `transcript.json`, and photo file sizes via `lstat` (ZERO photo bytes read or base64-encoded).
+ * Used by `GET /api/test-cases` and by `POST /api/analyze` to enforce media budgets BEFORE
+ * loading any photo bytes from disk.
+ */
+export function listGroundTruthTestCaseMetadata(
+  rootDir = process.cwd(),
+  schemaId = 'reonic-official-h360-offer',
+): GroundTruthTestCaseMeta[] {
+  const baseDir = path.resolve(rootDir, 'data', 'test-cases');
+  const dirs = listGroundTruthCaseDirs(rootDir);
+  const signature = buildCasesSignature(baseDir, dirs);
+  const cacheKey = `${baseDir}|${schemaId}`;
+  const hit = loadedMetaCache.get(cacheKey);
+  if (hit && hit.signature === signature) return hit.cases;
+
+  const out: GroundTruthTestCaseMeta[] = [];
+  for (const dirName of dirs) {
+    const caseDir = path.resolve(baseDir, dirName);
+    if (!caseDir.startsWith(baseDir + path.sep)) continue;
+
+    const expectedPath = path.resolve(caseDir, 'expected.json');
+    const transcriptPath = path.resolve(caseDir, 'transcript.json');
+    const photosDir = path.resolve(caseDir, 'photos');
+
+    const expectedBuf = readRegularFileSafe(expectedPath, baseDir);
+    const transcriptBuf = readRegularFileSafe(transcriptPath, baseDir);
+    if (!expectedBuf || !transcriptBuf) continue;
+
+    const rawExpected = JSON.parse(expectedBuf.toString('utf8')) as RawExpectedFile;
+    const rawTranscript = JSON.parse(transcriptBuf.toString('utf8')) as {
+      meetingName?: string;
+      segments?: { timeSeconds: number; speaker: string; text: string }[];
+    };
+
+    const transcript: InputTranscriptSegment[] = (rawTranscript.segments ?? []).map((seg, idx) => ({
+      id: `seg-${idx}`,
+      speaker: seg.speaker === 'Speaker 1' ? 'consultant' : 'homeowner',
+      startSeconds: Number(seg.timeSeconds ?? 0),
+      timestamp: formatSeconds(Number(seg.timeSeconds ?? 0)),
+      text: String(seg.text ?? ''),
+    }));
+
+    const photoFiles: GroundTruthTestCasePhotoMeta[] = [];
+    if (isRealDirectory(photosDir)) {
+      const files = fs
+        .readdirSync(photosDir)
+        .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('.'))
+        .sort();
+      for (const f of files) {
+        const full = path.resolve(photosDir, f);
+        if (!full.startsWith(photosDir + path.sep) || !isContainedRegularFile(full, baseDir)) {
+          continue;
+        }
+        try {
+          const st = fs.lstatSync(full);
+          if (!st.isFile() || st.isSymbolicLink()) continue;
+          photoFiles.push({
+            id: f.replace(/\.[^.]+$/, ''),
+            fileName: f,
+            mimeType: mimeFromImageExt(f),
+            sizeBytes: st.size,
+            estimatedBase64Chars: Math.ceil(st.size / 3) * 4,
+          });
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    out.push({
+      id: rawExpected.caseId || dirName,
+      dirName,
+      title: rawExpected.title || dirName,
+      schemaId,
+      photoFiles,
+      transcript,
+      expectedFlags: (rawExpected.flags ?? []).map((fl) => fl.code),
+    });
+  }
+
+  loadedMetaCache.set(cacheKey, { signature, cases: out });
+  return out;
+}
+
+export function findGroundTruthTestCaseMetadata(
+  requestedCaseId: string,
+  rootDir = process.cwd(),
+  schemaId = 'reonic-official-h360-offer',
+): GroundTruthTestCaseMeta | undefined {
+  const lower = requestedCaseId.toLowerCase();
+  return listGroundTruthTestCaseMetadata(rootDir, schemaId).find(
+    (c) =>
+      c.id === requestedCaseId ||
+      c.dirName === requestedCaseId ||
+      c.id.toLowerCase().startsWith(`${lower}-`) ||
+      c.dirName.toLowerCase().startsWith(`${lower}-`),
+  );
+}
+
+/**
+ * Asynchronously reads and base64-encodes ONLY the photos of one selected test case (never bulk-loads
+ * other cases and never blocks the event loop with synchronous photo reads in the request path).
+ */
+export async function loadTestCasePhotosByDirAsync(
+  requestedDirName: string,
+  rootDir = process.cwd(),
+): Promise<InputPhoto[]> {
+  const baseDir = path.resolve(rootDir, 'data', 'test-cases');
+  const validDir = listGroundTruthCaseDirs(rootDir).find((d) => d === requestedDirName);
+  if (!validDir) return [];
+  const photosDir = path.resolve(baseDir, validDir, 'photos');
+  if (!photosDir.startsWith(baseDir + path.sep) || !isRealDirectory(photosDir)) return [];
+
+  const entries = (await fs.promises.readdir(photosDir))
+    .filter((f) => /\.(jpe?g|png|webp)$/i.test(f) && !f.startsWith('.'))
+    .sort();
+  const out: InputPhoto[] = [];
+  for (const f of entries) {
+    const full = path.resolve(photosDir, f);
+    if (!full.startsWith(photosDir + path.sep)) continue;
+    const buf = await readRegularFileSafeAsync(full, baseDir);
+    if (!buf) continue;
+    const mimeType = mimeFromImageExt(f);
+    out.push({
+      id: f.replace(/\.[^.]+$/, ''),
+      fileName: f,
+      mimeType,
+      base64Data: buf.toString('base64'),
+      quality: mimeType === 'image/jpeg' ? estimateJpegQualityFromBuffer(buf) : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * Cached full view of all ground-truth cases (with base64 photos) for benchmark evaluation runs.
+ * HTTP request handlers use `listGroundTruthTestCaseMetadata()` + `loadTestCasePhotosByDirAsync()`
+ * instead so photo bytes are never loaded before budget checks.
+ */
+export function loadGroundTruthTestCases(
+  rootDir = process.cwd(),
+  schemaId = 'reonic-official-h360-offer',
+): SyntheticBenchmarkCase[] {
+  const baseDir = path.resolve(rootDir, 'data', 'test-cases');
+  const dirs = listGroundTruthCaseDirs(rootDir);
+  const signature = buildCasesSignature(baseDir, dirs);
   const cacheKey = `${baseDir}|${schemaId}`;
   const hit = loadedCasesCache.get(cacheKey);
   if (hit && hit.signature === signature) return hit.cases;
