@@ -93,6 +93,11 @@ export type LiveVoiceTurnResult = {
   };
   patches: LiveChecklistFieldPatch[];
   risks: LiveVoiceRiskPatch[];
+  /**
+   * Two-phase live turns (`stream: true`): `early` is the deterministic result sent right after
+   * speech-to-text, `final` the LLM-verified result for the SAME segment id. Absent on one-shot turns.
+   */
+  phase?: 'early' | 'final';
 };
 
 type RawCandidateExtraction = {
@@ -266,6 +271,25 @@ function findMatchingSentenceOrClause(fullText: string, pattern: RegExp): string
   const endSpace = fullText.indexOf(' ', Math.min(fullText.length, m.index + m[0].length + 28));
   const end = endSpace === -1 ? fullText.length : endSpace;
   return fullText.slice(start, end).trim();
+}
+
+/**
+ * Clause that names a topic, for judging a negation only where the topic is spoken about.
+ * A bare leading answer word ("Nein, Solarthermie haben wir keine") stays part of the clause.
+ */
+function topicClauseForNegation(fullText: string, pattern: RegExp): string {
+  const clause = findMatchingSentenceOrClause(fullText, pattern);
+  const idx = fullText.indexOf(clause);
+  if (idx <= 0) return clause;
+  const before = fullText.slice(0, idx).replace(/[\s,;:.!?–—-]+$/, '');
+  const lastPiece =
+    before
+      .split(/[,;.!?–—]/)
+      .pop()
+      ?.trim() ?? '';
+  return /^(?:nein|nee|ne|leider\s+nein|nein\s+leider)$/i.test(lastPiece)
+    ? `${lastPiece}, ${clause}`
+    : clause;
 }
 
 const QUESTION_STOPWORDS = new Set([
@@ -940,11 +964,21 @@ export function extractDeterministicLiveTurn(
   if (/denkmalschutz|denkmalgeschützt/i.test(lower)) {
     const target = findItem(/listed_building|heritage|denkmalschutz/i);
     if (target && !updates.some((u) => u.itemId === target.id)) {
-      const noHeritage = /\b(?:kein\w*|nicht|ohne)\b.*denkmalschutz/i.test(lower);
+      // Negation is judged inside the clause that names the topic: "nicht unter Denkmalschutz, und
+      // ein Gerüst geht" must not turn the scaffolding answer into a "Nein" (and vice versa).
+      const clause = findMatchingSentenceOrClause(effectiveText, /denkmalschutz|denkmalgeschützt/i);
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /denkmalschutz|denkmalgeschützt/i,
+      );
+      const noHeritage =
+        /\b(?:kein\w*|nicht|ohne)\b.*denkmal|denkmal\w*.*\b(?:nicht|kein\w*)\b/i.test(
+          negationScope,
+        );
       updates.push({
         itemId: target.id,
         proposedValue: noHeritage ? 'Nein' : 'Ja · Denkmalschutz prüfen',
-        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /denkmalschutz|denkmalgeschützt/i),
+        verbatimQuote: clause,
         requiresHumanReview: !noHeritage,
       });
     }
@@ -968,14 +1002,16 @@ export function extractDeterministicLiveTurn(
   if (/\bgerüst\w*/i.test(lower)) {
     const target = findItem(/scaffolding|gerüst/i);
     if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const clause = findMatchingSentenceOrClause(effectiveText, /gerüst\w*/i);
+      const negationScope = topicClauseForNegation(effectiveText, /gerüst\w*/i);
       const noScaffolding =
-        /\b(?:kein|nicht|unmöglich|schwierig)\b.*gerüst|gerüst.*\b(?:nicht\s+möglich|geht\s+nicht)/i.test(
-          lower,
+        /\b(?:kein|nicht|unmöglich|schwierig)\b.*gerüst|gerüst.*\b(?:nicht\s+möglich|geht\s+nicht|nicht\s+gestellt)\b/i.test(
+          negationScope,
         );
       updates.push({
         itemId: target.id,
         proposedValue: noScaffolding ? 'Nein · eingeschränkt' : 'Ja',
-        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /gerüst\w*/i),
+        verbatimQuote: clause,
       });
     }
   }
@@ -983,16 +1019,21 @@ export function extractDeterministicLiveTurn(
   if (/\b(?:energiemanagement\w*|smart\s*energy|hems)\b/i.test(lower)) {
     const target = findItem(/smart\s*energy|energiemanagement/i);
     if (target && !updates.some((u) => u.itemId === target.id)) {
+      const clause = findMatchingSentenceOrClause(
+        effectiveText,
+        /energiemanagement\w*|smart\s*energy|hems/i,
+      );
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /energiemanagement\w*|smart\s*energy|hems/i,
+      );
       const negated = /\b(?:kein\w*|nicht|ohne)\b.*(?:energiemanagement|smart\s*energy|hems)/i.test(
-        lower,
+        negationScope,
       );
       updates.push({
         itemId: target.id,
         proposedValue: negated ? 'Nein' : 'Ja',
-        verbatimQuote: findMatchingSentenceOrClause(
-          effectiveText,
-          /energiemanagement\w*|smart\s*energy|hems/i,
-        ),
+        verbatimQuote: clause,
       });
     }
   }
@@ -1000,14 +1041,19 @@ export function extractDeterministicLiveTurn(
   if (/\b(?:vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot)\b/i.test(lower)) {
     const target = findItem(/competing\s*offer|vergleichsangebot|wettbewerbsangebot/i);
     if (target && !updates.some((u) => u.itemId === target.id)) {
-      const noneYet = /\b(?:kein\w*|noch\s+nicht|nein|bisher\s+nicht)\b/i.test(lower);
+      const clause = findMatchingSentenceOrClause(
+        effectiveText,
+        /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
+      );
+      const negationScope = topicClauseForNegation(
+        effectiveText,
+        /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
+      );
+      const noneYet = /\b(?:kein\w*|noch\s+nicht|nein|bisher\s+nicht)\b/i.test(negationScope);
       updates.push({
         itemId: target.id,
         proposedValue: noneYet ? 'Nein' : 'Ja',
-        verbatimQuote: findMatchingSentenceOrClause(
-          effectiveText,
-          /vergleichsangebot|wettbewerbsangebot|gegenangebot|anderes\s+angebot/i,
-        ),
+        verbatimQuote: clause,
       });
     }
   }
@@ -1015,26 +1061,46 @@ export function extractDeterministicLiveTurn(
   if (/\bsolarthermie\w*/i.test(lower)) {
     const target = findItem(/solar\s*thermal|solarthermie/i);
     if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const clause = findMatchingSentenceOrClause(effectiveText, /solarthermie\w*/i);
+      const negationScope = topicClauseForNegation(effectiveText, /solarthermie\w*/i);
       const noSolarThermal =
         /\b(?:keine|nicht|ohne|nein)\b.*solarthermie|solarthermie.*\b(?:keine|nicht\s+vorhanden)/i.test(
-          lower,
+          negationScope,
         );
       updates.push({
         itemId: target.id,
         proposedValue: noSolarThermal ? 'Nein' : 'Ja',
-        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /solarthermie\w*/i),
+        verbatimQuote: clause,
       });
     }
   }
 
-  const chargingKwMatch = effectiveText.match(/\b(11|22)\s*kw\b/i);
+  const chargingKwRe = /\b(11|22|elf|zweiundzwanzig)\s*(?:kw|kilowatt)\b/i;
+  const chargingKwMatch = effectiveText.match(chargingKwRe);
   if (chargingKwMatch) {
     const target = findItem(/desired_charging_power|ladeleistung/i);
     if (target && !updates.some((u) => u.itemId === target.id)) {
+      const is22 = /^(?:22|zweiundzwanzig)$/i.test(chargingKwMatch[1]);
       updates.push({
         itemId: target.id,
-        proposedValue: `${chargingKwMatch[1]} kW`,
-        verbatimQuote: findMatchingSentenceOrClause(effectiveText, /\b(?:11|22)\s*kw\b/i),
+        // Wallboxes above 11 kW need the grid operator's approval (not only a notification).
+        proposedValue: is22 ? '22 kW (genehmigungspflichtig)' : '11 kW',
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, chargingKwRe),
+      });
+    }
+  }
+
+  // Dachform only goes into a real roof-shape field, never into "Dacheindeckung" (a covering).
+  const roofShapeRe = /\b(Satteldach|Walmdach|Krüppelwalmdach|Pultdach|Flachdach|Mansarddach)\b/i;
+  const roofShapeMatch = effectiveText.match(roofShapeRe);
+  if (roofShapeMatch) {
+    const target = findItem(/roof[\s_-]*shape|roof[\s_-]*form|dachform/i);
+    if (target && !updates.some((u) => u.itemId === target.id) && !isPurePhotoSlotItem(target)) {
+      const shape = roofShapeMatch[1]!;
+      updates.push({
+        itemId: target.id,
+        proposedValue: shape.charAt(0).toUpperCase() + shape.slice(1).toLowerCase(),
+        verbatimQuote: findMatchingSentenceOrClause(effectiveText, roofShapeRe),
       });
     }
   }
@@ -1231,6 +1297,10 @@ async function applyVerifiedCandidateExtraction(params: {
   visitId: string;
   recordingMode?: VoiceRecordingMode;
   acousticProfile?: AcousticVoiceProfile | null;
+  /** Speaker already resolved for this segment (early phase); the stateful split runs once per segment. */
+  resolvedSpeaker?: ReturnType<typeof resolveTurnSpeaker>;
+  /** `false` in the early phase: risk cards need a norm lookup over the network, the final phase adds them. */
+  includeRisks?: boolean;
 }): Promise<LiveVoiceTurnResult> {
   const {
     transcript,
@@ -1247,14 +1317,16 @@ async function applyVerifiedCandidateExtraction(params: {
 
   // Stable speaker split: `solo_notes` is always Berater; otherwise acoustic voice profile +
   // unmistakable dialogue cues decide, and neutral follow-ups stay with the previous speaker.
-  const resolvedSpeaker = resolveTurnSpeaker({
-    visitId: params.visitId,
-    text: transcript,
-    recordingMode: params.recordingMode,
-    recentSegments,
-    acousticProfile: params.acousticProfile,
-    llmSpeakerHint: rawExtracted?.speaker,
-  });
+  const resolvedSpeaker =
+    params.resolvedSpeaker ??
+    resolveTurnSpeaker({
+      visitId: params.visitId,
+      text: transcript,
+      recordingMode: params.recordingMode,
+      recentSegments,
+      acousticProfile: params.acousticProfile,
+      llmSpeakerHint: rawExtracted?.speaker,
+    });
   const speakerLabel: ResolvedSpeakerLabel = resolvedSpeaker.speakerLabel;
 
   const segmentForVerifier: InputTranscriptSegment = {
@@ -1333,7 +1405,7 @@ async function applyVerifiedCandidateExtraction(params: {
         ? hazardRaw
         : 'none';
 
-    if (validHazard !== 'none') {
+    if (validHazard !== 'none' && params.includeRisks !== false) {
       const riskPatch = await buildRiskForHazard(validHazard, target.id);
       if (riskPatch) risks.push(riskPatch);
     }
@@ -1399,8 +1471,7 @@ async function applyVerifiedCandidateExtraction(params: {
           rawUpd.reason
             ?.replace(/\s+[—–]\s+|—/g, ': ')
             .replace(/\s+-\s+(?=[A-ZÄÖÜa-zäöüß])/g, ', ')
-            .trim() ||
-          `Fachprüfung aus Gespräch (${timestamp}) vorgemerkt: „${quote}“.`,
+            .trim() || `Fachprüfung aus Gespräch (${timestamp}) vorgemerkt: „${quote}“.`,
         matchedActiveQuestion,
       });
       continue;
@@ -1519,6 +1590,12 @@ export async function processLiveVoiceTurn(params: {
   activeQuestion?: ActiveQuestionContext | null;
   /** Precomputed by the batch path, which already decoded the chunk audio. */
   acousticProfile?: AcousticVoiceProfile | null;
+  /**
+   * Two-phase mode: receives the deterministic result (`phase: 'early'`) right after speech-to-text,
+   * BEFORE the LLM roundtrip, so clear answers tick off without waiting for Gemini. The returned
+   * promise then resolves with the LLM-verified result for the same segment (`phase: 'final'`).
+   */
+  onEarlyResult?: (early: LiveVoiceTurnResult) => void | Promise<void>;
 }): Promise<LiveVoiceTurnResult> {
   const cfg = getServerConfig();
   const startSec = Math.max(0, Math.round(Number(params.startSeconds ?? 0)));
@@ -1592,7 +1669,47 @@ export async function processLiveVoiceTurn(params: {
     });
   }
 
-  if (cfg.geminiKey && params.checklistItems.length > 0) {
+  const willAskLlm = Boolean(cfg.geminiKey && params.checklistItems.length > 0);
+  let earlySpeaker: ReturnType<typeof resolveTurnSpeaker> | undefined;
+  if (willAskLlm && params.onEarlyResult) {
+    // The stateful speaker split runs exactly once per segment; the final phase reuses it.
+    earlySpeaker = resolveTurnSpeaker({
+      visitId: params.visitId,
+      text: transcript,
+      recordingMode: params.recordingMode,
+      recentSegments: params.recentSegments,
+      acousticProfile,
+      llmSpeakerHint: deterministicCandidate.speaker,
+    });
+    // The early phase only ticks spoken answers. Photo slots and signatures never get a value
+    // from speech, so they are left to the verified final phase (photo-still-required notes).
+    const itemById = new Map(params.checklistItems.map((it) => [it.id, it]));
+    const earlyCandidate: RawCandidateExtraction = {
+      ...deterministicCandidate,
+      updates: (deterministicCandidate.updates ?? []).filter((u) => {
+        const target = itemById.get(String(u.itemId ?? ''));
+        return Boolean(target && !isPurePhotoSlotItem(target) && !isSignatureTarget(target));
+      }),
+    };
+    const early = await applyVerifiedCandidateExtraction({
+      transcript,
+      startSec,
+      timestamp,
+      segId,
+      transcriptionMode,
+      extractionMode: 'deterministic',
+      rawExtracted: earlyCandidate,
+      checklistItems: params.checklistItems,
+      recentSegments: params.recentSegments,
+      activeQuestion: params.activeQuestion,
+      ...speakerContext,
+      resolvedSpeaker: earlySpeaker,
+      includeRisks: false,
+    });
+    await params.onEarlyResult({ ...early, phase: 'early' });
+  }
+
+  if (willAskLlm) {
     try {
       const compactCatalog = params.checklistItems.map((it) => ({
         id: it.id,
@@ -1690,7 +1807,7 @@ export async function processLiveVoiceTurn(params: {
     extractionMode = 'deterministic';
   }
 
-  return applyVerifiedCandidateExtraction({
+  const verified = await applyVerifiedCandidateExtraction({
     transcript,
     startSec,
     timestamp,
@@ -1702,7 +1819,9 @@ export async function processLiveVoiceTurn(params: {
     recentSegments: params.recentSegments,
     activeQuestion: params.activeQuestion,
     ...speakerContext,
+    resolvedSpeaker: earlySpeaker,
   });
+  return earlySpeaker ? { ...verified, phase: 'final' } : verified;
 }
 
 /**

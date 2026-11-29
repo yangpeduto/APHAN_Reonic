@@ -19,16 +19,14 @@
 /src/styles.css @saschaalexanderwirth
 /src/storage.ts @saschaalexanderwirth
 
-# --- Zone 3: Demo, Video & Pitch (Sascha) ---
-/docs/DEMO.md @saschaalexanderwirth
-/docs/DESIGN.md @saschaalexanderwirth
-/docs/vision.html @saschaalexanderwirth
+# --- Zone 3: Video & Pitch (Sascha) ---
 /docs/pitch/ @saschaalexanderwirth
 
 # --- Zone 4: Gemeinsamer Datenvertrag & Organisation (nur nach kurzer Absprache!) ---
 /src/domain.ts @yangpeduto @saschaalexanderwirth
 /docs/CONTRACT.md @yangpeduto @saschaalexanderwirth
-/docs/PLAN.md @yangpeduto @saschaalexanderwirth
+/docs/README.md @yangpeduto @saschaalexanderwirth
+/docs/archiv/ @yangpeduto @saschaalexanderwirth
 /docs/BRANCHES-UND-AUFGABEN.md @yangpeduto @saschaalexanderwirth
 /docs/SUBMISSION-CHECKLIST.md @yangpeduto @saschaalexanderwirth
 /README.md @yangpeduto @saschaalexanderwirth

@@ -998,6 +998,101 @@
   gap: 5px;
 }
 
+/* Live caption of what is being said right now (browser recognition, desktop Chromium only). */
+.ap-live-rolling-preview {
+  margin: 10px 0 0;
+  padding: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 1.38;
+  color: var(--ap-ink-soft);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.ap-question-card.is-recording .ap-live-rolling-preview {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* "Beantwortet" confirmation with a tap target to the quote (evidence) of the ticked answer,
+   plus "Rückgängig". A proposal that waits for OK uses the same calm row without the tick. */
+.ap-instant-match-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ap-instant-match-row .ap-instant-match-pill {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+
+.ap-instant-match-undo {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  background: transparent;
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ap-instant-match-row.is-proposal .ap-instant-match-pill {
+  border-style: dashed;
+}
+
+.ap-question-card.is-recording .ap-instant-match-undo {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.ap-instant-match-pill {
+  margin-top: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  background: rgba(9, 9, 11, 0.05);
+  color: var(--ap-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.ap-instant-match-pill svg {
+  flex-shrink: 0;
+}
+
+.ap-instant-match-pill span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-question-card.is-recording .ap-instant-match-pill {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+}
+
 .ap-waveform span {
   width: 2.5px;
   border-radius: 99px;
@@ -1720,6 +1815,12 @@
   aspect-ratio: 16 / 10;
   object-fit: contain;
   background: #141311;
+}
+
+/* Sits exactly on the drawn photo (measured in PhotoSceneSvg), not on the letterboxed stage. */
+.ap-bbox-frame {
+  position: absolute;
+  pointer-events: none;
 }
 
 .ap-bbox-svg {
@@ -3631,4 +3732,27 @@
 .ap-risk-ack {
   width: 100%;
   margin-top: 12px;
+}
+
+/* Proven answer with an undecided cost risk: check stays, a small euro mark asks to plan it. */
+.ap-check.has-cost {
+  position: relative;
+}
+
+.ap-check-cost {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 750;
+  line-height: 1;
+  background: #ffffff;
+  color: #09090b;
+  border: 1.5px solid #09090b;
+  box-sizing: border-box;
 }

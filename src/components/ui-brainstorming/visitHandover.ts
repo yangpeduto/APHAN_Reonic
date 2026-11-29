@@ -28,6 +28,11 @@ export type VisitHandoverInput = {
   risks: BrainstormRisk[];
   /** Maps local object URLs (`blob:...`) to original capture filenames (`hak.jpg`). */
   localFileNamesByUrl?: Record<string, string>;
+  /**
+   * Points whose spoken answer is only a proposal ("Vorschlag · OK offen"): never counted as done.
+   * The proposal is not in `items` yet, so such a point keeps its own (open) status here.
+   */
+  awaitingConfirmationItemIds?: readonly string[];
 };
 
 export type HandoverPhotoEvidence = {
@@ -204,6 +209,7 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
     stripBinaryAndBlobStrings(input.sourceLabel || 'Beispielfall') || 'Beispielfall';
 
   let photoEvidenceCount = 0;
+  const awaitingIds = new Set(input.awaitingConfirmationItemIds ?? []);
 
   const items: HandoverChecklistItem[] = input.items.map((item) => {
     const evidence: HandoverEvidence[] = [];
@@ -230,6 +236,26 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
           stripBinaryAndBlobStrings(item.note) ||
           'Unterschriften werden niemals automatisch gesetzt.',
         evidence: [],
+      };
+    }
+
+    // A spoken answer that still waits for the consultant's OK is a proposal, not a fact.
+    if (
+      awaitingIds.has(item.id) &&
+      item.status !== 'filled' &&
+      !item.humanEdited &&
+      !isSignatureField(item)
+    ) {
+      return {
+        id: item.id,
+        label: stripBinaryAndBlobStrings(item.label),
+        zoneId: item.zoneId,
+        status: item.status,
+        value: item.status === 'missing' ? [] : item.value.map(stripBinaryAndBlobStrings),
+        shortValue: 'Vorschlag · OK offen',
+        humanEdited: false,
+        note: 'Antwort aus dem Gespräch wartet auf Bestätigung durch den Berater und zählt noch nicht als belegt.',
+        evidence,
       };
     }
 

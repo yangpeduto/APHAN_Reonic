@@ -82,6 +82,85 @@ export const ROUTE_LIMITS: Record<string, [number, number]> = {
 
 export class InputError extends Error {}
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+function hostnameOf(hostHeader: string): string {
+  const h = hostHeader.trim().toLowerCase();
+  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
+  return h.split(':')[0];
+}
+
+/**
+ * The API is a local, single-user service bound to 127.0.0.1 (Vite proxies `/api`). It has no
+ * login, so it must only answer requests that really target the loopback interface: a foreign
+ * `Host` header means DNS rebinding (an external page that resolved its own name to 127.0.0.1).
+ */
+export function isLoopbackHost(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  return LOOPBACK_HOSTS.has(hostnameOf(hostHeader));
+}
+
+/**
+ * Fail-closed CSRF guard for state-changing requests. Returns an error message or null.
+ * - Browsers send `Sec-Fetch-Site`: only `same-origin` (our own page via the Vite proxy) and
+ *   `none` (user-initiated) are accepted; `cross-site` *and* `same-site` are rejected.
+ * - An `Origin` header, when present, must point at a loopback host.
+ * - The body type must be JSON or a raw video upload. Both force a CORS preflight for any
+ *   cross-origin caller, which this server never approves (no CORS headers are sent).
+ */
+export function checkStateChangingRequest(headers: {
+  'sec-fetch-site'?: string | string[];
+  origin?: string | string[];
+  'content-type'?: string | string[];
+}): string | null {
+  const site = String(headers['sec-fetch-site'] ?? '').toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  const origin = headers.origin === undefined ? '' : String(headers.origin);
+  if (origin && origin !== 'null') {
+    let originHost = '';
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      return 'Cross-Site-Anfrage blockiert.';
+    }
+    if (!isLoopbackHost(originHost)) return 'Cross-Site-Anfrage blockiert.';
+  } else if (origin === 'null') {
+    return 'Cross-Site-Anfrage blockiert.';
+  }
+  const contentType = baseMimeType(String(headers['content-type'] ?? ''));
+  if (contentType !== 'application/json' && !contentType.startsWith('video/')) {
+    return 'Content-Type application/json erforderlich.';
+  }
+  return null;
+}
+
+/** Detects the real image type from magic bytes (never trust the declared MIME type). */
+export function sniffImageMime(
+  buf: Buffer,
+): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic' | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (
+    buf.length >= 8 &&
+    buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return 'image/png';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+    const brand = buf.toString('ascii', 8, 12).toLowerCase();
+    if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return 'image/heic';
+  }
+  return null;
+}
+
 function shortString(v: unknown, max: number, name: string): string | undefined {
   if (v === undefined || v === null || v === '') return undefined;
   if (typeof v !== 'string') throw new InputError(`${name} muss Text sein.`);
@@ -148,6 +227,28 @@ export function validateAnalyzeBody(body: Record<string, unknown>): void {
     // Empty text is allowed here and dropped by `dropEmptyTranscriptSegments` (e.g. silent voice note).
     if (typeof s.text !== 'string') throw new InputError('segment.text muss Text sein.');
     if (s.text.length > LIMITS.maxSegmentChars) throw new InputError('segment.text ist zu lang.');
+  }
+}
+
+/**
+ * Validates the combined photo list AFTER server-side loaders (`testCaseId`, `reonicPhotoFiles`)
+ * have been merged with client-uploaded `photos`, so server-loaded images count toward `LIMITS`.
+ */
+export function validateCombinedPhotos(photos: readonly { base64Data?: string }[]): void {
+  if (photos.length > LIMITS.maxPhotosPerVisit) {
+    throw new InputError(`Höchstens ${LIMITS.maxPhotosPerVisit} Fotos pro Besuch.`);
+  }
+  let totalBase64 = 0;
+  for (const p of photos) {
+    if (p.base64Data !== undefined) {
+      if (typeof p.base64Data !== 'string' || p.base64Data.length > LIMITS.maxPhotoBase64Chars) {
+        throw new InputError('Foto zu groß (max. ca. 6 MB).');
+      }
+      totalBase64 += p.base64Data.length;
+      if (totalBase64 > LIMITS.maxTotalPhotoBase64Chars) {
+        throw new InputError('Gesamtgröße aller Fotos zu hoch (max. ca. 18 MB).');
+      }
+    }
   }
 }
 
@@ -280,6 +381,8 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
   }[];
   recentSegments: { timestamp: string; speaker: string; text: string }[];
   activeQuestion?: { itemId: string; label: string; question: string };
+  /** Two-phase NDJSON answer (deterministic early line, then the LLM-verified line). */
+  stream: boolean;
 } {
   const visitId = shortString(body.visitId, LIMITS.maxIdChars, 'visitId') || 'visit-live';
   const audioBase64 = shortString(body.audioBase64, LIMITS.maxAudioBase64Chars, 'audioBase64');
@@ -356,6 +459,7 @@ export function validateVoiceLiveTurnBody(body: Record<string, unknown>): {
     checklistItems,
     recentSegments,
     activeQuestion,
+    stream: body.stream === true,
   };
 }
 

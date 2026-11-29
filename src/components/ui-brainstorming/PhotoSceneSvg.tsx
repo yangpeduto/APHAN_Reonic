@@ -428,11 +428,34 @@ export function SceneThumbnail({
   );
 }
 
+/**
+ * The tag on the box names the part, not the whole sentence (that stays in the caption
+ * under the photo). Cut at the first clause or relation word, never mid-word, no ellipsis.
+ */
+function shortenDetectionTag(text: string): string {
+  let tag = text.split(/[,.;:(]/)[0].trim();
+  if (tag.length > 30) {
+    const relation = tag.search(
+      /\s(neben|mit|an|am|im|auf|unter|über|hinter|vor|zum|zur|bei|vorhanden|sichtbar|erkennbar)\s/i,
+    );
+    if (relation > 8) tag = tag.slice(0, relation).trim();
+  }
+  if (tag.length > 40) {
+    const words = tag.split(/\s+/);
+    tag = '';
+    for (const w of words) {
+      if ((tag + ' ' + w).trim().length > 40) break;
+      tag = (tag + ' ' + w).trim();
+    }
+  }
+  return tag || text;
+}
+
 function getDetectionTagLabel(kind: SceneKind, boxLabel?: string, isRealImage = false): string {
   if (isRealImage && boxLabel) {
     const localized = localizePhotoObservation(boxLabel) ?? boxLabel;
     const cleaned = localized.replace(/^Ganzes Bild\s*·\s*/i, '').trim();
-    return cleaned.length > 36 ? `${cleaned.slice(0, 35)}…` : cleaned;
+    return shortenDetectionTag(cleaned);
   }
   if (kind === 'tank') return '300 l Speicher';
   if (kind === 'nameplate') return 'Vitocal 200-A';
@@ -470,6 +493,40 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
+  const localizedCaption = localizePhotoObservation(boxLabel);
+
+  // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
+  // are relative to the photo itself, so the overlay must sit exactly on the drawn photo area.
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [photoRect, setPhotoRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    const measure = () => {
+      const cw = img.clientWidth;
+      const ch = img.clientHeight;
+      const nw = img.naturalWidth;
+      const nh = img.naturalHeight;
+      if (!cw || !ch || !nw || !nh) return;
+      const ratio = nw / nh;
+      const width = cw / ch > ratio ? ch * ratio : cw;
+      const height = width / ratio;
+      setPhotoRect({ left: (cw - width) / 2, top: (ch - height) / 2, width, height });
+    };
+    measure();
+    img.addEventListener('load', measure);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(img);
+    return () => {
+      img.removeEventListener('load', measure);
+      ro?.disconnect();
+    };
+  }, [src]);
 
   useEffect(() => {
     if (!zoomRef.current) return;
@@ -515,6 +572,7 @@ export function ZoomablePhotoStage({
             >
               <div className="ap-stage-media">
                 <img
+                  ref={imgRef}
                   src={src}
                   alt={localizePhotoObservation(boxLabel) ?? 'Belegaufnahme'}
                   className="ap-stage-img"
@@ -523,7 +581,19 @@ export function ZoomablePhotoStage({
                   }}
                 />
                 {box2d && (
-                  <>
+                  <div
+                    className="ap-bbox-frame"
+                    style={
+                      photoRect
+                        ? {
+                            left: photoRect.left,
+                            top: photoRect.top,
+                            width: photoRect.width,
+                            height: photoRect.height,
+                          }
+                        : { inset: 0 }
+                    }
+                  >
                     <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="ap-bbox-svg">
                       <rect
                         id={`bbox-${evidenceKey}`}
@@ -584,7 +654,7 @@ export function ZoomablePhotoStage({
                       />
                       <span>{detectionTag}</span>
                     </span>
-                  </>
+                  </div>
                 )}
               </div>
             </TransformComponent>
@@ -592,10 +662,10 @@ export function ZoomablePhotoStage({
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
                 {usingRealImage
-                  ? box2d
+                  ? box2d && localizedCaption === detectionTag
                     ? 'Originalaufnahme'
-                    : (localizePhotoObservation(boxLabel) ?? 'Originalaufnahme')
-                  : `${localizePhotoObservation(boxLabel) ?? 'Beispielbeleg'} · Demo-Illustration`}
+                    : (localizedCaption ?? 'Originalaufnahme')
+                  : `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">
                 {box2d && (

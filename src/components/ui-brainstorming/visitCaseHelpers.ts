@@ -1,3 +1,4 @@
+import { getGermanDisplayLabel, getGermanDisplayValue } from './nextQuestion.ts';
 import {
   formatEurRange,
   type BrainstormChecklistItem,
@@ -126,6 +127,53 @@ export function isSignatureItem(item: BrainstormChecklistItem): boolean {
   return s.includes('signature') || s.includes('unterschrift');
 }
 
+/**
+ * Who signs and why, in plain German. Reonic's own checklists name the fields in English
+ * ("Consultant's signature", "Signature"), which says neither.
+ */
+export function getSignatureCopy(item: Pick<BrainstormChecklistItem, 'id' | 'label'>): {
+  title: string;
+  purpose: string;
+} {
+  const s = `${item.id} ${item.label}`.toLowerCase();
+  if (s.includes('consultant') || s.includes('berater')) {
+    return {
+      title: 'Unterschrift Berater',
+      purpose: 'Bestätigt, dass die Angaben vor Ort aufgenommen wurden.',
+    };
+  }
+  return {
+    title: 'Unterschrift Kunde',
+    purpose: 'Kunde bestätigt die Begehung und die aufgenommenen Angaben.',
+  };
+}
+
+/**
+ * Display labels for a whole checklist. Reonic's checklists ask for one signature per protocol
+ * part (e.g. four consultant signatures), so repeated signature titles get "1 von 4".
+ */
+export function buildItemDisplayLabels(items: BrainstormChecklistItem[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const signatureGroups = new Map<string, string[]>();
+  for (const item of items) {
+    const label = getItemDisplayLabel(item);
+    labels.set(item.id, label);
+    if (isSignatureItem(item)) {
+      signatureGroups.set(label, [...(signatureGroups.get(label) ?? []), item.id]);
+    }
+  }
+  for (const [label, ids] of signatureGroups) {
+    if (ids.length < 2) continue;
+    ids.forEach((id, index) => labels.set(id, `${label} · ${index + 1} von ${ids.length}`));
+  }
+  return labels;
+}
+
+/** Label shown in lists and cards: signatures get their German who-signs title. */
+export function getItemDisplayLabel(item: BrainstormChecklistItem): string {
+  return isSignatureItem(item) ? getSignatureCopy(item).title : getGermanDisplayLabel(item);
+}
+
 export function isPhotoChecklistItem(item: BrainstormChecklistItem): boolean {
   if (isSignatureItem(item)) return false;
   if (item.itemType === 'Image') return true;
@@ -166,10 +214,13 @@ function formatPhotoValueFallback(item: BrainstormChecklistItem, rawVal: string)
 export function getChecklistRowSubtitle(
   item: BrainstormChecklistItem,
   risk?: BrainstormRisk,
-  pendingAnswer?: { answer: string },
+  pendingAnswer?: { answer: string; holdReason?: string },
 ): string {
   if (pendingAnswer) {
-    return `${pendingAnswer.answer} · OK offen`;
+    // A vague or risky spoken answer is only a proposal until the consultant taps OK.
+    return pendingAnswer.holdReason === 'hedged' || pendingAnswer.holdReason === 'sensitive'
+      ? `Vorschlag · ${pendingAnswer.answer} · OK offen`
+      : `${pendingAnswer.answer} · OK offen`;
   }
   if (item.status !== 'filled' && item.pendingAudioEvidenceState === 'pending') {
     return 'Im Gespräch geklärt · Beleg folgt';
@@ -192,7 +243,7 @@ export function getChecklistRowSubtitle(
       ? `${base} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`
       : base;
   }
-  const rawVal = item.shortValue || item.value.join(', ');
+  const rawVal = getGermanDisplayValue(item.shortValue || item.value.join(', '));
   const cleanVal = formatPhotoValueFallback(item, rawVal);
   if (item.status === 'needs_human') {
     return hasCostRisk && risk
@@ -201,8 +252,10 @@ export function getChecklistRowSubtitle(
   }
   if (hasCostRisk && risk) {
     const val = cleanVal || 'Belegt';
-    // Say what the amount is: without the word it reads like a second, unexplained value.
-    return `${val} · Risiko ${formatEurRange(risk.costMinEur, risk.costMaxEur)}`;
+    // Proven answer with extra cost: say what to do with the amount, or that it is settled.
+    return item.humanEdited
+      ? `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)} eingeplant`
+      : `${val} · ${formatEurRange(risk.costMinEur, risk.costMaxEur)} einplanen`;
   }
   return cleanVal || 'Belegt';
 }

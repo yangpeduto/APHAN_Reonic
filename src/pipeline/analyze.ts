@@ -89,8 +89,10 @@ function deterministicTriage(
   return photos.map((p) => {
     const issues: PhotoTriageItem['qualityIssues'] = [];
     const text = `${p.visualCaptionHint ?? ''} ${p.fileName}`.toLowerCase();
+    const reportedIssues = (p.quality?.issues ?? []).map((x) => x.toLowerCase());
     if (
       (p.quality && p.quality.sharpness < 35) ||
+      reportedIssues.includes('blurry') ||
       text.includes('blurry') ||
       text.includes('unscharf')
     ) {
@@ -98,10 +100,22 @@ function deterministicTriage(
     }
     if (
       (p.quality && p.quality.brightness < 45) ||
+      reportedIssues.includes('too_dark') ||
       text.includes('too_dark') ||
       text.includes('zu dunkel')
     ) {
       issues.push('too_dark');
+    }
+    if (
+      (p.quality?.glareRatio !== undefined && p.quality.glareRatio > 0.18) ||
+      reportedIssues.some((i) => i === 'glare' || i === 'low_resolution' || i === 'obstructed') ||
+      text.includes('obstructed') ||
+      text.includes('verdeckt') ||
+      text.includes('glare') ||
+      text.includes('spiegelung') ||
+      text.includes('low_resolution')
+    ) {
+      issues.push('obstructed');
     }
     if (
       text.includes('closed') ||
@@ -110,6 +124,15 @@ function deterministicTriage(
       (text.includes('sealed') && !text.includes('63a') && !text.includes('35a'))
     ) {
       issues.push('closed_cover');
+    }
+    const explicitQualityWarn = p.quality?.status === 'warn' || reportedIssues.length > 0;
+    if (
+      explicitQualityWarn &&
+      !issues.includes('blurry') &&
+      !issues.includes('too_dark') &&
+      !issues.includes('obstructed')
+    ) {
+      issues.push('obstructed');
     }
 
     const assignedSlotItemIds: string[] = [];
@@ -197,11 +220,17 @@ function deterministicTriage(
       );
     }
 
+    const hasBlockingQualityIssue =
+      issues.includes('blurry') ||
+      issues.includes('too_dark') ||
+      issues.includes('obstructed') ||
+      explicitQualityWarn;
+
     return {
       photoId: p.id,
       fileName: p.fileName,
       assignedSlotItemIds,
-      qualityPassed: !issues.includes('blurry') && !issues.includes('too_dark'),
+      qualityPassed: !hasBlockingQualityIssue,
       qualityIssues: issues,
       summary: p.visualCaptionHint ?? `Aufnahme ${p.fileName}`,
     };
@@ -1252,6 +1281,26 @@ function selectPrimaryTranscriptFact(
  * - Step 4: Cross-Check + Deterministic Schema Verifier (`filled | missing | conflict | needs_human`)
  * - Step 5: Euro Risk Radar + Parallel Tavily Norm Citations
  */
+/**
+ * Every photo needs its own id: triage, facts and evidence are joined by `photoId`, so two
+ * uploads sharing an id (e.g. `IMG_0001` twice) could let facts of a failed photo pass the
+ * quality gate of the other one. Later duplicates get a stable `~2`, `~3` … suffix.
+ */
+export function withUniquePhotoIds(photos: InputPhoto[]): InputPhoto[] {
+  const seen = new Set<string>();
+  return photos.map((p) => {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      return p;
+    }
+    let n = 2;
+    while (seen.has(`${p.id}~${n}`)) n += 1;
+    const id = `${p.id}~${n}`;
+    seen.add(id);
+    return { ...p, id };
+  });
+}
+
 export async function runSiteVisitPipeline(params: {
   visitId: string;
   schema?: ChecklistSchema;
@@ -1267,6 +1316,7 @@ export async function runSiteVisitPipeline(params: {
     transcript: params.transcript.filter(
       (s) => typeof s.text === 'string' && s.text.trim().length > 0,
     ),
+    photos: withUniquePhotoIds(params.photos),
   };
   const pipelineStart = Date.now();
   const schema = params.schema ?? getSchemaById(params.schemaId);
@@ -1275,7 +1325,28 @@ export async function runSiteVisitPipeline(params: {
   const steps: PipelineStepTrace[] = [];
   let usedLiveGemini = false;
 
-  const hasBase64Photos = params.photos.some((p) => p.base64Data);
+  const hasPhotoBytes = (p: InputPhoto): boolean =>
+    typeof p.base64Data === 'string' && p.base64Data.trim().length > 0;
+  const isLiveMode = Boolean(
+    params.hooks?.analyzePhotosWithGemini ||
+    params.hooks?.triagePhotosWithGemini ||
+    params.hooks?.extractPhotoFactsWithGemini ||
+    params.hooks?.extractTranscriptFactsWithGemini,
+  );
+  const livePhotos = params.photos.filter(hasPhotoBytes);
+  const metadataOnlyPhotos = params.photos.filter((p) => !hasPhotoBytes(p));
+  const livePhotoIds = new Set(livePhotos.map((p) => p.id));
+  const hasBase64Photos = livePhotos.length > 0;
+
+  const metadataOnlyRejectedTriage = (): PhotoTriageItem[] =>
+    metadataOnlyPhotos.map((p) => ({
+      photoId: p.id,
+      fileName: p.fileName,
+      assignedSlotItemIds: [],
+      qualityPassed: false,
+      qualityIssues: ['obstructed'],
+      summary: 'Nur Metadaten ohne Bilddaten — im Live-Modus nicht als Sichtbeleg zulässig.',
+    }));
 
   // --- PARALLEL EXECUTION OF VISION (STEP 1 + STEP 2) AND TRANSCRIPT (STEP 3) ---
   const tTranscriptStart = Date.now();
@@ -1307,7 +1378,7 @@ export async function runSiteVisitPipeline(params: {
     // Fast-path: Single multimodal upload for Step 1 + Step 2 running concurrently with Step 3!
     const tVisionStart = Date.now();
     const visionPromise = params.hooks
-      .analyzePhotosWithGemini(params.photos, imageSlotItems, allItems)
+      .analyzePhotosWithGemini(livePhotos, imageSlotItems, allItems)
       .then((res) => ({
         ...res,
         durationMs: Date.now() - tVisionStart,
@@ -1315,13 +1386,19 @@ export async function runSiteVisitPipeline(params: {
 
     const [visionOut, trOut] = await Promise.all([visionPromise, transcriptPromise]);
     transcriptOut = trOut;
-    photoTriage = visionOut.triage;
+    photoTriage = [
+      ...visionOut.triage.filter((tr) => livePhotoIds.has(tr.photoId)),
+      ...metadataOnlyRejectedTriage(),
+    ];
     const passedPhotoIds = new Set(
       photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
     );
-    // Deterministically drop non-unreadable value guesses from blurry/dark photos!
+    // Deterministically drop non-unreadable value guesses from blurry/dark/metadata-only photos!
     photoFacts = visionOut.facts.filter(
-      (f) => passedPhotoIds.has(f.photoId) || f.closedOrUnreadable,
+      (f) =>
+        livePhotoIds.has(f.photoId) &&
+        (passedPhotoIds.has(f.photoId) ||
+          (Boolean(f.closedOrUnreadable) && f.proposedValues.length === 0)),
     );
     usedLiveGemini = true;
 
@@ -1344,14 +1421,14 @@ export async function runSiteVisitPipeline(params: {
     // Parallel execution of separate hooks (Step 1 || Step 2 || Step 3) — never wait sequentially!
     const t1 = Date.now();
     const triagePromise = params.hooks?.triagePhotosWithGemini
-      ? params.hooks.triagePhotosWithGemini(params.photos, imageSlotItems).then((res) => ({
+      ? params.hooks.triagePhotosWithGemini(livePhotos, imageSlotItems).then((res) => ({
           triage: res.triage,
           live: true,
           durationMs: Date.now() - t1,
           modelUsed: res.modelUsed,
         }))
       : Promise.resolve({
-          triage: deterministicTriage(params.photos, imageSlotItems),
+          triage: deterministicTriage(livePhotos, imageSlotItems),
           live: false,
           durationMs: Date.now() - t1,
           modelUsed: '',
@@ -1359,7 +1436,7 @@ export async function runSiteVisitPipeline(params: {
 
     const t2 = Date.now();
     const factsPromise = params.hooks?.extractPhotoFactsWithGemini
-      ? params.hooks.extractPhotoFactsWithGemini(params.photos, allItems).then((res) => ({
+      ? params.hooks.extractPhotoFactsWithGemini(livePhotos, allItems).then((res) => ({
           facts: res.facts,
           live: true,
           durationMs: Date.now() - t2,
@@ -1378,13 +1455,20 @@ export async function runSiteVisitPipeline(params: {
       transcriptPromise,
     ]);
     transcriptOut = trOut;
-    photoTriage = triageOut.triage;
+    photoTriage = [
+      ...triageOut.triage.filter((tr) => livePhotoIds.has(tr.photoId)),
+      ...metadataOnlyRejectedTriage(),
+    ];
     const passedPhotoIds = new Set(
       photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
     );
-    photoFacts = factsOut.facts
-      ? factsOut.facts.filter((f) => passedPhotoIds.has(f.photoId) || f.closedOrUnreadable)
-      : deterministicPhotoFacts(params.photos, photoTriage, allItems);
+    const rawFacts = factsOut.facts ?? deterministicPhotoFacts(livePhotos, photoTriage, allItems);
+    photoFacts = rawFacts.filter(
+      (f) =>
+        livePhotoIds.has(f.photoId) &&
+        (passedPhotoIds.has(f.photoId) ||
+          (Boolean(f.closedOrUnreadable) && f.proposedValues.length === 0)),
+    );
 
     if (triageOut.live || factsOut.live || trOut.live) usedLiveGemini = true;
 
@@ -1400,13 +1484,40 @@ export async function runSiteVisitPipeline(params: {
       durationMs: factsOut.durationMs,
       summary: `${photoFacts.length} Bild-Beobachtungen mit box_2d extrahiert`,
     });
-  } else {
-    // Pure deterministic offline / test path
+  } else if (isLiveMode) {
+    // Live mode was requested, but zero photos carried actual image bytes (metadata-only uploads):
+    // NEVER fall back to caption-based visual claims or mark photo slots `filled` in live mode!
     const tDet = Date.now();
     transcriptOut = await transcriptPromise;
     if (transcriptOut.live) usedLiveGemini = true;
+    photoTriage = metadataOnlyRejectedTriage();
+    photoFacts = [];
+    const detMs = Date.now() - tDet;
+    steps.push({
+      step: '1-photo-triage',
+      mode: 'deterministic',
+      durationMs: detMs,
+      summary: `${photoTriage.length} Metadaten-Foto(s) ohne Bilddaten im Live-Modus abgelehnt`,
+    });
+    steps.push({
+      step: '2-photo-facts-box2d',
+      mode: 'deterministic',
+      durationMs: detMs,
+      summary: '0 Bild-Beobachtungen (keine Bilddaten im Live-Modus vorhanden)',
+    });
+  } else {
+    // Pure deterministic offline / test path (`mode: 'demo-fallback'`, step modes `'deterministic'`)
+    const tDet = Date.now();
+    transcriptOut = await transcriptPromise;
     photoTriage = deterministicTriage(params.photos, imageSlotItems);
-    photoFacts = deterministicPhotoFacts(params.photos, photoTriage, allItems);
+    const passedPhotoIds = new Set(
+      photoTriage.filter((tr) => tr.qualityPassed).map((tr) => tr.photoId),
+    );
+    photoFacts = deterministicPhotoFacts(params.photos, photoTriage, allItems).filter(
+      (f) =>
+        passedPhotoIds.has(f.photoId) ||
+        (Boolean(f.closedOrUnreadable) && f.proposedValues.length === 0),
+    );
     const detMs = Date.now() - tDet;
     steps.push({
       step: '1-photo-triage',
@@ -1492,6 +1603,7 @@ export async function runSiteVisitPipeline(params: {
         timestamp: seg.timestamp,
         excerpt: tf.verbatimQuote,
         verbatimVerified: true,
+        source: seg.source ?? 'client',
       };
       evidenceMap.set(evId, ev);
       evidenceList.push(ev);
@@ -1660,11 +1772,14 @@ export async function runSiteVisitPipeline(params: {
         }
 
         if (item.type === 'Image') {
-          const matchingTriage = photoTriage.filter(
-            (tr) =>
-              tr.assignedSlotItemIds.includes(item.id) ||
-              (item.parentItemId !== undefined &&
-                tr.assignedSlotItemIds.includes(item.parentItemId)),
+          const isExpandedPart = item.parentItemId !== undefined && item.id !== item.parentItemId;
+          const matchingTriage = photoTriage.filter((tr) =>
+            isExpandedPart
+              ? tr.assignedSlotItemIds.includes(item.id) ||
+                (item.partId !== undefined && tr.assignedSlotItemIds.includes(item.partId))
+              : tr.assignedSlotItemIds.includes(item.id) ||
+                (item.parentItemId !== undefined &&
+                  tr.assignedSlotItemIds.includes(item.parentItemId)),
           );
           const goodPhotos = matchingTriage.filter((tr) => tr.qualityPassed);
           const badPhotos = matchingTriage.filter((tr) => !tr.qualityPassed);
@@ -1672,6 +1787,10 @@ export async function runSiteVisitPipeline(params: {
           let draft: PipelineItemResult;
           if (goodPhotos.length > 0) {
             const files = goodPhotos.map((gp) => gp.fileName);
+            const partValues = buildImagePartValues(item, files);
+            const missingRequiredParts = (item.optionParts ?? []).filter(
+              (part) => part.required && (partValues?.[part.id]?.length ?? 0) === 0,
+            );
             const evIds = goodPhotos.map((gp) =>
               registerPhotoEvidence({
                 itemId: item.id,
@@ -1682,6 +1801,10 @@ export async function runSiteVisitPipeline(params: {
                 observation: gp.summary,
               }),
             );
+            const missingNote =
+              missingRequiredParts.length > 0
+                ? ` Hinweis: Teil-Slot(s) ohne eigene Aufnahme (${missingRequiredParts.map((p) => p.text).join(', ')}).`
+                : '';
             draft = {
               id: item.id,
               parentItemId: item.parentItemId,
@@ -1689,12 +1812,12 @@ export async function runSiteVisitPipeline(params: {
               label: item.label,
               type: 'Image',
               value: files,
-              partValues: buildImagePartValues(item, files),
+              partValues,
               status: 'filled',
               confidence: 0.95,
               evidence: [],
               evidenceIds: evIds,
-              note: `${goodPhotos.length} geprüfte Aufnahme(n) zugeordnet.`,
+              note: `${goodPhotos.length} geprüfte Aufnahme(n) zugeordnet.${missingNote}`,
               humanEdited: false,
             };
           } else if (badPhotos.length > 0) {

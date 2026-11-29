@@ -13,7 +13,13 @@ import {
   type VisitHandoverDocument,
   type VisitHandoverMetaInput,
 } from './visitHandover';
-import { isSignatureItem, sanitizeUiRiskTitle, splitVisitReason } from './visitCaseHelpers';
+import {
+  buildItemDisplayLabels,
+  getItemDisplayLabel,
+  isSignatureItem,
+  sanitizeUiRiskTitle,
+  splitVisitReason,
+} from './visitCaseHelpers';
 import './visitSummarySheet.css';
 
 export type VisitSummarySheetProps = {
@@ -24,6 +30,8 @@ export type VisitSummarySheetProps = {
   evidenceMap: Record<string, BrainstormEvidence>;
   risks: BrainstormRisk[];
   localFileNamesByUrl?: Record<string, string>;
+  /** Points whose spoken answer waits for OK ("Vorschlag · OK offen"); they stay open. */
+  awaitingConfirmationItemIds?: readonly string[];
   isReconciling?: boolean;
   onBeforeCompleteVisit?: () => Promise<{
     items: BrainstormChecklistItem[];
@@ -39,7 +47,8 @@ export type VisitSummarySheetProps = {
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
-function openStatusSubtitle(item: BrainstormChecklistItem): string {
+function openStatusSubtitle(item: BrainstormChecklistItem, awaitingConfirmation = false): string {
+  if (awaitingConfirmation) return 'Vorschlag · OK offen';
   if (isSignatureItem(item)) return 'Unterschrift erforderlich';
   if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
   if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
@@ -59,6 +68,7 @@ export function VisitSummarySheet({
   evidenceMap,
   risks,
   localFileNamesByUrl,
+  awaitingConfirmationItemIds,
   isReconciling = false,
   onBeforeCompleteVisit,
   onClose,
@@ -89,10 +99,20 @@ export function VisitSummarySheet({
         evidenceMap,
         risks,
         localFileNamesByUrl,
+        awaitingConfirmationItemIds,
       }),
-    [visit, sourceLabel, items, evidenceMap, risks, localFileNamesByUrl],
+    [
+      visit,
+      sourceLabel,
+      items,
+      evidenceMap,
+      risks,
+      localFileNamesByUrl,
+      awaitingConfirmationItemIds,
+    ],
   );
 
+  const displayLabels = useMemo(() => buildItemDisplayLabels(items), [items]);
   const openChecklistItems = useMemo(() => {
     const rank = (s: BrainstormChecklistItem['status']) =>
       s === 'conflict' ? 0 : s === 'needs_human' ? 1 : 2;
@@ -119,6 +139,7 @@ export function VisitSummarySheet({
         evidenceMap: reconciled?.evidenceMap ?? evidenceMap,
         risks: reconciled?.risks ?? risks,
         localFileNamesByUrl,
+        awaitingConfirmationItemIds,
       });
       setCompletedDoc(finalDoc);
       setFeedback(null);
@@ -243,8 +264,15 @@ export function VisitSummarySheet({
                           onClick={() => onSelectOpenItem(item)}
                         >
                           <span className="ap-summary-open-copy">
-                            <span className="ap-summary-open-title">{item.label}</span>
-                            <span className="ap-summary-open-meta">{openStatusSubtitle(item)}</span>
+                            <span className="ap-summary-open-title">
+                              {displayLabels.get(item.id) ?? getItemDisplayLabel(item)}
+                            </span>
+                            <span className="ap-summary-open-meta">
+                              {openStatusSubtitle(
+                                item,
+                                awaitingConfirmationItemIds?.includes(item.id),
+                              )}
+                            </span>
                           </span>
                           <ChevronRight size={15} strokeWidth={2.2} aria-hidden="true" />
                         </button>

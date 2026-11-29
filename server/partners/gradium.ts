@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { getServerConfig } from '../env.ts';
+import { openSafeCache } from '../safe-cache.ts';
 import {
   MediaToolError,
   classifyAudioLevel,
@@ -63,19 +62,6 @@ export function applyGermanTtsPronunciation(uiText: string): string {
   return spoken;
 }
 
-function enforceWavCacheCap(cacheDir: string, maxEntries = 200): void {
-  try {
-    const entries = fs.readdirSync(cacheDir);
-    if (entries.length <= maxEntries) return;
-    for (const f of entries.slice(0, entries.length - maxEntries)) {
-      const p = path.resolve(cacheDir, f);
-      if (p.startsWith(cacheDir + path.sep)) fs.unlinkSync(p);
-    }
-  } catch {
-    // Non-critical cache housekeeping
-  }
-}
-
 function buildDemoWav(): Buffer {
   const sampleRate = 8000;
   const samples = Math.floor(sampleRate * 0.5);
@@ -127,17 +113,17 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
   const spokenText = applyGermanTtsPronunciation(text);
   const ttsJsonConfig = { rewrite_rules: 'de', temp: 0.25 } as const;
 
-  const cacheDir = path.resolve(process.cwd(), '.cache', 'gradium');
-  fs.mkdirSync(cacheDir, { recursive: true });
+  const cache = openSafeCache('gradium', { entryPattern: /^[0-9a-f]{28}\.wav$/, maxEntries: 200 });
   const hash = crypto
     .createHash('sha256')
     .update(`v2:${voiceId}:de:t0.25:${spokenText}`)
     .digest('hex')
     .slice(0, 28);
-  const cacheFile = path.resolve(cacheDir, `${hash}.wav`);
-  if (fs.existsSync(cacheFile)) {
+  const cacheFileName = `${hash}.wav`;
+  const cachedWav = cache?.read(cacheFileName);
+  if (cachedWav) {
     return {
-      audioBase64: fs.readFileSync(cacheFile).toString('base64'),
+      audioBase64: cachedWav.toString('base64'),
       mimeType: 'audio/wav',
       mode: 'live-gradium',
       cached: true,
@@ -167,8 +153,7 @@ export async function synthesizeBasementWarning(rawText: string): Promise<{
   }
 
   const buf = Buffer.from(await res.arrayBuffer());
-  enforceWavCacheCap(cacheDir, 200);
-  fs.writeFileSync(cacheFile, buf);
+  cache?.write(cacheFileName, buf);
   return {
     audioBase64: buf.toString('base64'),
     mimeType: 'audio/wav',
@@ -470,8 +455,7 @@ async function transcribeViaGeminiAudio(params: {
       },
       thinkingLevel: 'MINIMAL',
       timeoutMs: 18000,
-      // The Gemini disk cache keys audio only by length + first/last bytes: two different
-      // recordings could share an entry. A transcript must always belong to exactly this audio.
+      // Never cached: a transcript must always be produced fresh from exactly this audio.
       useCache: false,
     });
     return sanitizeModelTranscript(out.data, params.durationSeconds);
