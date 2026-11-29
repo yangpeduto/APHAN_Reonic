@@ -217,6 +217,9 @@ export function getChecklistRowSubtitle(
   pendingAnswer?: { answer: string; holdReason?: string },
 ): string {
   if (pendingAnswer) {
+    if (pendingAnswer.holdReason === 'implausible') {
+      return `${pendingAnswer.answer} · nachfragen`;
+    }
     // A vague or risky spoken answer is only a proposal until the consultant taps OK.
     return pendingAnswer.holdReason === 'hedged' || pendingAnswer.holdReason === 'sensitive'
       ? `Vorschlag · ${pendingAnswer.answer} · OK offen`
@@ -264,8 +267,11 @@ export function getChecklistRowSubtitle(
 export function getDetailStatusEyebrow(
   item: BrainstormChecklistItem,
   hasPendingAnswer = false,
+  pendingHoldReason?: string,
 ): string {
-  if (hasPendingAnswer) return 'Wartet auf OK';
+  if (hasPendingAnswer) {
+    return pendingHoldReason === 'implausible' ? 'Nachfragen' : 'Wartet auf OK';
+  }
   if (item.status === 'conflict') return 'Widerspruch';
   if (isSignatureItem(item) && item.status !== 'filled') return 'Unterschrift';
   if (item.status === 'needs_human') return 'Fachprüfung';
@@ -565,7 +571,8 @@ const PHOTO_TOPIC_TRANSLATIONS: [RegExp, string][] = [
 
 function inferPhotoQualityHint(raw: string): 'dark' | 'blur' | 'both' {
   const lower = raw.toLowerCase();
-  const hasDark = lower.includes('too_dark') || lower.includes('zu dunkel') || lower.includes('dark');
+  const hasDark =
+    lower.includes('too_dark') || lower.includes('zu dunkel') || lower.includes('dark');
   const hasBlur =
     lower.includes('blurry') || lower.includes('unscharf') || lower.includes('verwackelt');
   if (hasDark && !hasBlur) return 'dark';
@@ -610,7 +617,9 @@ export function sanitizeUiPipelineNote(note: string): string {
   if (triageMatch) {
     const fileKind = inferPhotoQualityHint(triageMatch[1] ?? '');
     const kind = fileKind !== 'both' ? fileKind : inferPhotoQualityHint(trimmed);
-    return kind === 'dark' ? 'Foto zu dunkel. Kein Wert geraten.' : 'Foto unscharf. Kein Wert geraten.';
+    return kind === 'dark'
+      ? 'Foto zu dunkel. Kein Wert geraten.'
+      : 'Foto unscharf. Kein Wert geraten.';
   }
   const photoConflictMatch = trimmed.match(
     /^Widerspruch zwischen Fotos:\s*„[^“]*\.(?:jpe?g|png|webp)“\s*zeigt\s*(„[^“]+“),\s*während\s*„[^“]*\.(?:jpe?g|png|webp)“\s*(„[^“]+“)\s*zeigt\.?\s*(.*)$/i,
@@ -624,7 +633,9 @@ export function sanitizeUiPipelineNote(note: string): string {
 
 export function sanitizeUiRiskTitle(title: string): string {
   const trimmed = title.trim();
-  const poorPhotoMatch = trimmed.match(/^Fotoqualität unzureichend\s*\(([^)]*)\):\s*keine Werte geraten$/i);
+  const poorPhotoMatch = trimmed.match(
+    /^Fotoqualität unzureichend\s*\(([^)]*)\):\s*keine Werte geraten$/i,
+  );
   if (poorPhotoMatch) {
     const kind = inferPhotoQualityHint(poorPhotoMatch[1] ?? '');
     if (kind === 'dark') return 'Foto zu dunkel: Neuaufnahme nötig';
@@ -637,7 +648,10 @@ export function sanitizeUiRiskTitle(title: string): string {
 export function sanitizeUiRiskExplanation(explanation: string): string {
   return stripRawFileNames(
     explanation
-      .replace(/Betroffene Felder auf needs_human\/missing gesetzt;/gi, 'Es wurden keine Werte geraten;')
+      .replace(
+        /Betroffene Felder auf needs_human\/missing gesetzt;/gi,
+        'Es wurden keine Werte geraten;',
+      )
       .replace(/\bneeds_human\/missing\b/gi, 'offen'),
   );
 }

@@ -1,3 +1,4 @@
+import { checkAnswerPlausibility } from './answerPlausibility.ts';
 import type { BrainstormChecklistItem, BrainstormEvidence } from './brainstormingData.ts';
 
 export type ExamplePhotoKey =
@@ -105,8 +106,32 @@ function truncateShortValue(text: string, maxLen: number): string {
 }
 
 /**
+ * Returns the calm one-line German plausibility hint shown below the manual editor before saving,
+ * or `null` when the draft is empty, photo-only, a signature, or plausible.
+ */
+export function getManualDraftPlausibilityReason(
+  item: Pick<BrainstormChecklistItem, 'id' | 'label' | 'itemType'>,
+  rawInput: string,
+  options?: { isPhotoOnly?: boolean; now?: Date },
+): string | null {
+  if (isSignatureChecklistItem(item)) return null;
+  const photoOnly = options?.isPhotoOnly ?? isPhotoOnlyChecklistItem(item);
+  if (photoOnly) return null;
+  const trimmed = (rawInput ?? '').trim();
+  if (!trimmed) return null;
+  const verdict = checkAnswerPlausibility(
+    item,
+    trimmed,
+    options?.now ? { now: options.now } : undefined,
+  );
+  return verdict.ok ? null : verdict.reason;
+}
+
+/**
  * Applies a consultant's manual input to a checklist item:
- * - Non-photo-only items become `filled` with `humanEdited: true` and keep existing evidence.
+ * - Non-photo-only items run through `checkAnswerPlausibility` (saving stays allowed because the
+ *   consultant on site may know better) and become `filled` with `humanEdited: true` (confirmed,
+ *   no `!` icon).
  * - Photo-only items NEVER become `filled` without a photo; they become `needs_human`
  *   with the required short reason recorded in `note` and `humanEdited: true`.
  * - Empty input or signature items return `null`.
@@ -135,6 +160,9 @@ export function applyManualChecklistEntry(
       note: `Vor Ort nicht möglich (${timeLabel} Uhr): ${trimmed}`,
     };
   }
+
+  // Every manual answer passes through the central plausibility check, while saving stays allowed.
+  checkAnswerPlausibility(item, trimmed, options?.now ? { now: options.now } : undefined);
 
   return {
     ...item,

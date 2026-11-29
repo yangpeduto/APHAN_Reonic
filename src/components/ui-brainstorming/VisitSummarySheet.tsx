@@ -32,6 +32,8 @@ export type VisitSummarySheetProps = {
   localFileNamesByUrl?: Record<string, string>;
   /** Points whose spoken answer waits for OK ("Vorschlag · OK offen"); they stay open. */
   awaitingConfirmationItemIds?: readonly string[];
+  /** Pending spoken proposals so implausible answers show `<answer> · nachfragen`. */
+  pendingAnswers?: readonly { itemId: string; answer: string; holdReason?: string }[];
   isReconciling?: boolean;
   onBeforeCompleteVisit?: () => Promise<{
     items: BrainstormChecklistItem[];
@@ -47,8 +49,15 @@ export type VisitSummarySheetProps = {
   onCompleteVisit: (doc: VisitHandoverDocument) => void;
 };
 
-function openStatusSubtitle(item: BrainstormChecklistItem, awaitingConfirmation = false): string {
-  if (awaitingConfirmation) return 'Vorschlag · OK offen';
+function openStatusSubtitle(
+  item: BrainstormChecklistItem,
+  awaitingConfirmation = false,
+  pendingAnswer?: { answer: string; holdReason?: string },
+): string {
+  if (pendingAnswer?.holdReason === 'implausible') {
+    return `${pendingAnswer.answer} · nachfragen`;
+  }
+  if (awaitingConfirmation || pendingAnswer) return 'Vorschlag · OK offen';
   if (isSignatureItem(item)) return 'Unterschrift erforderlich';
   if (item.pendingAudioEvidenceState === 'missing_in_audio') return 'Beleg im Ton fehlt';
   if (item.pendingAudioEvidenceState === 'pending') return 'Im Gespräch geklärt · Beleg folgt';
@@ -69,6 +78,7 @@ export function VisitSummarySheet({
   risks,
   localFileNamesByUrl,
   awaitingConfirmationItemIds,
+  pendingAnswers,
   isReconciling = false,
   onBeforeCompleteVisit,
   onClose,
@@ -90,6 +100,11 @@ export function VisitSummarySheet({
     }
   }, [open]);
 
+  const pendingByItemId = useMemo(
+    () => new Map((pendingAnswers ?? []).map((p) => [p.itemId, p])),
+    [pendingAnswers],
+  );
+
   const previewDoc = useMemo(
     () =>
       buildVisitHandover({
@@ -100,6 +115,7 @@ export function VisitSummarySheet({
         risks,
         localFileNamesByUrl,
         awaitingConfirmationItemIds,
+        pendingAnswers,
       }),
     [
       visit,
@@ -109,6 +125,7 @@ export function VisitSummarySheet({
       risks,
       localFileNamesByUrl,
       awaitingConfirmationItemIds,
+      pendingAnswers,
     ],
   );
 
@@ -140,6 +157,7 @@ export function VisitSummarySheet({
         risks: reconciled?.risks ?? risks,
         localFileNamesByUrl,
         awaitingConfirmationItemIds,
+        pendingAnswers,
       });
       setCompletedDoc(finalDoc);
       setFeedback(null);
@@ -271,6 +289,7 @@ export function VisitSummarySheet({
                               {openStatusSubtitle(
                                 item,
                                 awaitingConfirmationItemIds?.includes(item.id),
+                                pendingByItemId.get(item.id),
                               )}
                             </span>
                           </span>

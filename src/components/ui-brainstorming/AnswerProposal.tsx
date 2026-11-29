@@ -25,9 +25,11 @@ export type PendingAnswer = {
   evidenceId: string;
   /**
    * Why the answer waits for OK. `replace` (or absent, older saved state) takes over the question
-   * card; `hedged` and `sensitive` wait in the checklist while the card moves on.
+   * card; `hedged`, `sensitive` and `implausible` wait in the checklist while the card moves on.
    */
   holdReason?: SpokenAnswerHoldReason;
+  /** Short one-line German explanation when `checkAnswerPlausibility` flagged the value. */
+  plausibilityReason?: string;
 };
 
 export { expandTradeAbbreviations } from './spokenAnswerPolicy.ts';
@@ -58,6 +60,9 @@ export function AnswerProposalPanel({
     >
       <p className="ap-answer-question">{proposal.question}</p>
       <p className="ap-answer-value">{proposal.answer}</p>
+      {proposal.plausibilityReason ? (
+        <p className="ap-answer-reason">{proposal.plausibilityReason}</p>
+      ) : null}
 
       <button
         type="button"
@@ -79,7 +84,7 @@ export function AnswerProposalPanel({
         </button>
         <button type="button" className="ap-answer-ok" onClick={onConfirm}>
           <Check size={16} strokeWidth={2.6} aria-hidden="true" />
-          <span>OK</span>
+          <span>{proposal.plausibilityReason ? 'Übernehmen' : 'OK'}</span>
         </button>
       </div>
     </div>

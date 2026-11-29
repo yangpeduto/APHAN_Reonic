@@ -1,4 +1,5 @@
 import type { Status } from '../../domain.ts';
+import { hasImpossibleCalendarDate } from './answerPlausibility.ts';
 import { isDateQuestionItem, parseSpokenGermanDate } from './spokenDate.ts';
 
 /**
@@ -54,6 +55,15 @@ export function shapeSpokenAnswerPatch<P extends ShapeablePatch>(
       };
     }
     if (!parsed && isBare) return null;
+    // Impossible full dates ("31.02.1985") or non-dates ("Banane") keep their value unhedged
+    // so `decideSpokenAnswerHold` flags them as implausible (`!`) with a clear reason.
+    if (
+      !parsed ||
+      hasImpossibleCalendarDate(heard) ||
+      hasImpossibleCalendarDate(patch.proposedValue)
+    ) {
+      return patch;
+    }
     return { ...patch, hedged: true };
   }
 

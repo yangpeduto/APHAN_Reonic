@@ -6,6 +6,7 @@ import {
   EXAMPLE_PHOTO_GUIDE_QUERY,
   applyManualChecklistEntry,
   getInitialManualDraft,
+  getManualDraftPlausibilityReason,
   isPhotoOnlyChecklistItem,
   isSignatureChecklistItem,
   shouldShowExamplePhoto,
@@ -164,6 +165,9 @@ export function DetailItemManualAndExample({
   }
 
   const canSave = draft.trim().length > 0;
+  const manualPlausibilityReason = isEditing
+    ? getManualDraftPlausibilityReason(item, draft, { isPhotoOnly })
+    : null;
   const photoOnlyDeferred = isPhotoOnly && item.humanEdited && item.status === 'needs_human';
 
   return (
@@ -207,6 +211,11 @@ export function DetailItemManualAndExample({
                 autoComplete="off"
               />
             </DictationField>
+            {manualPlausibilityReason ? (
+              <p className="ap-detail-manual-plausibility" role="status">
+                {manualPlausibilityReason}
+              </p>
+            ) : null}
             <div className="ap-detail-manual-actions">
               <button type="button" className="ap-detail-manual-cancel" onClick={closeEditor}>
                 Abbrechen

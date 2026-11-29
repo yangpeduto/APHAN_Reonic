@@ -1,4 +1,5 @@
 import type { Status } from '../../domain.ts';
+import { checkAnswerPlausibility } from './answerPlausibility.ts';
 import type { BrainstormChecklistItem, BrainstormRisk } from './brainstormingData.ts';
 import {
   expandTradeAbbreviations,
@@ -14,11 +15,18 @@ import { containsSpokenRetraction } from './spokenCorrection.ts';
  *    point is not `filled` until the consultant taps OK.
  * 3. Points where a wrong value is expensive ALWAYS wait for OK, even after a clear answer.
  * 4. Replacing an answer that is already recorded waits for OK as before (`vorher …`).
+ * 5. Implausible answers ("250.000 kWh", "31.02.1985", "Banane") wait as an inquiry proposal (`!`,
+ *    "… · nachfragen") with a one-line reason, while the card still moves on.
  *
  * The same rule runs for the in-speech instant match, the server's early deterministic answer and
  * the LLM result, because all three are applied through `decideSpokenAnswerHold` in the client.
  */
-export type SpokenAnswerHoldReason = 'replace' | 'hedged' | 'sensitive';
+export type SpokenAnswerHoldReason = 'replace' | 'hedged' | 'sensitive' | 'implausible';
+
+export type SpokenAnswerHoldDecision = {
+  reason: SpokenAnswerHoldReason;
+  plausibilityReason?: string;
+};
 
 /**
  * Points that always need the consultant's OK after a spoken answer. Edit here only.
@@ -167,6 +175,8 @@ export function isHedgedSpokenAnswer(answerText: string): boolean {
 export type SpokenAnswerHoldItem = {
   id: string;
   label?: string;
+  itemType?: 'Radio' | 'Checkbox' | 'Freetext' | 'Image' | 'Signature';
+  options?: readonly string[];
   status: Status;
   value: string[];
   shortValue: string;
@@ -201,17 +211,31 @@ function repeatsCurrentAnswer(item: SpokenAnswerHoldItem, patch: SpokenAnswerHol
 }
 
 /**
- * Decides whether a spoken `filled` answer ticks off immediately (`null`) or waits for OK, and why.
- * Non-`filled` results (conflict, needs_human, photo still required) and human edits are never
- * held here; they follow their own, already cautious path.
+ * Decides whether a spoken answer ticks off immediately (`null`) or waits for confirmation,
+ * returning both the hold reason and (for `'implausible'`) the single-line German explanation.
  */
-export function decideSpokenAnswerHold(
+export function getSpokenAnswerHoldDecision(
   beforeItem: SpokenAnswerHoldItem,
   patch: SpokenAnswerHoldPatch,
-  context?: { askAgainItemId?: string | null; segmentText?: string },
-): SpokenAnswerHoldReason | null {
+  context?: { askAgainItemId?: string | null; segmentText?: string; now?: Date },
+): SpokenAnswerHoldDecision | null {
   if (beforeItem.humanEdited) return null;
-  if (patch.nextStatus !== 'filled' || patch.protectedHumanEdit || patch.photoStillRequired) {
+  if (patch.protectedHumanEdit || patch.photoStillRequired) return null;
+
+  // Implausible spoken answers ("250.000 kWh", "200 A", "31.02.1985") become a `!` proposal even
+  // if the server already marked `needs_human`. Partial spoken dates (`patch.hedged`) stay `hedged`.
+  if (!patch.hedged && (patch.nextStatus === 'filled' || patch.nextStatus === 'needs_human')) {
+    const check = checkAnswerPlausibility(
+      beforeItem,
+      patch.proposedValue,
+      context?.now ? { now: context.now } : undefined,
+    );
+    if (!check.ok) {
+      return { reason: 'implausible', plausibilityReason: check.reason };
+    }
+  }
+
+  if (patch.nextStatus !== 'filled') {
     return null;
   }
   if (repeatsCurrentAnswer(beforeItem, patch)) return null;
@@ -227,13 +251,26 @@ export function decideSpokenAnswerHold(
     isHedgedSpokenAnswer(answerText) ||
     containsSpokenRetraction(context?.segmentText ?? answerText)
   ) {
-    return 'hedged';
+    return { reason: 'hedged' };
   }
-  if (requiresSpokenConfirmation(beforeItem)) return 'sensitive';
+  if (requiresSpokenConfirmation(beforeItem)) return { reason: 'sensitive' };
 
   return shouldHoldSpokenPatchForConfirmation(beforeItem, patch, context?.askAgainItemId)
-    ? 'replace'
+    ? { reason: 'replace' }
     : null;
+}
+
+/**
+ * Decides whether a spoken `filled` answer ticks off immediately (`null`) or waits for OK, and why.
+ * Non-`filled` plausible results (conflict, needs_human, photo still required) and human edits are
+ * never held here; they follow their own, already cautious path.
+ */
+export function decideSpokenAnswerHold(
+  beforeItem: SpokenAnswerHoldItem,
+  patch: SpokenAnswerHoldPatch,
+  context?: { askAgainItemId?: string | null; segmentText?: string; now?: Date },
+): SpokenAnswerHoldReason | null {
+  return getSpokenAnswerHoldDecision(beforeItem, patch, context)?.reason ?? null;
 }
 
 /** Only a replacement of an existing answer takes over the question card; the others queue. */
@@ -246,6 +283,7 @@ export const AWAITING_CONFIRMATION_LABEL = 'Vorschlag · OK offen';
 
 /** Eyebrow in the detail card above the waiting answer. */
 export function holdReasonNoticeLabel(reason: SpokenAnswerHoldReason | undefined): string {
+  if (reason === 'implausible') return 'Unplausibel · noch mal nachfragen';
   if (reason === 'hedged') return 'Vorschlag · Antwort war unsicher';
   if (reason === 'sensitive') return 'Vorschlag · bitte bestätigen';
   return 'Neue Antwort aus dem Gespräch';
@@ -364,6 +402,10 @@ const SHORT_FEEDBACK_LABELS: [RegExp, string][] = [
   [/energiemanagement|energy\s+management/i, 'Energiemanagement'],
   [/vergleichsangebot|competing\s+offer/i, 'Vergleichsangebot'],
   [/solarthermie|solar\s+thermal/i, 'Solarthermie'],
+  [/stromverbrauch|jahresverbrauch|electricity\s+consumption/i, 'Stromverbrauch'],
+  [/wohnfläche|living\s+area/i, 'Wohnfläche'],
+  [/baujahr|jahr.*gebaut|year\s+of\s+construction/i, 'Baujahr'],
+  [/batteriespeicher|battery/i, 'Batteriespeicher'],
   [/anlagengröße|system\s+size/i, 'Anlagengröße'],
   [/dachneigung|roof\s+pitch/i, 'Dachneigung'],
   [/14a/i, '§ 14a'],

@@ -23,9 +23,15 @@ export function PendingAnswerNotice({
       ? 'Gespräch'
       : 'Berater';
   return (
-    <div className="ap-pending-notice" role="status">
+    <div
+      className={`ap-pending-notice ${proposal.holdReason === 'implausible' ? 'is-implausible' : ''}`}
+      role="status"
+    >
       <span className="ap-pending-notice-label">{holdReasonNoticeLabel(proposal.holdReason)}</span>
       <strong className="ap-pending-notice-value">{proposal.answer}</strong>
+      {proposal.plausibilityReason ? (
+        <span className="ap-pending-notice-reason">{proposal.plausibilityReason}</span>
+      ) : null}
       <span className="ap-pending-notice-source">
         {speaker} · {proposal.timestamp} · „{proposal.quote}“
       </span>

@@ -26,6 +26,16 @@
   overflow-wrap: anywhere;
 }
 
+.ap-pending-notice-reason {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ap-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ap-pending-notice-source {
   font-size: 12.5px;
   line-height: 1.4;

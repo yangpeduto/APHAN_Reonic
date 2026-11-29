@@ -33,6 +33,8 @@ export type VisitHandoverInput = {
    * The proposal is not in `items` yet, so such a point keeps its own (open) status here.
    */
   awaitingConfirmationItemIds?: readonly string[];
+  /** Optional full proposal list so implausible proposals carry `<answer> · nachfragen`. */
+  pendingAnswers?: readonly { itemId: string; answer: string; holdReason?: string }[];
 };
 
 export type HandoverPhotoEvidence = {
@@ -210,6 +212,8 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
 
   let photoEvidenceCount = 0;
   const awaitingIds = new Set(input.awaitingConfirmationItemIds ?? []);
+  const pendingByItemId = new Map((input.pendingAnswers ?? []).map((p) => [p.itemId, p]));
+  for (const p of pendingByItemId.values()) awaitingIds.add(p.itemId);
 
   const items: HandoverChecklistItem[] = input.items.map((item) => {
     const evidence: HandoverEvidence[] = [];
@@ -246,13 +250,18 @@ export function buildVisitHandover(input: VisitHandoverInput): VisitHandoverDocu
       !item.humanEdited &&
       !isSignatureField(item)
     ) {
+      const pending = pendingByItemId.get(item.id);
+      const pendingSubtitle =
+        pending?.holdReason === 'implausible'
+          ? `${stripBinaryAndBlobStrings(pending.answer)} · nachfragen`
+          : 'Vorschlag · OK offen';
       return {
         id: item.id,
         label: stripBinaryAndBlobStrings(item.label),
         zoneId: item.zoneId,
         status: item.status,
         value: item.status === 'missing' ? [] : item.value.map(stripBinaryAndBlobStrings),
-        shortValue: 'Vorschlag · OK offen',
+        shortValue: pendingSubtitle,
         humanEdited: false,
         note: 'Antwort aus dem Gespräch wartet auf Bestätigung durch den Berater und zählt noch nicht als belegt.',
         evidence,

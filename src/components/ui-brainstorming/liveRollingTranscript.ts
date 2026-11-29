@@ -1,4 +1,5 @@
 import type { Status } from '../../domain.ts';
+import { hasImpossibleCalendarDate } from './answerPlausibility.ts';
 import { isPhotoOnlyItem } from './nextQuestion.ts';
 import { answerAfterQuestionShowsSpeakerChange } from './voiceSpeakerSplit.ts';
 import {
@@ -966,16 +967,30 @@ function matchQuestionDomain(
     return null;
   }
 
-  // 0. Datum (Geburtsdatum): only a complete date, always as "16.06.2006".
+  // 0. Datum (Geburtsdatum): complete dates normalise to "16.06.2006"; impossible full dates
+  //    ("31.02.1985") pass through verbatim so `decideSpokenAnswerHold` flags them as implausible.
   if (isDateQuestionItem({ id: item.id, label: `${item.label} ${item.questionText ?? ''}` })) {
     const parsed = parseSpokenGermanDate(declarativeText);
-    if (parsed?.kind !== 'date') return null;
-    return {
-      proposedValue: parsed.value,
-      shortValue: parsed.value,
-      quotePattern: SPOKEN_DATE_QUOTE_PATTERN,
-      settleBeforeTick: true,
-    };
+    if (parsed?.kind === 'date') {
+      return {
+        proposedValue: parsed.value,
+        shortValue: parsed.value,
+        quotePattern: SPOKEN_DATE_QUOTE_PATTERN,
+        settleBeforeTick: true,
+      };
+    }
+    if (hasImpossibleCalendarDate(declarativeText)) {
+      const badDate =
+        declarativeText.match(/\b\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{4}\b/)?.[0] ??
+        declarativeText.slice(0, 32).trim();
+      return {
+        proposedValue: badDate,
+        shortValue: badDate,
+        quotePattern: SPOKEN_DATE_QUOTE_PATTERN,
+        settleBeforeTick: true,
+      };
+    }
+    return null;
   }
 
   // 1. Warmwasser (Warmwasserspeicher vs. Durchlauferhitzer / Frischwasserstation / Kombitherme / Untertischgerät)
@@ -1102,15 +1117,32 @@ function matchQuestionDomain(
     };
   }
 
+  // 3b. Baujahr des Gebäudes (`conv_building_year`)
+  if (
+    /conv_building_year|year\s+of\s+construction|in\s+welchem\s+jahr\s+wurde\s+das\s+haus\s+gebaut/i.test(
+      key,
+    )
+  ) {
+    const yr = declarativeText.match(/\b(\d{4})\b/);
+    if (yr) {
+      return {
+        proposedValue: yr[1]!,
+        shortValue: yr[1]!,
+        quotePattern: new RegExp(`\\b${yr[1]}\\b`),
+      };
+    }
+    return null;
+  }
+
   // 4. Dachneigung (`roof pitch`)
   if (/roof\s+pitch|dachneigung|wie\s+steil/i.test(key)) {
-    const degMatch = declarativeText.match(/\b(\d{1,2}(?:[.,]\d)?)\s*(?:grad|°)\b/i);
+    const degMatch = declarativeText.match(/(-?\d{1,3}(?:[.,]\d)?)\s*(?:grad|°)\b/i);
     if (degMatch) {
       const val = `${degMatch[1]!.replace('.', ',')}°`;
       return {
         proposedValue: `${val} Dachneigung`,
         shortValue: val,
-        quotePattern: /\b\d{1,2}(?:[.,]\d)?\s*(?:grad|°)\b/i,
+        quotePattern: /-?\d{1,3}(?:[.,]\d)?\s*(?:grad|°)\b/i,
       };
     }
     if (/\bflachdach\b/i.test(lower)) {
@@ -1253,23 +1285,23 @@ function matchQuestionDomain(
 
   // 7. Hauptsicherung / SLS-Nennstrom in Ampere (`main_fuse_rating`)
   if (/main_fuse|hauptsicherung|sls-nennstrom|wie\s+viel\s+ampere/i.test(key)) {
-    const ampDigit = declarativeText.match(/\b(25|32|35|40|50|63|80|100)\s*(?:a\b|ampere\b)/i);
+    const ampDigit = declarativeText.match(/\b(\d{1,4})\s*(?:a\b|ampere\b)/i);
     let amps: number | null = ampDigit ? Number(ampDigit[1]) : null;
     if (amps === null) {
       for (const [word, num] of Object.entries(GERMAN_NUMBER_WORDS)) {
-        if (num >= 25 && new RegExp(`\\b${word}\\s*ampere\\b`, 'i').test(lower)) {
+        if (new RegExp(`\\b${word}\\s*ampere\\b`, 'i').test(lower)) {
           amps = num;
           break;
         }
       }
     }
     if (amps !== null) {
-      const is35 = amps <= 35;
+      const is35 = amps === 25 || amps === 32 || amps === 35;
       return {
         proposedValue: is35 ? `${amps} A (Engpass prüfen)` : `${amps} A`,
         shortValue: `${amps} A`,
         quotePattern:
-          /\b(?:\d{2,3}\s*(?:a\b|ampere\b)|(?:fünfunddreißig|vierzig|fünfzig|dreiundsechzig)\s*ampere)\b/i,
+          /\b(?:\d{1,4}\s*(?:a\b|ampere\b)|(?:fünfundzwanzig|zweiunddreißig|fünfunddreißig|vierzig|fünfzig|dreiundsechzig)\s*ampere)\b/i,
         requiresHumanReview: is35,
         hazard: is35 ? 'main_fuse_35a' : 'none',
       };
@@ -1279,8 +1311,17 @@ function matchQuestionDomain(
 
   // 8. Abstand zum Nachbargebäude (`hp_distance_neighbours`)
   if (/hp_distance|abstand.*nachbar|neighbouring\s+buildings/i.test(key)) {
-    const mDigit = declarativeText.match(/\b(\d+(?:[.,]\d+)?)\s*(?:m\b|meter\w*\b)/i);
-    let meters: number | null = mDigit ? Number(mDigit[1]!.replace(',', '.')) : null;
+    const mDigit = declarativeText.match(
+      /\b(\d+(?:[.,]\d+)?)\s*(?:m\b|meter\w*\b|cm\b|zentimeter\w*\b)/i,
+    );
+    let unit = 'm';
+    let meters: number | null = null;
+    if (mDigit) {
+      const rawNum = Number(mDigit[1]!.replace(',', '.'));
+      const isCm = /cm|zentimeter/i.test(mDigit[0]);
+      unit = isCm ? 'cm' : 'm';
+      meters = isCm ? rawNum / 100 : rawNum;
+    }
     if (meters === null) {
       for (const [word, num] of Object.entries(GERMAN_NUMBER_WORDS)) {
         if (new RegExp(`\\b${word}\\s*meter\\w*\\b`, 'i').test(lower)) {
@@ -1290,13 +1331,16 @@ function matchQuestionDomain(
       }
     }
     if (meters !== null && Number.isFinite(meters)) {
-      const disp = String(meters).replace('.', ',');
-      const under3 = meters < 3;
+      const disp =
+        unit === 'cm' && mDigit
+          ? `${mDigit[1]!.replace('.', ',')} cm`
+          : `${String(meters).replace('.', ',')} m`;
+      const under3 = meters >= 0.5 && meters < 3;
       return {
-        proposedValue: `${disp} m Abstand`,
-        shortValue: `${disp} m`,
+        proposedValue: unit === 'cm' ? disp : `${disp} Abstand`,
+        shortValue: disp,
         quotePattern:
-          /\b(?:\d+(?:[.,]\d+)?|anderthalb|eineinhalb|zwei|drei|vier|fünf|sechs|sieben|acht|zehn|zwölf|fünfzehn|zwanzig)\s*(?:m\b|meter\w*\b)/i,
+          /\b(?:\d+(?:[.,]\d+)?|anderthalb|eineinhalb|zwei|drei|vier|fünf|sechs|sieben|acht|zehn|zwölf|fünfzehn|zwanzig)\s*(?:m\b|meter\w*\b|cm\b|zentimeter\w*\b)/i,
         requiresHumanReview: under3,
         hazard: under3 ? 'hp_distance_r290' : 'none',
       };
@@ -1320,18 +1364,124 @@ function matchQuestionDomain(
         quotePattern: /\b(?:11|elf)\s*(?:kw|kilowatt)\b/i,
       };
     }
+    const kwMatch = declarativeText.match(/\b(\d+(?:[.,]\d+)?)\s*(?:kw|kilowatt)\b/i);
+    if (kwMatch) {
+      const disp = `${kwMatch[1]!.replace('.', ',')} kW`;
+      return {
+        proposedValue: disp,
+        shortValue: disp,
+        quotePattern: /\b\d+(?:[.,]\d+)?\s*(?:kw|kilowatt)\b/i,
+      };
+    }
     return null;
   }
 
   // 10. Gewünschte PV-Anlagengröße in kWp (`desired system size in kwp`)
   if (/system\s+size\s+in\s+kwp|anlagengröße/i.test(key)) {
-    const kwpMatch = declarativeText.match(/\b(\d{1,2}(?:[.,]\d)?)\s*(?:kwp|kilowattpeak|kw)\b/i);
+    const kwpMatch = declarativeText.match(
+      /\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,5}(?:[.,]\d+)?)\s*(kwp|kilowattpeak|kwh|kilowattstunden?|mwh|kw|kilowatt|stunden?|std|minuten?|meter|m\b)/i,
+    );
     if (kwpMatch) {
-      const numStr = kwpMatch[1]!.replace('.', ',');
+      const rawUnit = kwpMatch[2]!;
+      const normUnit = /^kwp|kilowattpeak$/i.test(rawUnit)
+        ? 'kWp'
+        : /^kw|kilowatt$/i.test(rawUnit)
+          ? 'kW'
+          : /^kwh|kilowattstunde/i.test(rawUnit)
+            ? 'kWh'
+            : rawUnit;
+      const disp = `${kwpMatch[1]!.replace(/^(\d+)\.(\d{1,2})$/, '$1,$2')} ${normUnit}`;
       return {
-        proposedValue: `${numStr} kWp`,
-        shortValue: `${numStr} kWp`,
-        quotePattern: /\b\d{1,2}(?:[.,]\d)?\s*(?:kwp|kilowattpeak|kw)\b/i,
+        proposedValue: disp,
+        shortValue: disp,
+        quotePattern:
+          /\b(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,5}(?:[.,]\d+)?)\s*(?:kwp|kilowattpeak|kwh|kilowattstunden?|mwh|kw|kilowatt|stunden?|std|minuten?|meter|m\b)/i,
+      };
+    }
+    return null;
+  }
+
+  // 10b. Jährlicher Stromverbrauch in kWh (`conv_annual_consumption`)
+  if (
+    /conv_annual_consumption|stromverbrauch|jahresverbrauch|electricity\s+consumption/i.test(key)
+  ) {
+    const unitRe =
+      /\b(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:(tausend)\s*)?(kwh|mwh|kwp|kw|kilowattstunden?|megawattstunden?|kilowattpeak|kilowatt|stunden?|std|minuten?|meter|m\b)/i;
+    const unitMatch = declarativeText.match(unitRe);
+    if (unitMatch) {
+      const rawPhrase = unitMatch[0]!
+        .replace(/kilowattstunden?/i, 'kWh')
+        .replace(/megawattstunden?/i, 'MWh')
+        .replace(/kilowattpeak/i, 'kWp');
+      return {
+        proposedValue: rawPhrase,
+        shortValue: rawPhrase,
+        quotePattern: unitRe,
+      };
+    }
+    const wordKwhRe =
+      /\b([a-zäöüß]+(?:tausend|hundert)[a-zäöüß]*)(?:\s*(?:kwh|kilowattstunden?|kwp|mwh))?\b/i;
+    const wordMatch = declarativeText.match(wordKwhRe);
+    if (wordMatch) {
+      const phrase = wordMatch[0]!.trim();
+      return {
+        proposedValue: phrase,
+        shortValue: phrase,
+        quotePattern: wordKwhRe,
+      };
+    }
+    const bareOnlyRe =
+      /^(?:ja[,.\s]+|also[,.\s]+|wir\s+haben\s+|wir\s+verbrauchen\s+|das\s+sind\s+)?(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{2,7}(?:,\d+)?)(?:\s+tausend)?(?:\s+(?:im|pro)\s+jahr)?[.!]*$/i;
+    const bareMatch = declarativeText.trim().match(bareOnlyRe);
+    if (bareMatch) {
+      const rawNum = bareMatch[1]!.trim();
+      const hasThousand = /\btausend\b/i.test(bareMatch[0]!);
+      const val = hasThousand ? `${rawNum} Tausend` : rawNum;
+      return {
+        proposedValue: val,
+        shortValue: val,
+        quotePattern: new RegExp(rawNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+      };
+    }
+    return null;
+  }
+
+  // 10c. Beheizte Wohnfläche in m² (`conv_living_area`)
+  if (/conv_living_area|wohnfläche|living\s+area/i.test(key)) {
+    const sqmRe = /\b(\d{1,5}(?:[.,]\d+)?)\s*(?:m²|m2|qm|quadratmeter\w*)\b/i;
+    const sqmMatch = declarativeText.match(sqmRe);
+    if (sqmMatch) {
+      const disp = `${sqmMatch[1]!.replace('.', ',')} m²`;
+      return {
+        proposedValue: disp,
+        shortValue: disp,
+        quotePattern: sqmRe,
+      };
+    }
+    return null;
+  }
+
+  // 10d. Engster Durchgang zum Aufstellraum (`4de79312-09c1-4786-af04-56ff91d32a12`)
+  if (/4de79312|engste[rn]?\s+durchgang|narrowest\s+and\s+lowest\s+passage/i.test(key)) {
+    const pairRe =
+      /\b\d+(?:[.,]\d+)?\s*(?:cm|zentimeter|m|meter|mm)?\s*(?:x|×|mal|auf|und|,)\s*\d+(?:[.,]\d+)?\s*(?:cm|zentimeter|m|meter|mm)\b/i;
+    const pairMatch = declarativeText.match(pairRe);
+    if (pairMatch) {
+      const raw = pairMatch[0]!.trim();
+      return {
+        proposedValue: raw,
+        shortValue: raw,
+        quotePattern: pairRe,
+      };
+    }
+    const singleCmRe = /\b\d+(?:[.,]\d+)?\s*(?:cm|zentimeter)\b(?:\s*(?:breit|hoch))?/i;
+    const singleMatch = declarativeText.match(singleCmRe);
+    if (singleMatch) {
+      const raw = singleMatch[0]!.trim();
+      return {
+        proposedValue: raw,
+        shortValue: raw,
+        quotePattern: singleCmRe,
       };
     }
     return null;

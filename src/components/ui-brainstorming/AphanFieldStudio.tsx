@@ -89,15 +89,14 @@ import {
 import {
   buildSpokenTickUndoEntry,
   confirmSpokenAnswer,
-  decideSpokenAnswerHold,
   formatSpokenFeedbackText,
+  getSpokenAnswerHoldDecision,
   isBlockingHoldReason,
   undoSpokenTicks,
-  type SpokenAnswerHoldReason,
+  type SpokenAnswerHoldDecision,
   type SpokenTickUndoEntry,
 } from './spokenAnswerHold';
 import { shapeSpokenAnswerPatch } from './spokenAnswerShape.ts';
-import { isDateQuestionItem } from './spokenDate.ts';
 import { isSpokenRetractionOnly } from './spokenCorrection.ts';
 import { markVoiceTiming } from './voiceTiming.ts';
 import { DetailItemManualAndExample, ExamplePhotoStage } from './DetailItemManualAndExample';
@@ -259,7 +258,8 @@ export function AphanFieldStudio({
     evidenceId: string;
     text: string;
     timestamp: string;
-    kind?: 'ticked' | 'proposal';
+    kind?: 'ticked' | 'proposal' | 'implausible';
+    reason?: string;
     /** Number of points ticked by the same statement ("✓ 2 Antworten erkannt"). */
     count?: number;
     undo?: SpokenTickUndoEntry[];
@@ -428,7 +428,8 @@ export function AphanFieldStudio({
 
   useEffect(() => {
     if (!instantTickFeedback) return;
-    const t = window.setTimeout(() => setInstantTickFeedback(null), 3500);
+    const delayMs = instantTickFeedback.kind === 'implausible' ? 12_000 : 3500;
+    const t = window.setTimeout(() => setInstantTickFeedback(null), delayMs);
     return () => window.clearTimeout(t);
   }, [instantTickFeedback]);
 
@@ -518,7 +519,7 @@ export function AphanFieldStudio({
     if (target.status !== 'missing' && !isReAsked && target.value.length > 0) return false;
     const recentlyUndone = undoneVoiceTicksRef.current.get(target.id);
     if (recentlyUndone && Date.now() - recentlyUndone.atMs < 20_000) return false;
-    const holdReason = decideSpokenAnswerHold(target, match, {
+    const holdDecision = getSpokenAnswerHoldDecision(target, match, {
       askAgainItemId: askAgainItemIdRef.current,
       segmentText: match.answerText ?? match.verbatimQuote,
     });
@@ -544,8 +545,8 @@ export function AphanFieldStudio({
     const proposed = expandTradeAbbreviations(match.proposedValue);
     const short = expandTradeAbbreviations(match.shortValue || match.proposedValue);
 
-    if (holdReason) {
-      // A guess or a risky point: only a proposal. The card moves on, the point waits for OK.
+    if (holdDecision) {
+      // A guess, risky point or implausible answer: only a proposal. Card moves on, waits for OK.
       queueSpokenProposals(targetVisitId, [
         {
           visitId: targetVisitId,
@@ -558,7 +559,8 @@ export function AphanFieldStudio({
           speakerLabel: match.speakerRole,
           timestamp: match.timestamp,
           evidenceId: evId,
-          holdReason,
+          holdReason: holdDecision.reason,
+          plausibilityReason: holdDecision.plausibilityReason,
         },
       ]);
       if (isReAsked) {
@@ -571,7 +573,8 @@ export function AphanFieldStudio({
         evidenceId: evId,
         text: formatSpokenFeedbackText(target.label, short),
         timestamp: match.timestamp,
-        kind: 'proposal',
+        kind: holdDecision.reason === 'implausible' ? 'implausible' : 'proposal',
+        reason: holdDecision.plausibilityReason,
       });
       return false;
     }
@@ -786,19 +789,23 @@ export function AphanFieldStudio({
     }
 
     // Answer rule (`spokenAnswerHold.ts`): a clear answer to an open point ticks off at once.
-    // A vague answer ("ich denke so 3 m"), a risky point (fuse, distances, meter cabinet, roof
-    // tiles) or the replacement of an existing answer waits for the consultant's OK instead.
+    // A vague answer, a risky point, an implausible value or the replacement of an existing answer
+    // waits for the consultant's OK instead.
     const itemsBeforeTurn = new Map(itemsRef.current.map((i) => [i.id, i]));
-    const holdReasons = new Map<string, SpokenAnswerHoldReason>();
+    const holdDecisions = new Map<string, SpokenAnswerHoldDecision>();
     for (const p of turn.patches) {
       const target = itemsBeforeTurn.get(p.itemId);
-      // A provisional tick verified by this turn keeps its earlier decision.
-      if (!target || silentCorrectionIds.has(p.itemId)) continue;
-      let reason = decideSpokenAnswerHold(target, p, {
+      if (!target) continue;
+      let decision = getSpokenAnswerHoldDecision(target, p, {
         askAgainItemId: askAgainItemIdRef.current,
         segmentText: seg.text,
       });
-      if (!reason && isVerification && p.nextStatus === 'filled' && !target.humanEdited) {
+      // A provisional plausible tick verified by this turn keeps its earlier decision, unless the
+      // LLM verification corrected the value into something implausible.
+      if (silentCorrectionIds.has(p.itemId) && decision?.reason !== 'implausible') {
+        decision = null;
+      }
+      if (!decision && isVerification && p.nextStatus === 'filled' && !target.humanEdited) {
         // The verification of a statement already kept as a proposal never ticks it silently.
         const waiting = pendingAnswersRef.current.find(
           (x) =>
@@ -806,11 +813,16 @@ export function AphanFieldStudio({
             x.itemId === p.itemId &&
             x.evidenceId === `ev-${seg.id}-${p.itemId}`,
         );
-        if (waiting) reason = waiting.holdReason ?? 'replace';
+        if (waiting) {
+          decision = {
+            reason: waiting.holdReason ?? 'replace',
+            plausibilityReason: waiting.plausibilityReason,
+          };
+        }
       }
-      if (reason) holdReasons.set(p.itemId, reason);
+      if (decision) holdDecisions.set(p.itemId, decision);
     }
-    const proposalPatches = turn.patches.filter((p) => holdReasons.has(p.itemId));
+    const proposalPatches = turn.patches.filter((p) => holdDecisions.has(p.itemId));
     const proposalItemIds = new Set(proposalPatches.map((p) => p.itemId));
     const autoTickedItemIds = new Set(
       turn.patches
@@ -894,6 +906,7 @@ export function AphanFieldStudio({
       setRisks((prev) => {
         let next = prev.filter((r) => !resolvedCleanItemIds.has(r.relatedItemId));
         for (const r of turn.risks) {
+          if (holdDecisions.get(r.relatedItemId)?.reason === 'implausible') continue;
           const idx = next.findIndex(
             (existing) => existing.id === r.id || existing.relatedItemId === r.relatedItemId,
           );
@@ -1047,9 +1060,12 @@ export function AphanFieldStudio({
           };
         }
       } else if (!isVerification && proposalPatches.length > 0) {
-        const firstHeld = proposalPatches.find((p) => holdReasons.get(p.itemId) !== 'replace');
+        const firstHeld = proposalPatches.find(
+          (p) => holdDecisions.get(p.itemId)?.reason !== 'replace',
+        );
         const heldItem = firstHeld ? currentById.get(firstHeld.itemId) : undefined;
         if (firstHeld && heldItem) {
+          const heldDecision = holdDecisions.get(firstHeld.itemId);
           setInstantTickFeedback({
             visitId: targetVisitId,
             itemId: firstHeld.itemId,
@@ -1059,7 +1075,8 @@ export function AphanFieldStudio({
               expandTradeAbbreviations(firstHeld.shortValue || firstHeld.proposedValue),
             ),
             timestamp: seg.timestamp,
-            kind: 'proposal',
+            kind: heldDecision?.reason === 'implausible' ? 'implausible' : 'proposal',
+            reason: heldDecision?.plausibilityReason,
           });
         }
       }
@@ -1113,7 +1130,8 @@ export function AphanFieldStudio({
             speakerLabel: seg.speakerLabel,
             timestamp: seg.timestamp,
             evidenceId: `ev-${seg.id}-${p.itemId}`,
-            holdReason: holdReasons.get(p.itemId),
+            holdReason: holdDecisions.get(p.itemId)?.reason,
+            plausibilityReason: holdDecisions.get(p.itemId)?.plausibilityReason,
           }));
           if (isVerification) {
             // Verification of the same statement: refine the waiting proposal in place, so the
@@ -1152,7 +1170,8 @@ export function AphanFieldStudio({
                 speakerLabel: seg.speakerLabel,
                 timestamp: seg.timestamp,
                 evidenceId: `ev-${seg.id}-${p.itemId}`,
-                holdReason: holdReasons.get(p.itemId),
+                holdReason: holdDecisions.get(p.itemId)?.reason,
+                plausibilityReason: holdDecisions.get(p.itemId)?.plausibilityReason,
               }) satisfies PendingAnswer,
           ),
         ];
@@ -1182,12 +1201,11 @@ export function AphanFieldStudio({
   }
 
   /**
-   * The displayed question asks for a date and the transcript names a complete one, but the
-   * server's early phase found no answer (e.g. the question was not heard as asked, or the
-   * card's question was only read, not spoken): tick it right away from the verbatim transcript,
-   * the same way the in-speech matcher does in Chrome. The LLM verification may still correct it.
+   * When the server's early phase found no patch for the currently displayed question (e.g. the
+   * card's question was read silently or added on the client), run the strict domain matcher on
+   * the verbatim transcript so clear answers tick at once and implausible ones hold immediately.
    */
-  function tickDisplayedDateFromTranscript(
+  function tickDisplayedQuestionFromTranscript(
     targetVisitId: string,
     turn: LiveTurnServerResponse,
     phase: LiveTurnServerResponse['phase'],
@@ -1197,11 +1215,7 @@ export function AphanFieldStudio({
     const seg = turn.segment;
     if (isSpokenRetractionOnly(seg.text)) return;
     const target = computeInstantQuestionTarget();
-    if (
-      !target ||
-      !isDateQuestionItem({ id: target.id, label: `${target.label} ${target.questionText ?? ''}` })
-    )
-      return;
+    if (!target) return;
     if (turn.patches.some((p) => p.itemId === target.id)) return;
     const match = tryInstantMatchActiveQuestion({
       rollingWindowText: seg.text,
@@ -1210,6 +1224,7 @@ export function AphanFieldStudio({
       startSeconds: seg.startSeconds,
       activeQuestion: target,
       speakerHint: seg.speakerLabel === 'Kunde' ? 'Kunde' : undefined,
+      soloNotes: recordingConsentsRef.current[targetVisitId]?.mode === 'solo_notes',
     });
     if (!match || match.itemId !== target.id) return;
     markVoiceTiming('transcript_date_match', { itemId: target.id, value: match.proposedValue });
@@ -1249,7 +1264,7 @@ export function AphanFieldStudio({
     getRecordingMode: (targetVisitId) => recordingConsentsRef.current[targetVisitId]?.mode,
     onTurnEvaluated: (targetVisitId, turn, meta) => {
       const labels = applyEvaluatedVoiceTurn(targetVisitId, turn, meta);
-      tickDisplayedDateFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
+      tickDisplayedQuestionFromTranscript(targetVisitId, turn, meta?.phase ?? turn.phase);
       return labels;
     },
     onSpokenRetraction: (targetVisitId) => {
@@ -1326,6 +1341,7 @@ export function AphanFieldStudio({
           value: i.value,
         })),
       pending: () => pendingAnswersRef.current,
+      say: (text: string, sec?: number) => voiceCopilot.injectSimulatedUtterance(text, sec),
     };
   }, []);
 
@@ -1419,19 +1435,24 @@ export function AphanFieldStudio({
       if (listFilter === 'open') return item.status !== 'filled' || openRisk(item);
       return true;
     });
-    // Conflicts first, then fields with a Euro risk, then the rest of the open ones.
+    const implausiblePendingIds = new Set(
+      pendingAnswers
+        .filter((p) => p.visitId === activeAppointment.id && p.holdReason === 'implausible')
+        .map((p) => p.itemId),
+    );
+    // Conflicts first, then fields with a Euro risk, then implausible/human-review items, then missing.
     const rank = (item: BrainstormChecklistItem) =>
       item.status === 'conflict'
         ? 0
         : openRisk(item)
           ? 1
-          : item.status === 'needs_human'
+          : item.status === 'needs_human' || implausiblePendingIds.has(item.id)
             ? 2
             : item.status === 'missing'
               ? 3
               : 4;
     return [...filtered].sort((a, b) => rank(a) - rank(b));
-  }, [scopedItems, activeZone, listFilter, riskItemIds]);
+  }, [scopedItems, activeZone, listFilter, riskItemIds, pendingAnswers, activeAppointment.id]);
 
   const selectedItem =
     scopedItems.find((i) => i.id === selectedItemId) ??
@@ -1646,6 +1667,7 @@ export function AphanFieldStudio({
       prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
     );
     setAskAgainItemId((id) => (id === proposal.itemId ? null : id));
+    setInstantTickFeedback((prev) => (prev?.itemId === proposal.itemId ? null : prev));
   }
 
   function askAgainForPendingAnswer(proposal: PendingAnswer) {
@@ -1653,6 +1675,7 @@ export function AphanFieldStudio({
       prev.filter((x) => !(x.visitId === proposal.visitId && x.itemId === proposal.itemId)),
     );
     setAskAgainItemId(proposal.itemId);
+    setInstantTickFeedback((prev) => (prev?.itemId === proposal.itemId ? null : prev));
   }
 
   function openPendingAnswerSource(proposal: PendingAnswer) {
@@ -2408,6 +2431,7 @@ export function AphanFieldStudio({
       removePendingAnswersForItem(prev, activeAppointment.id, updated.id),
     );
     setAskAgainItemId((id) => (id === updated.id ? null : id));
+    setInstantTickFeedback((prev) => (prev?.itemId === updated.id ? null : prev));
   }
 
   async function requestCustomerViaServer(item: BrainstormChecklistItem) {
@@ -3034,18 +3058,20 @@ export function AphanFieldStudio({
                       {instantTickFeedback &&
                       instantTickFeedback.visitId === activeAppointment.id ? (
                         <div
-                          className={`ap-instant-match-row ${instantTickFeedback.kind === 'proposal' ? 'is-proposal' : ''}`}
+                          className={`ap-instant-match-row ${instantTickFeedback.kind === 'proposal' || instantTickFeedback.kind === 'implausible' ? 'is-proposal' : ''} ${instantTickFeedback.kind === 'implausible' ? 'is-implausible' : ''}`}
                           role="status"
                         >
                           <button
                             type="button"
                             className="ap-instant-match-pill"
                             aria-label={
-                              instantTickFeedback.kind === 'proposal'
-                                ? `Vorschlag, wartet auf OK: ${instantTickFeedback.text}. Details öffnen`
-                                : (instantTickFeedback.count ?? 1) > 1
-                                  ? `${instantTickFeedback.count} Antworten erkannt. Details öffnen`
-                                  : `Beantwortet: ${instantTickFeedback.text}. Beleg bei ${instantTickFeedback.timestamp} öffnen`
+                              instantTickFeedback.kind === 'implausible'
+                                ? `Unplausibel, noch mal nachfragen: ${instantTickFeedback.reason ?? instantTickFeedback.text}. Details öffnen`
+                                : instantTickFeedback.kind === 'proposal'
+                                  ? `Vorschlag, wartet auf OK: ${instantTickFeedback.text}. Details öffnen`
+                                  : (instantTickFeedback.count ?? 1) > 1
+                                    ? `${instantTickFeedback.count} Antworten erkannt. Details öffnen`
+                                    : `Beantwortet: ${instantTickFeedback.text}. Beleg bei ${instantTickFeedback.timestamp} öffnen`
                             }
                             onClick={(e) => {
                               e.stopPropagation();
@@ -3056,18 +3082,25 @@ export function AphanFieldStudio({
                             }}
                             onKeyDown={(e) => e.stopPropagation()}
                           >
-                            {instantTickFeedback.kind === 'proposal' ? null : (
+                            {instantTickFeedback.kind === 'implausible' ? (
+                              <span className="ap-bang" aria-hidden="true">
+                                !
+                              </span>
+                            ) : instantTickFeedback.kind === 'proposal' ? null : (
                               <Check size={13} strokeWidth={2.6} aria-hidden="true" />
                             )}
                             <span>
-                              {instantTickFeedback.kind === 'proposal'
-                                ? `Vorschlag · ${instantTickFeedback.text}`
-                                : (instantTickFeedback.count ?? 1) > 1
-                                  ? `${instantTickFeedback.count} Antworten erkannt`
-                                  : instantTickFeedback.text}
+                              {instantTickFeedback.kind === 'implausible'
+                                ? (instantTickFeedback.reason ??
+                                  `${instantTickFeedback.text} · nachfragen`)
+                                : instantTickFeedback.kind === 'proposal'
+                                  ? `Vorschlag · ${instantTickFeedback.text}`
+                                  : (instantTickFeedback.count ?? 1) > 1
+                                    ? `${instantTickFeedback.count} Antworten erkannt`
+                                    : instantTickFeedback.text}
                             </span>
                           </button>
-                          {instantTickFeedback.kind !== 'proposal' &&
+                          {instantTickFeedback.kind === 'ticked' &&
                           instantTickFeedback.undo?.length ? (
                             <button
                               type="button"
@@ -3205,6 +3238,8 @@ export function AphanFieldStudio({
                       const isCurrent = selectedItem?.id === item.id && !activeCaptureId;
 
                       const pendingAnswer = visitPendingAnswers.find((x) => x.itemId === item.id);
+                      const implausiblePending =
+                        pendingAnswer?.holdReason === 'implausible' && item.status !== 'filled';
                       const subtitle = getChecklistRowSubtitle(item, risk, pendingAnswer);
                       const riskOpen = hasOpenRisk(item);
 
@@ -3215,19 +3250,21 @@ export function AphanFieldStudio({
                           className={`ap-row ${isCurrent ? 'active' : ''}`}
                           onClick={() => openItem(item, true)}
                         >
-                          {/* "!" only for real problems. A proven answer with an open cost risk
-                              keeps its check and gets a small euro mark. */}
+                          {/* "!" only for real problems (including implausible spoken answers).
+                              A proven answer with an open cost risk keeps its check and euro mark. */}
                           <span
                             className={`ap-check ${
                               riskOpen && item.status === 'filled'
                                 ? 'filled has-cost'
-                                : item.status !== 'filled' &&
-                                    item.pendingAudioEvidenceState === 'pending'
-                                  ? 'pending_evidence'
+                                : implausiblePending
+                                  ? 'needs_human'
                                   : item.status !== 'filled' &&
-                                      item.pendingAudioEvidenceState === 'missing_in_audio'
-                                    ? 'needs_human'
-                                    : item.status
+                                      item.pendingAudioEvidenceState === 'pending'
+                                    ? 'pending_evidence'
+                                    : item.status !== 'filled' &&
+                                        item.pendingAudioEvidenceState === 'missing_in_audio'
+                                      ? 'needs_human'
+                                      : item.status
                             }`}
                             aria-hidden="true"
                           >
@@ -3240,6 +3277,8 @@ export function AphanFieldStudio({
                                   </span>
                                 )}
                               </>
+                            ) : implausiblePending ? (
+                              <span className="ap-bang">!</span>
                             ) : item.pendingAudioEvidenceState === 'pending' ? (
                               <Check size={13} strokeWidth={2.3} />
                             ) : item.status === 'conflict' ||
@@ -3546,7 +3585,11 @@ export function AphanFieldStudio({
                       hasOpenRisk(selectedItem) &&
                       !selectedPendingAnswer
                         ? 'Belegt · Kostenrisiko offen'
-                        : getDetailStatusEyebrow(selectedItem, Boolean(selectedPendingAnswer))}
+                        : getDetailStatusEyebrow(
+                            selectedItem,
+                            Boolean(selectedPendingAnswer),
+                            selectedPendingAnswer?.holdReason,
+                          )}
                     </span>
                     {/* Only the short demo marker: technical source labels stay out of the card. */}
                     {isDemoSourceLabel(dataSourceLabel) && !isSignatureItem(selectedItem) && (
@@ -3859,6 +3902,7 @@ export function AphanFieldStudio({
         risks={scopedRisks}
         localFileNamesByUrl={localFileNamesByUrl}
         awaitingConfirmationItemIds={awaitingConfirmationIds}
+        pendingAnswers={visitPendingAnswers}
         isReconciling={isReconcilingFinish}
         canRequestFromCustomer={(item) =>
           isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id

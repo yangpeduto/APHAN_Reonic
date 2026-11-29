@@ -1051,6 +1051,21 @@
   border-style: dashed;
 }
 
+.ap-instant-match-row.is-implausible .ap-instant-match-pill {
+  border-style: solid;
+  border-color: var(--ap-ink);
+}
+
+.ap-instant-match-row.is-implausible .ap-instant-match-pill span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ap-question-card.is-recording .ap-instant-match-row.is-implausible .ap-instant-match-pill {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
 .ap-question-card.is-recording .ap-instant-match-undo {
   border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
