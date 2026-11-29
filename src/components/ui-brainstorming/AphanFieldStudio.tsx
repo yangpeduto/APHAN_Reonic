@@ -200,6 +200,9 @@ import { withConversationQuestions } from './conversationQuestions';
 import './aphanFieldStudio.css';
 import './tabletLayout.css';
 import './designDirections.css';
+import './designA.sheets.css';
+import './designA.camera.css';
+import './designA.misc.css';
 
 export type StudioThemeVariant = 'mono-dark' | 'mono-light' | 'warm-field' | 'werkstatt-studio';
 
