@@ -44,6 +44,7 @@ import {
   inferCameraGuideForItem,
   type CameraTargetSlot,
 } from './CameraViewfinderModal';
+import { inferCameraPartKind } from './cameraGuide';
 import {
   useContinuousVoiceCopilot,
   type ActiveQuestionContext,
@@ -146,6 +147,8 @@ import {
   getSignatureCopy,
 } from './visitCaseHelpers';
 import { DemoPhotoPicker, type DemoTargetPhotoSlot } from './demoPhotoPicker';
+import { DemoCameraPicker } from './demoCameraPicker';
+import { setDemoCameraFeed, type DemoCameraFeed } from './demoCameraSource';
 import {
   applyLocalPhotoCaptureToState,
   buildVideoFrameSecondsMap,
@@ -366,6 +369,7 @@ export function AphanFieldStudio({
   >({});
   const [videoAnalyzing, setVideoAnalyzing] = useState(false);
   const [demoPhotoPickerOpen, setDemoPhotoPickerOpen] = useState(false);
+  const [testCameraPickerOpen, setTestCameraPickerOpen] = useState(false);
   const [demoPhotoSlotId, setDemoPhotoSlotId] = useState<string | undefined>(undefined);
   // Videos waiting for the server, each tied to the visit it was recorded in.
   const pendingOfflineVideosRef = useRef<{ file: File; appointmentId: string }[]>([]);
@@ -1849,6 +1853,17 @@ export function AphanFieldStudio({
     setCameraOpen(true);
   }
 
+  // Testkamera: a test video or photo becomes the camera feed, the rest is the real camera path.
+  function openTestCamera(feed: DemoCameraFeed) {
+    const partOf = (slot: CameraTargetSlot) => inferCameraPartKind(slot);
+    const target =
+      cameraTargetSlots.find((s) => partOf(s) === feed.part) ??
+      (feed.part === 'roof_tile' ? cameraTargetSlots.find((s) => partOf(s) === 'roof') : undefined);
+    setTestCameraPickerOpen(false);
+    setDemoCameraFeed(feed);
+    openGuidedCamera(target?.id);
+  }
+
   // Office test: test-case photos run through the viewfinder, each frame is checked live.
   function openLiveCheckTour() {
     if (isOffline) {
@@ -2902,6 +2917,9 @@ export function AphanFieldStudio({
                 <span className="ap-demo-menu-label">Foto &amp; lokaler Qualitätscheck</span>
                 <button type="button" onClick={openDemoPhotoPicker}>
                   Demo-Foto für diesen Punkt
+                </button>
+                <button type="button" onClick={() => setTestCameraPickerOpen(true)}>
+                  Testkamera
                 </button>
                 <button type="button" onClick={() => void testOfflinePreset('dark_cellar')}>
                   Foto zu dunkel
@@ -4143,6 +4161,12 @@ export function AphanFieldStudio({
           setDemoPhotoPickerOpen(false);
           if (deviceView === 'handy') setMobileDrawerOpen(true);
         }}
+      />
+
+      <DemoCameraPicker
+        open={testCameraPickerOpen}
+        onPick={openTestCamera}
+        onClose={() => setTestCameraPickerOpen(false)}
       />
 
       <CameraViewfinderModal

@@ -12,5 +12,7 @@ data/reonic-challenge/
 *.pem
 *.zip
 *.mp4
+# Testkamera: kurze, neu kodierte Testclips (720p, ohne Ton), zusammen unter 25 MB
+!data/demo-camera/*.mp4
 *.mov
 HANDOFF.md
