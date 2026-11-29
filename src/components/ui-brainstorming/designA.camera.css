@@ -328,6 +328,25 @@
 
 /* ---------- 5. Example photo thumbnail & expanded preview ---------- */
 
+.ap-app[data-design='a']:not(#dd) .apc-no-camera {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 9px 14px;
+  border-radius: var(--dd-r-inner, 12px);
+  border: 1px solid var(--apc-glass-line);
+  background: rgba(15, 26, 51, 0.9);
+  color: rgba(255, 255, 255, 0.9);
+  font-family: var(--dd-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+}
+
 .ap-app[data-design='a']:not(#dd) .apc-example {
   top: calc(70px + env(safe-area-inset-top, 0px));
   border-radius: var(--dd-r-inner, 12px);
@@ -337,8 +356,15 @@
 }
 
 .ap-app[data-design='a']:not(#dd) .apc-example.is-open {
+  top: 50%;
+  left: 50%;
+  width: calc(100% - 32px);
+  height: auto;
+  max-height: 62%;
+  aspect-ratio: 4 / 3;
+  transform: translate(-50%, -50%);
   border-radius: var(--dd-r-card, 16px);
-  border-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.24);
   box-shadow: 0 24px 60px rgba(10, 18, 38, 0.65);
 }
 
@@ -349,6 +375,20 @@
   color: #ffffff;
   font-family: var(--dd-font);
   font-weight: 600;
+}
+
+.ap-app[data-design='a']:not(#dd) .apc-example-close {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--apc-glass-line);
+  background: var(--apc-glass);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
 }
 
 /* ---------- 6. Bottom HUD (caption, guidance chips, mode switcher, shutter) ---------- */

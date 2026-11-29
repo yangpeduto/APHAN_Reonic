@@ -76,92 +76,6 @@ type InternalCameraSlot = CameraTargetSlot & {
 type ChipState = 'ok' | 'missing' | 'open';
 type ReviewChip = { name: string; state: ChipState };
 
-function drawFallbackNameplate(canvas: HTMLCanvasElement) {
-  const w = 720;
-  const h = 960;
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, '#52555a');
-  bg.addColorStop(0.5, '#3b3e42');
-  bg.addColorStop(1, '#26282b');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const px = 110;
-  const py = 275;
-  const pw = 500;
-  const ph = 330;
-
-  const plate = ctx.createLinearGradient(px, py, px + pw, py + ph);
-  plate.addColorStop(0, '#bfc3c7');
-  plate.addColorStop(0.45, '#d8dcdf');
-  plate.addColorStop(1, '#9ca1a6');
-  ctx.fillStyle = plate;
-  ctx.beginPath();
-  ctx.roundRect(px, py, pw, ph, 10);
-  ctx.fill();
-  ctx.strokeStyle = '#686c70';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  for (const [rx, ry] of [
-    [px + 20, py + 20],
-    [px + pw - 20, py + 20],
-    [px + 20, py + ph - 20],
-    [px + pw - 20, py + ph - 20],
-  ]) {
-    ctx.fillStyle = '#6c7075';
-    ctx.beginPath();
-    ctx.arc(rx, ry, 7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.fillStyle = '#18191b';
-  ctx.font = '700 26px -apple-system, Inter, sans-serif';
-  ctx.fillText('Heizkessel', px + 42, py + 58);
-
-  ctx.font = '700 32px -apple-system, Inter, sans-serif';
-  ctx.fillText('CE', px + pw - 118, py + 62);
-
-  ctx.font = '500 19px -apple-system, Inter, sans-serif';
-  ctx.fillText('Modell: HK 24C', px + 42, py + 88);
-
-  const rows: [string, string][] = [
-    ['Serien-Nr.:', '24C-098761'],
-    ['Nennwärmeleistung:', '24,0 kW'],
-    ['Brennstoff:', 'Erdgas (H)'],
-    ['Betriebsdruck max.:', '3,0 bar'],
-    ['Baujahr:', '2022'],
-  ];
-
-  let y = py + 126;
-  for (const [label, val] of rows) {
-    ctx.strokeStyle = 'rgba(24, 25, 27, 0.24)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(px + 42, y - 22);
-    ctx.lineTo(px + pw - 42, y - 22);
-    ctx.stroke();
-
-    ctx.fillStyle = '#232528';
-    ctx.font = '500 16px -apple-system, Inter, sans-serif';
-    ctx.fillText(label, px + 42, y);
-    ctx.font = '600 16px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText(val, px + 280, y);
-    y += 34;
-  }
-
-  ctx.fillStyle = '#18191b';
-  for (let bx = px + 115; bx < px + pw - 115; bx += 5) {
-    const bw = (bx * 7) % 3 === 0 ? 3 : 1.5;
-    ctx.fillRect(bx, py + ph - 42, bw, 22);
-  }
-}
-
 const QUALITY_WORDS: Record<QualityIssueCode, string> = {
   too_dark: 'Mehr Licht',
   glare: 'Schräg halten',
@@ -297,6 +211,7 @@ export function CameraViewfinderModal({
   /** Chips seen on each point so far (union over live frames). */
   const [seenChips, setSeenChips] = useState<Record<string, string[]>>({});
   const [exampleOpen, setExampleOpen] = useState(false);
+  const [exampleBroken, setExampleBroken] = useState(false);
   const [pointsOpen, setPointsOpen] = useState(false);
   /** Part whose steps the list shows (one part at a time). */
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
@@ -485,7 +400,7 @@ export function CameraViewfinderModal({
     !tourEnded &&
     live.kind !== 'unavailable' &&
     live.kind !== 'tour-failed' &&
-    cameraState !== 'pending';
+    (cameraState === 'live' || tour);
 
   function updatePhotoReview(next: PhotoReviewState | null) {
     const prevUrl = photoReviewUrlRef.current;
@@ -709,18 +624,16 @@ export function CameraViewfinderModal({
         })
         .catch(() => {
           if (cancelled) return;
-          if (canvasRef.current) drawFallbackNameplate(canvasRef.current);
           setCameraState('none');
           showNotice('Testdatei nicht ladbar');
         });
     } else {
-      if (canvasRef.current) drawFallbackNameplate(canvasRef.current);
       const media = navigator.mediaDevices;
       if (!media?.getUserMedia) {
         setCameraState('none');
       } else {
-        // An unanswered permission prompt must not leave a black screen: show the labelled
-        // demo image meanwhile and switch to the camera as soon as it is granted.
+        // An unanswered permission prompt switches to the calm no-camera placeholder
+        // until the user grants access.
         const pendingTimer = window.setTimeout(() => {
           if (!cancelled) setCameraState((state) => (state === 'pending' ? 'none' : state));
         }, 2500);
@@ -1688,6 +1601,7 @@ export function CameraViewfinderModal({
   // A new point starts with its example closed and the point list shut.
   useEffect(() => {
     setExampleOpen(false);
+    setExampleBroken(false);
     setPointsOpen(false);
   }, [currentSlot?.chipKey]);
 
@@ -1697,7 +1611,7 @@ export function CameraViewfinderModal({
 
   // Photo: a quality word in the frame while aiming. Video: the status line says it instead.
   const warnWord =
-    probe && mode === 'photo'
+    probe && mode === 'photo' && (cameraState === 'live' || tour)
       ? qualityWord(probe.issues.filter((c) => c !== 'low_resolution'))
       : null;
   const fallbackTitle = targetLabel ?? 'Aufnahme';
@@ -1757,7 +1671,7 @@ export function CameraViewfinderModal({
     : tour || demoFeedActive
       ? 'Demo'
       : cameraState === 'none'
-        ? 'Demo-Bild'
+        ? 'Keine Kamera'
         : isOffline
           ? 'Offline'
           : liveActive
@@ -1781,7 +1695,8 @@ export function CameraViewfinderModal({
     name: c.name,
     state: currentSeen.includes(c.name) ? 'ok' : 'open',
   }));
-  const showExample = Boolean(currentSlot?.exampleUrl) && !photoReview && !confirmed;
+  const showExample =
+    Boolean(currentSlot?.exampleUrl) && !exampleBroken && !photoReview && !confirmed;
   const isPhotoPass = photoReview?.phase === 'pass';
   const isPhotoReject = photoReview?.phase === 'reject';
   const shellToneClass =
@@ -1821,7 +1736,7 @@ export function CameraViewfinderModal({
         />
         <canvas
           ref={canvasRef}
-          className={`apc-media ${cameraState === 'none' ? 'is-visible' : ''}`}
+          className={`apc-media ${tour && cameraState === 'none' ? 'is-visible' : ''}`}
         />
         {photoReview && (
           <img
@@ -2003,6 +1918,11 @@ export function CameraViewfinderModal({
                 {warnWord}
               </span>
             )}
+            {cameraState === 'none' && !tour && !demoFeedActive && !confirmed && (
+              <span className="apc-no-camera" role="status">
+                Keine Kamera aktiv · Foto unten wählen
+              </span>
+            )}
             {confirmKey > 0 && (
               <span key={confirmKey} className="apc-confirm">
                 <Check size={34} strokeWidth={2.8} />
@@ -2019,8 +1939,20 @@ export function CameraViewfinderModal({
             aria-label={exampleOpen ? 'Beispielfoto schließen' : 'Beispielfoto ansehen'}
             aria-expanded={exampleOpen}
           >
-            <img src={currentSlot.exampleUrl} alt="" draggable={false} />
-            {exampleOpen && <span className="apc-example-tag">Beispiel</span>}
+            <img
+              src={currentSlot.exampleUrl}
+              alt=""
+              draggable={false}
+              onError={() => setExampleBroken(true)}
+            />
+            {exampleOpen && (
+              <>
+                <span className="apc-example-tag">Beispiel</span>
+                <span className="apc-example-close" aria-hidden="true">
+                  <X size={15} strokeWidth={2.4} />
+                </span>
+              </>
+            )}
           </button>
         )}
 
@@ -2183,7 +2115,7 @@ export function CameraViewfinderModal({
                     void triggerShutter();
                   }
                 }}
-                disabled={cameraState === 'pending'}
+                disabled={cameraState === 'pending' || (cameraState === 'none' && !tour)}
                 aria-label={
                   mode === 'photo'
                     ? 'Foto auslösen'
