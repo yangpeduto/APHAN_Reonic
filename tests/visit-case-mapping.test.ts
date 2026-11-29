@@ -8,10 +8,12 @@ import { PV_HEATPUMP_SCHEMA } from '../src/pipeline/schema.ts';
 import type { SiteVisitPipelineResult } from '../src/pipeline/types.ts';
 import {
   BRAINSTORM_ZONES,
+  formatEurRange,
   type BrainstormChecklistItem,
   type VisitScopeTag,
 } from '../src/components/ui-brainstorming/brainstormingData.ts';
 import {
+  CONNECTED_CASE_PRESETS,
   adaptPipelineResultForUi,
   loadPipelineCaseForUi,
 } from '../src/components/ui-brainstorming/studioPipelineBridge.ts';
@@ -25,8 +27,11 @@ import {
   getEmptyStageCopy,
   isPhotoChecklistItem,
   isSignatureItem,
+  localizePhotoObservation,
   pickInitialSelectedItem,
   resolveConflictSources,
+  sanitizeUiPipelineNote,
+  sanitizeUiRiskTitle,
   shouldShowDetailNote,
 } from '../src/components/ui-brainstorming/visitCaseHelpers.ts';
 
@@ -324,4 +329,57 @@ test('detail card keeps the status line short and hides generic filler, never de
     true,
   );
   assert.equal(shouldShowDetailNote({ ...base, status: 'missing', evidenceIds: [] }), false);
+});
+
+test('UI sanitizers strip filenames and English codes, format 0-min Euro ranges, and ignore 0-EUR baseline flags', () => {
+  assert.equal(
+    sanitizeUiPipelineNote(
+      'Aufnahme (03_meter_cabinet_blurry.jpg) unscharf oder zu dunkel: Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.',
+    ),
+    'Foto unscharf. Bitte neu aufnehmen.',
+  );
+  assert.equal(
+    sanitizeUiPipelineNote(
+      'Aufnahme (03_meter_cabinet_too_dark.jpg) unscharf oder zu dunkel: Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.',
+    ),
+    'Foto zu dunkel. Bitte neu aufnehmen.',
+  );
+  assert.equal(
+    sanitizeUiRiskTitle('Fotoqualität unzureichend (03_meter_cabinet_blurry.jpg): keine Werte geraten'),
+    'Foto unscharf: Neuaufnahme nötig',
+  );
+  assert.equal(
+    localizePhotoObservation('Qualitätsprüfung fehlgeschlagen (blurry)'),
+    'Foto unscharf · bitte neu aufnehmen',
+  );
+  assert.equal(formatEurRange(0, 450), 'bis 450 €');
+  assert.equal(
+    CONNECTED_CASE_PRESETS.filter((p) => p.id.startsWith('TC-')).length,
+    9,
+  );
+
+  const zeroRisk = {
+    id: 'risk-baseline-ok',
+    title: 'Standardinstallation',
+    costMinEur: 0,
+    costMaxEur: 0,
+    normCode: 'VDE-AR-N 4100',
+    explanation: 'Kein Zusatzaufwand.',
+    severity: 'medium' as const,
+  };
+  const filledItem: BrainstormChecklistItem = {
+    id: 'meter_cabinet_replacement',
+    zoneId: 'keller',
+    scopes: ['solar'],
+    itemType: 'Radio',
+    label: 'Muss der Zählerschrank ersetzt werden?',
+    shortValue: 'Nein',
+    value: ['Nein'],
+    status: 'filled',
+    evidenceIds: ['ev-1'],
+    note: '',
+    humanEdited: false,
+  };
+  assert.equal(getChecklistRowSubtitle(filledItem, zeroRisk), 'Nein');
+  assert.equal(getAppointmentOpenCount([filledItem], ['solar'], [zeroRisk]), 0);
 });

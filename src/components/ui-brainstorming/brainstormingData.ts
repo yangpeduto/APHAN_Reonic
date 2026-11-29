@@ -361,5 +361,6 @@ export const SYNTHETIC_EVAL_PREVIEW: BrainstormEvalCase[] = [
 export function formatEurRange(min: number, max: number): string {
   const fmt = new Intl.NumberFormat('de-DE');
   if (min === max) return `${fmt.format(min)} €`;
+  if (min <= 0 && max > 0) return `bis ${fmt.format(max)} €`;
   return `${fmt.format(min)} bis ${fmt.format(max)} €`;
 }

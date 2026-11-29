@@ -135,6 +135,9 @@ import {
   isSignatureItem,
   pickInitialSelectedItem,
   resolveConflictSources,
+  sanitizeUiPipelineNote,
+  sanitizeUiRiskExplanation,
+  sanitizeUiRiskTitle,
   shouldShowDetailNote,
   buildItemDisplayLabels,
   getItemDisplayLabel,
@@ -1162,9 +1165,7 @@ export function AphanFieldStudio({
       setDataSourceLabel(
         turn.detectedChecklist?.label
           ? `Live · ${turn.detectedChecklist.label}`
-          : turn.extractionMode === 'live-gemini'
-            ? 'Live-Sprachanalyse (Gemini)'
-            : 'Live-Sprachanalyse',
+          : 'Live-Sprachanalyse',
       );
     } else if (turn.detectedChecklist?.label) {
       setDataSourceLabel(`Live · ${turn.detectedChecklist.label}`);
@@ -1395,7 +1396,10 @@ export function AphanFieldStudio({
 
   // A field a cost risk points to needs attention even when its value is filled
   // (e.g. "Meter cabinet replacement: Yes" → 2.500 – 4.500 €), until a human has decided it.
-  const riskItemIds = useMemo(() => new Set(risks.map((r) => r.relatedItemId)), [risks]);
+  const riskItemIds = useMemo(
+    () => new Set(risks.filter((r) => r.costMaxEur > 0).map((r) => r.relatedItemId)),
+    [risks],
+  );
   const hasOpenRisk = (item: BrainstormChecklistItem) =>
     riskItemIds.has(item.id) && !item.humanEdited;
   const needsAttention = (item: BrainstormChecklistItem) =>
@@ -1904,8 +1908,12 @@ export function AphanFieldStudio({
    */
   async function loadTestVisit(caseId: string) {
     if (pipelineBusy) return;
+    const presetLabel =
+      CONNECTED_CASE_PRESETS.find((p) => p.id === caseId)?.shortLabel ??
+      caseId.match(/^(TC-\d+)/i)?.[1]?.toUpperCase() ??
+      'Testbesuch';
     setPipelineBusy(true);
-    notify(`Testbesuch ${caseId} wird ausgewertet …`);
+    notify(`${presetLabel} wird ausgewertet …`);
     try {
       const mapped = await loadPipelineCaseForUi({ testCaseId: caseId });
 
@@ -1954,7 +1962,7 @@ export function AphanFieldStudio({
       const count = (s: BrainstormChecklistItem['status']) =>
         mapped.items.filter((i) => i.status === s).length;
       notify(
-        `${caseId}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken (${mapped.sourceLabel})`,
+        `${presetLabel}: ${count('filled')} belegt, ${count('conflict')} Widerspruch, ${mapped.risks.length} Risiken`,
       );
     } catch (e) {
       notify(`Testbesuch nicht geladen: ${(e as Error).message}`);
@@ -1992,7 +2000,7 @@ export function AphanFieldStudio({
         try {
           await voiceCopilot.injectSimulatedUtterance(step.text, step.sec);
         } catch {
-          notify('API-Server nicht erreichbar (`npm run server` starten für Live-Auswertung)');
+          notify('Server nicht erreichbar · Live-Auswertung nicht möglich');
           break;
         }
         if (i < sampleTurns.length - 1) {
@@ -2215,7 +2223,7 @@ export function AphanFieldStudio({
         );
       }
       setPipelineBusy(true);
-      notify(`Video „${videos[0].name}“ wird zerlegt (scharfe Frames + Gradium STT) …`);
+      notify('Video wird ausgewertet (Standbilder & Sprache) …');
       const videoAppointmentId = activeAppointmentIdRef.current;
       try {
         const ingested = await ingestVideoViaServer(videos[0], { language: 'de' });
@@ -2244,11 +2252,11 @@ export function AphanFieldStudio({
         setIngestedVideoUrls(frameUrls);
         setVoiceNotes(mergedNotes);
         notify(
-          `Video zerlegt: ${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}, Checkliste wird abgeglichen`,
+          `Video ausgewertet: ${ingested.frames.length} Standbilder${ingested.transcript.length ? ` + ${ingested.transcript.length} Sprachsegmente` : ''}, Checkliste wird abgeglichen`,
         );
         // Same lane as the photo sync, so the two never overwrite each other's answer.
         void runAutoPipelineSync({
-          sourceLabel: `Video (${ingested.frames.length} scharfe Frames${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
+          sourceLabel: `Video (${ingested.frames.length} Standbilder${ingested.transcript.length ? ' + Ton' : ', ohne Sprache'})`,
         });
       } catch (e) {
         notify(`Video-Import fehlgeschlagen: ${(e as Error).message}`);
@@ -2306,7 +2314,10 @@ export function AphanFieldStudio({
       const nextChecklist = itemsRef.current.map((it) => {
         if (it.id !== linkedItemId) return it;
         const updatedEvidenceIds = [evId, ...it.evidenceIds];
-        if (it.status === 'missing') {
+        if (
+          it.status === 'missing' ||
+          (it.status === 'needs_human' && isStrictPhotoOnlySlot(it))
+        ) {
           return {
             ...it,
             status: 'filled' as const,
@@ -2315,6 +2326,7 @@ export function AphanFieldStudio({
               : 'Foto aufgenommen (lokal geprüft)',
             value: [`${it.label} fotografiert`],
             evidenceIds: updatedEvidenceIds,
+            humanEdited: false,
             note: isDemoImage
               ? 'Demo: Testbild statt Kamera. Lokaler Helligkeits- & Schärfecheck bestanden.'
               : 'Vor-Ort-Aufnahme hat lokalen Helligkeits- & Schärfecheck bestanden.',
@@ -2326,6 +2338,9 @@ export function AphanFieldStudio({
         };
       });
       setItems(nextChecklist);
+      setRisks((prev) =>
+        prev.filter((r) => !(r.id === 'risk-blurry-photo' && r.relatedItemId === linkedItemId)),
+      );
       setSelectedItemId(linkedItemId);
       setActiveEvidenceId(evId);
       setActiveCaptureId(null);
@@ -2343,7 +2358,7 @@ export function AphanFieldStudio({
 
   async function testOfflinePreset(preset: SamplePhotoPreset) {
     const file = await createSampleTestPhoto(preset);
-    await handleFiles([file]);
+    await handleFiles([file], selectedItem?.id);
   }
 
   function resolveConflict(choiceLabel: string) {
@@ -2430,8 +2445,8 @@ export function AphanFieldStudio({
       notify(
         data.deliveryMode === 'demo-outbox'
           ? // No SMS leaves the server in this mode: do not claim one was sent.
-            `Anfrage für „${getItemDisplayLabel(item)}“ angelegt (Demo ohne echte SMS, SMS_REDIRECT_TO nicht gesetzt)`
-          : `Vonage-SMS für „${getItemDisplayLabel(item)}“ ausgelöst (${data.targetMasked ?? 'Kunde'} · ${data.deliveryMode ?? 'bereit'})`,
+            `Anfrage für „${getItemDisplayLabel(item)}“ vorgemerkt (Demo ohne echte SMS)`
+          : `SMS-Anfrage für „${getItemDisplayLabel(item)}“ gesendet (${data.targetMasked ?? 'Kunde'})`,
       );
     } catch {
       notify(
@@ -2463,9 +2478,9 @@ export function AphanFieldStudio({
       const report = await runEvalViaServer();
       setLiveEval(report);
       setBackendConnected(true);
-      notify(`Eval-Lauf abgeschlossen (${report.cases.length} Testfälle · ${report.mode})`);
+      notify(`Prüflauf abgeschlossen (${report.cases.length} Testfälle)`);
     } catch {
-      notify('Backend-Server nicht aktiv (`npm run server`) · zeige lokale Vorschau');
+      notify('Server nicht erreichbar · zeige Beispielvorschau (Demo)');
     } finally {
       setEvalRunning(false);
     }
@@ -2532,6 +2547,18 @@ export function AphanFieldStudio({
     selectedItem && !isSignatureItem(selectedItem)
       ? shouldShowExamplePhoto(selectedItem, evidenceMap)
       : null;
+  const hasSelectedPhotoEvidence = Boolean(
+    selectedItem?.evidenceIds.some((id) => evidenceMap[id]?.type === 'photo'),
+  );
+  const canShootSelectedPhoto = Boolean(
+    selectedItem &&
+      !isSignatureItem(selectedItem) &&
+      isPhotoChecklistItem(selectedItem) &&
+      (selectedItem.status === 'missing' ||
+        (selectedItem.status === 'needs_human' &&
+          !selectedItem.humanEdited &&
+          (selectedExamplePhotoKey !== null || isStrictPhotoOnlySlot(selectedItem)))),
+  );
   const homeBadgeLabel = backendConnected ? 'Pipeline bereit' : 'Offline-Snapshots';
   const scopedRisks = useMemo(
     () =>
@@ -2548,6 +2575,8 @@ export function AphanFieldStudio({
     `${selectedItem?.id}:${mobileDrawerOpen}:${deviceLayout.layout}`,
   );
 
+  const justCompletedVisitRef = useRef(false);
+
   function completeCurrentVisit() {
     voiceCopilot.stopListening();
     saveCurrentAppointmentSnapshot();
@@ -2555,11 +2584,12 @@ export function AphanFieldStudio({
       prev.includes(activeAppointment.id) ? prev : [...prev, activeAppointment.id],
     );
     setMobileDrawerOpen(false);
-    setScreenView('appointments');
+    justCompletedVisitRef.current = true;
     notify(`Hausbesuch „${activeAppointment.customerName}“ abgeschlossen`);
   }
 
   function handleFinishVisitClick() {
+    justCompletedVisitRef.current = false;
     setFinishWarningOpen(true);
     const hasPendingAudio = itemsRef.current.some((i) => i.pendingAudioEvidenceState === 'pending');
     if (hasPendingAudio || voiceCopilot.queuedOfflineCount > 0) {
@@ -2782,6 +2812,7 @@ export function AphanFieldStudio({
           {screenView === 'appointments' ? (
             <AppointmentsHome
               openCountByAppointmentId={openCountByAppointmentId}
+              completedAppointmentIds={completedAppointmentIds}
               sourceBadgeLabel={homeBadgeLabel}
               selectedDayId={selectedDayId}
               onSelectDay={setSelectedDayId}
@@ -3258,6 +3289,7 @@ export function AphanFieldStudio({
         <aside
           className={`ap-right-pane ${mobileDrawerOpen ? 'open' : ''}`}
           aria-label={screenView === 'appointments' ? 'Terminvorschau' : 'Belegansicht'}
+          inert={deviceView === 'handy' && !mobileDrawerOpen ? true : undefined}
         >
           <div
             className="ap-backdrop"
@@ -3366,6 +3398,12 @@ export function AphanFieldStudio({
               <>
                 <ZoomablePhotoStage
                   customImageUrl={activeCapture.url}
+                  boxLabel={
+                    activeCapture.name.startsWith('beispiel-') ||
+                    activeCapture.name.startsWith('demo-')
+                      ? 'Demo-Testbild · Lokale Prüfung'
+                      : 'Aufnahme · Lokale Prüfung'
+                  }
                   evidenceKey={activeCapture.id}
                 />
                 <div className="ap-detail-card">
@@ -3375,20 +3413,26 @@ export function AphanFieldStudio({
                         ? 'Lokale Bildprüfung · Warnung'
                         : 'Lokale Bildprüfung · In Ordnung'}
                     </span>
-                    <button
-                      type="button"
-                      className="ap-text-btn"
-                      onClick={() => setActiveCaptureId(null)}
-                    >
-                      Zurück zum Feld
-                    </button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      {(activeCapture.name.startsWith('beispiel-') ||
+                        activeCapture.name.startsWith('demo-')) && (
+                        <span className="ap-demo-tag">Demo</span>
+                      )}
+                      <button
+                        type="button"
+                        className="ap-text-btn"
+                        onClick={() => setActiveCaptureId(null)}
+                      >
+                        Zurück
+                      </button>
+                    </div>
                   </div>
                   <h3>{activeCapture.report.summary}</h3>
                   <p className="ap-detail-desc">{activeCapture.report.guidance}</p>
                   <div className="ap-stat-strip">
                     <div>
                       <span>Helligkeit</span>
-                      <strong>{activeCapture.report.metrics.brightness} / 255</strong>
+                      <strong>{activeCapture.report.metrics.brightness}/255</strong>
                     </div>
                     <div>
                       <span>Schärfe</span>
@@ -3396,7 +3440,7 @@ export function AphanFieldStudio({
                     </div>
                     <div>
                       <span>Netzwerk</span>
-                      <strong>0 KB (lokal)</strong>
+                      <strong>0 KB</strong>
                     </div>
                   </div>
                   {activeCapture.report.status === 'warn' && (
@@ -3407,7 +3451,7 @@ export function AphanFieldStudio({
                         onClick={() => openGuidedCamera(activeCapture.targetItemId)}
                       >
                         <Camera size={15} />
-                        <span>Im Sucher neu aufnehmen</span>
+                        <span>Foto neu aufnehmen</span>
                       </button>
                     </div>
                   )}
@@ -3535,7 +3579,7 @@ export function AphanFieldStudio({
                         className={`ap-detail-desc ${selectedPendingAnswer ? 'is-superseded' : ''}`}
                       >
                         {selectedPendingAnswer ? 'Vorher: ' : ''}
-                        {selectedItem.note}
+                        {sanitizeUiPipelineNote(selectedItem.note)}
                       </p>
                     )}
 
@@ -3594,39 +3638,38 @@ export function AphanFieldStudio({
                       />
                     ))}
 
-                  {/* Missing Item Follow-Up: Photo slot -> Camera/SMS; Text/Radio slot -> Manual entry/SMS */}
-                  {(selectedItem.status === 'missing' ||
-                    (selectedItem.status === 'needs_human' &&
-                      selectedExamplePhotoKey !== null &&
-                      isPhotoChecklistItem(selectedItem))) &&
-                    !isSignatureItem(selectedItem) && (
-                      <div className="ap-action-stack">
-                        {/* Points without a photo slot are filled by hand further down
-                          (DetailItemManualAndExample). */}
-                        {isPhotoChecklistItem(selectedItem) && (
-                          <button
-                            type="button"
-                            className="ap-dark-action"
-                            onClick={() => openGuidedCamera(selectedItem.id)}
-                          >
-                            <Camera size={16} />
-                            <span>Foto aufnehmen</span>
-                          </button>
-                        )}
-                        {/* The SMS request is only offered in the finish sheet. Here the card
-                            just completes a request that is already running. */}
-                        {pendingSmsTicket?.itemId === selectedItem.id && (
-                          <button
-                            type="button"
-                            className="ap-light-action"
-                            onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
-                          >
-                            <Check size={16} />
-                            <span>Code bestätigen & Foto übernehmen</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                  {/* Missing or rejected photo slot -> Camera CTA; SMS continuation if active */}
+                  {(canShootSelectedPhoto ||
+                    (selectedItem.status === 'missing' &&
+                      !isSignatureItem(selectedItem) &&
+                      pendingSmsTicket?.itemId === selectedItem.id)) && (
+                    <div className="ap-action-stack">
+                      {canShootSelectedPhoto && (
+                        <button
+                          type="button"
+                          className="ap-dark-action"
+                          onClick={() => openGuidedCamera(selectedItem.id)}
+                        >
+                          <Camera size={16} />
+                          <span>
+                            {hasSelectedPhotoEvidence ? 'Foto neu aufnehmen' : 'Foto aufnehmen'}
+                          </span>
+                        </button>
+                      )}
+                      {/* The SMS request is only offered in the finish sheet. Here the card
+                          just completes a request that is already running. */}
+                      {pendingSmsTicket?.itemId === selectedItem.id && (
+                        <button
+                          type="button"
+                          className="ap-light-action"
+                          onClick={() => void confirmCustomer2FAAndFill(selectedItem)}
+                        >
+                          <Check size={16} />
+                          <span>Code bestätigen &amp; Foto übernehmen</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <DetailItemManualAndExample
                     item={selectedItem}
@@ -3643,19 +3686,23 @@ export function AphanFieldStudio({
                       <div className="ap-risk-top">
                         <div>
                           <span className="ap-eyebrow">
-                            {selectedItem.status === 'filled' && selectedItem.humanEdited
-                              ? 'Kalkulationsrisiko · eingeplant'
-                              : 'Kalkulationsrisiko'}
+                            {relatedRisk.costMaxEur <= 0
+                              ? 'Prüfhinweis'
+                              : selectedItem.status === 'filled' && selectedItem.humanEdited
+                                ? 'Kalkulationsrisiko · eingeplant'
+                                : 'Kalkulationsrisiko'}
                           </span>
-                          <strong>{relatedRisk.title}</strong>
+                          <strong>{sanitizeUiRiskTitle(relatedRisk.title)}</strong>
                         </div>
-                        <span className="ap-eur-pill">
-                          {formatEurRange(relatedRisk.costMinEur, relatedRisk.costMaxEur)}
-                        </span>
+                        {relatedRisk.costMaxEur > 0 && (
+                          <span className="ap-eur-pill">
+                            {formatEurRange(relatedRisk.costMinEur, relatedRisk.costMaxEur)}
+                          </span>
+                        )}
                       </div>
                       <details className="ap-risk-details">
                         <summary>Details &amp; Quelle</summary>
-                        <p>{relatedRisk.explanation}</p>
+                        <p>{sanitizeUiRiskExplanation(relatedRisk.explanation)}</p>
                         <small>
                           {relatedRisk.normCode}
                           {relatedRisk.normUrl ? (
@@ -3706,51 +3753,57 @@ export function AphanFieldStudio({
           <div className="ap-eval-modal">
             <div className="ap-eval-modal-head">
               <div>
-                <span className="ap-eyebrow">Prüfstand · Nicht im Endkundenprodukt</span>
-                <h3>KI-Evaluation (Ground Truth)</h3>
+                <span className="ap-eyebrow">
+                  {liveEval ? 'Interner Prüfstand' : 'Interner Prüfstand · Demo-Vorschau'}
+                </span>
+                <h3>KI-Prüfstand</h3>
               </div>
               <button
                 type="button"
                 className="ap-eval-close-btn"
                 onClick={() => setEvalOpen(false)}
-                aria-label="Evaluation schließen"
+                aria-label="Prüfstand schließen"
               >
                 <X size={18} />
               </button>
             </div>
 
             <div className="ap-eval-sheet">
-              <div className="ap-eval-summary">
-                <div>
-                  <span>Felder</span>
-                  <strong>
-                    {liveEval
-                      ? `${liveEval.cases.reduce((s, c) => s + c.correctFields, 0)} / ${liveEval.cases.reduce((s, c) => s + c.totalFields, 0)}`
-                      : '21 / 23'}
-                  </strong>
+              {liveEval ? (
+                <div className="ap-eval-summary">
+                  <div>
+                    <span>Felder</span>
+                    <strong>
+                      {`${liveEval.cases.reduce((s, c) => s + c.correctFields, 0)} / ${liveEval.cases.reduce((s, c) => s + c.totalFields, 0)}`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Konflikte</span>
+                    <strong>
+                      {`${liveEval.cases.reduce((s, c) => s + c.conflictsDetected, 0)} / ${liveEval.cases.reduce((s, c) => s + c.conflictsExpected, 0)}`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Geraten</span>
+                    <strong>
+                      {liveEval.cases.reduce((s, c) => s + c.hallucinatedOnMissing, 0)}
+                    </strong>
+                  </div>
                 </div>
-                <div>
-                  <span>Konflikte</span>
-                  <strong>
-                    {liveEval
-                      ? `${liveEval.cases.reduce((s, c) => s + c.conflictsDetected, 0)} / ${liveEval.cases.reduce((s, c) => s + c.conflictsExpected, 0)}`
-                      : '1 / 1'}
-                  </strong>
-                </div>
-                <div>
-                  <span>Geraten</span>
-                  <strong>
-                    {liveEval
-                      ? liveEval.cases.reduce((s, c) => s + c.hallucinatedOnMissing, 0)
-                      : '0'}
-                  </strong>
-                </div>
-              </div>
+              ) : (
+                <p className="ap-footnote" style={{ margin: '0 0 2px' }}>
+                  Demo-Beispielszenarien. Für echte Messwerte unten „Prüflauf starten“ wählen.
+                </p>
+              )}
               {liveEval
                 ? liveEval.cases.map((c) => (
                     <div key={c.caseId} className="ap-eval-row">
                       <div>
-                        <strong>{c.title}</strong>
+                        <strong>
+                          {c.title
+                            .replace(/\bneeds_human\b/gi, 'Fachprüfung')
+                            .replace(/\s*->\s*/g, ': ')}
+                        </strong>
                         <span>
                           Konflikte {c.conflictsDetected}/{c.conflictsExpected} · Fehlend geraten:{' '}
                           {c.hallucinatedOnMissing}
@@ -3767,24 +3820,24 @@ export function AphanFieldStudio({
                         <strong>{c.title}</strong>
                         <span>{c.knownLimit}</span>
                       </div>
-                      <em>{c.fieldsMatched}</em>
+                      <em>Beispiel</em>
                     </div>
                   ))}
-              <div className="ap-eval-footer">
-                <p className="ap-footnote">
-                  {liveEval
-                    ? `Echter Lauf (${liveEval.mode}) · ${new Date(liveEval.runAt).toLocaleTimeString('de-DE')}`
-                    : 'Vorschau mit Beispielwerten'}
-                </p>
-                <button
-                  type="button"
-                  className="ap-light-action ap-eval-run"
-                  disabled={evalRunning}
-                  onClick={() => void triggerLiveEval()}
-                >
-                  {evalRunning ? 'Läuft …' : 'Eval starten'}
-                </button>
-              </div>
+            </div>
+            <div className="ap-eval-footer">
+              <p className="ap-footnote">
+                {liveEval
+                  ? `Prüflauf · ${new Date(liveEval.runAt).toLocaleTimeString('de-DE')}`
+                  : 'Demo-Vorschau ohne echten Lauf'}
+              </p>
+              <button
+                type="button"
+                className="ap-light-action ap-eval-run"
+                disabled={evalRunning}
+                onClick={() => void triggerLiveEval()}
+              >
+                {evalRunning ? 'Läuft …' : 'Prüflauf starten'}
+              </button>
             </div>
           </div>
         </div>
@@ -3810,6 +3863,7 @@ export function AphanFieldStudio({
         canRequestFromCustomer={(item) =>
           isPhotoChecklistItem(item) && pendingSmsTicket?.itemId !== item.id
         }
+        requestedCustomerItemId={pendingSmsTicket?.itemId ?? null}
         onRequestFromCustomer={(item) => void requestCustomerViaServer(item)}
         onBeforeCompleteVisit={async () => {
           const reconciled = await reconcileVoiceEvidenceBeforeFinish();
@@ -3825,7 +3879,13 @@ export function AphanFieldStudio({
             ),
           };
         }}
-        onClose={() => setFinishWarningOpen(false)}
+        onClose={() => {
+          setFinishWarningOpen(false);
+          if (justCompletedVisitRef.current) {
+            justCompletedVisitRef.current = false;
+            setScreenView('appointments');
+          }
+        }}
         onSelectOpenItem={(item) => {
           setFinishWarningOpen(false);
           setActiveZone('all');

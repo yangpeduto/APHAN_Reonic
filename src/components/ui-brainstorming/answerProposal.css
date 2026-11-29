@@ -136,10 +136,10 @@
 }
 
 .ap-question-check-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
   border-radius: 50%;
   border: 1.5px solid #111113;
@@ -178,7 +178,7 @@
 }
 
 .ap-answer-skip {
-  min-height: 28px;
+  min-height: 36px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(9, 9, 11, 0.16);

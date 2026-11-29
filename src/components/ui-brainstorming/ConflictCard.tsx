@@ -37,6 +37,12 @@ function ConflictChoice({
   actionLabel,
   onChoose,
 }: ChoiceProps) {
+  const renderedDetail =
+    detail && quote
+      ? detail.trim().startsWith('„') && detail.trim().endsWith('“')
+        ? detail.trim()
+        : `„${detail.trim()}“`
+      : detail;
   return (
     <div className="ap-conflict-choice" role="group" aria-label={`${sourceLabel}: ${value}`}>
       <span className="ap-conflict-source" title={sourceTitle}>
@@ -44,7 +50,7 @@ function ConflictChoice({
         <span>{sourceLabel}</span>
       </span>
       <strong className="ap-conflict-value">{value}</strong>
-      {detail && <p className="ap-conflict-detail">{quote ? `„${detail}“` : detail}</p>}
+      {renderedDetail && <p className="ap-conflict-detail">{renderedDetail}</p>}
       <button
         type="button"
         className="ap-conflict-action"

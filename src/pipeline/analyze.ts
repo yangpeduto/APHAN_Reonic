@@ -26,6 +26,28 @@ import {
   verifyQuoteIsVerbatim,
 } from './verifier.ts';
 
+function formatQualityIssueNote(issues: readonly string[]): string {
+  const hasDark = issues.includes('too_dark');
+  const hasBlur = issues.includes('blurry');
+  if (hasDark && !hasBlur) return 'Foto zu dunkel. Bitte neu aufnehmen.';
+  if (hasBlur && !hasDark) return 'Foto unscharf. Bitte neu aufnehmen.';
+  return 'Foto unscharf oder zu dunkel. Bitte neu aufnehmen.';
+}
+
+function formatQualityIssueObservation(issues: readonly string[]): string {
+  const labels = issues.map((issue) =>
+    issue === 'too_dark'
+      ? 'zu dunkel'
+      : issue === 'blurry'
+        ? 'unscharf'
+        : issue === 'closed_cover'
+          ? 'Abdeckung geschlossen'
+          : 'verdeckt',
+  );
+  const detail = labels.length > 0 ? labels.join(' & ') : 'unscharf';
+  return `Foto ${detail} · bitte neu aufnehmen`;
+}
+
 export type LlmProviderHooks = {
   /**
    * Combined single-pass multimodal Vision hook (triage + visual facts + box_2d in one upload).
@@ -1806,7 +1828,7 @@ export async function runSiteVisitPipeline(params: {
                 photoId: bp.photoId,
                 proposedValues: [bp.fileName],
                 confidence: 0,
-                observation: `Qualitätsprüfung fehlgeschlagen (${bp.qualityIssues.join(', ') || 'unscharf'})`,
+                observation: formatQualityIssueObservation(bp.qualityIssues),
               }),
             );
             draft = {
@@ -1821,7 +1843,7 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: evIds,
-              note: `Aufnahme (${files.join(', ')}) unscharf oder zu dunkel: Qualitätsprüfung fehlgeschlagen, bitte neu aufnehmen.`,
+              note: formatQualityIssueNote(badPhotos.flatMap((b) => b.qualityIssues)),
               humanEdited: false,
             };
           } else {
@@ -1865,7 +1887,7 @@ export async function runSiteVisitPipeline(params: {
               photoId: bp.photoId,
               proposedValues: [],
               confidence: 0,
-              observation: `Foto ${bp.fileName} nicht lesbar (${bp.qualityIssues.join(', ') || 'unscharf'})`,
+              observation: formatQualityIssueObservation(bp.qualityIssues),
             }),
           );
           const guarded = enforceItemGuardrails(
@@ -1879,7 +1901,7 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: evIds,
-              note: `Qualitätswarnung bei ${failedTriagePhotos.map((b) => b.fileName).join(', ')}: manuelle Prüfung oder Neuaufnahme erforderlich.`,
+              note: formatQualityIssueNote(failedTriagePhotos.flatMap((b) => b.qualityIssues)),
               humanEdited: false,
             },
             evidenceMap,
@@ -1908,7 +1930,7 @@ export async function runSiteVisitPipeline(params: {
             photoId: bp.photoId,
             proposedValues: [],
             confidence: 0,
-            observation: `Zählerschrank-Foto ${bp.fileName} zu unscharf zum Ablesen.`,
+            observation: formatQualityIssueObservation(bp.qualityIssues),
           });
           const notSureOpt = item.options?.find((o) => /^(not sure|nicht sicher)$/i.test(o.trim()));
           const isReplacementRadio = item.type === 'Radio';
@@ -1923,7 +1945,10 @@ export async function runSiteVisitPipeline(params: {
               confidence: 0,
               evidence: [],
               evidenceIds: [evId],
-              note: `Aufnahme vom Zählerschrank (${bp.fileName}) unscharf: Wert nicht geraten.`,
+              note:
+                bp.qualityIssues.includes('too_dark') && !bp.qualityIssues.includes('blurry')
+                  ? 'Foto zu dunkel. Kein Wert geraten.'
+                  : 'Foto unscharf. Kein Wert geraten.',
               humanEdited: false,
             },
             evidenceMap,
@@ -1977,8 +2002,6 @@ export async function runSiteVisitPipeline(params: {
           const photoEvIds = photoConflict.allConflicting.map((pf) => registerPhotoEvidence(pf));
           const tEvId = tPrimary ? registerTranscriptEvidence(tPrimary) : null;
           const evIds = Array.from(new Set([...photoEvIds, ...(tEvId ? [tEvId] : [])]));
-          const fileA = params.photos.find((p) => p.id === pA.photoId)?.fileName ?? pA.photoId;
-          const fileB = params.photos.find((p) => p.id === pB.photoId)?.fileName ?? pB.photoId;
           const valA = pA.proposedValues.join(', ');
           const valB = pB.proposedValues.join(', ');
 
@@ -1997,7 +2020,7 @@ export async function runSiteVisitPipeline(params: {
             confidence: Math.min(pA.confidence, pB.confidence),
             evidence: [],
             evidenceIds: evIds,
-            note: `Widerspruch zwischen Fotos: „${fileA}“ zeigt „${valA}“, während „${fileB}“ „${valB}“ zeigt. Bitte klären.`,
+            note: `Widerspruch zwischen zwei Fotos („${valA}“ vs. „${valB}“). Bitte klären.`,
             humanEdited: false,
           };
           inconsistencies.push({

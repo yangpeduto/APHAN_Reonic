@@ -20,7 +20,7 @@ export {
 
 export function AppointmentsHome({
   openCountByAppointmentId,
-  sourceBadgeLabel,
+  completedAppointmentIds,
   selectedDayId,
   onSelectDay,
   onOpenAppointment,
@@ -28,6 +28,7 @@ export function AppointmentsHome({
 }: {
   /** Live open checklist items for appointments already loaded; replaces planned status chip. */
   openCountByAppointmentId?: Record<string, number>;
+  completedAppointmentIds?: string[];
   sourceBadgeLabel?: string;
   selectedDayId: string;
   onSelectDay: (dayId: string) => void;
@@ -36,17 +37,17 @@ export function AppointmentsHome({
 }) {
   const activeDay = WEEK_DAYS.find((day) => day.id === selectedDayId) ?? WEEK_DAYS[5];
   const activeIndex = WEEK_DAYS.indexOf(activeDay);
+  const isToday = activeDay.id === DEFAULT_DAY_ID;
 
   return (
     <>
       <div className="ap-dark-header ap-appointments-header">
         <header className="ap-topbar">
           <span className="ap-logo">APHAN</span>
-          <span className="ap-toolbar-badge">{sourceBadgeLabel ?? 'Reonic-Fälle'}</span>
         </header>
 
         <div className="ap-title-text ap-appointments-title">
-          <h1>Heutige Termine</h1>
+          <h1>{isToday ? 'Heutige Termine' : 'Termine'}</h1>
           <p>{activeDay.fullDateLabel}</p>
         </div>
 
@@ -95,8 +96,10 @@ export function AppointmentsHome({
                 const isLast = index === activeDay.appointments.length - 1;
                 const { kind, status: plannedStatus } = splitVisitReason(appt.visitReason);
                 const liveOpen = openCountByAppointmentId?.[appt.id];
-                const status =
-                  liveOpen !== undefined
+                const isCompleted = completedAppointmentIds?.includes(appt.id);
+                const status = isCompleted
+                  ? 'Abgeschlossen'
+                  : liveOpen !== undefined
                     ? liveOpen > 0
                       ? `${liveOpen} offen`
                       : 'Erledigt'

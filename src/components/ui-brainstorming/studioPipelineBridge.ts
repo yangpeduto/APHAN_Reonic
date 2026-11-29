@@ -22,6 +22,11 @@ import type {
   ZoneId,
 } from './brainstormingData.ts';
 import { UI_TO_SCHEMA_ID_ALIASES } from './checklistSyncMerge.ts';
+import {
+  sanitizeUiPipelineNote,
+  sanitizeUiRiskExplanation,
+  sanitizeUiRiskTitle,
+} from './visitCaseHelpers.ts';
 
 export type ConnectedCasePreset = {
   id: string;
@@ -38,16 +43,10 @@ export const CONNECTED_CASE_PRESETS: ConnectedCasePreset[] = [
     hasOfflineSnapshot: true,
   },
   {
-    id: 'TC-04-hot-water-conflict',
-    shortLabel: 'TC-04 Konflikt',
-    title: 'TC-04 · Warmwasser-Widerspruch (Foto vs. Gespräch)',
-    hasOfflineSnapshot: true,
-  },
-  {
-    id: 'TC-03-old-meter-cabinet',
-    shortLabel: 'TC-03 Zähler',
-    title: 'TC-03 · Alter Zählerschrank & Risiko-Radar',
-    hasOfflineSnapshot: true,
+    id: 'TC-01-happy-path',
+    shortLabel: 'TC-01 Komplett',
+    title: 'TC-01 · Vollständige Begehung',
+    hasOfflineSnapshot: false,
   },
   {
     id: 'TC-02-asbestos-roof',
@@ -56,15 +55,45 @@ export const CONNECTED_CASE_PRESETS: ConnectedCasePreset[] = [
     hasOfflineSnapshot: false,
   },
   {
+    id: 'TC-03-old-meter-cabinet',
+    shortLabel: 'TC-03 Zähler',
+    title: 'TC-03 · Alter Zählerschrank & Risiko-Radar',
+    hasOfflineSnapshot: true,
+  },
+  {
+    id: 'TC-04-hot-water-conflict',
+    shortLabel: 'TC-04 Konflikt',
+    title: 'TC-04 · Warmwasser-Widerspruch (Foto vs. Gespräch)',
+    hasOfflineSnapshot: true,
+  },
+  {
     id: 'TC-05-gaps-and-blurry',
     shortLabel: 'TC-05 Lücken',
     title: 'TC-05 · Fehlende Pflichtfotos & Unschärfe',
     hasOfflineSnapshot: false,
   },
   {
-    id: 'TC-01-happy-path',
-    shortLabel: 'TC-01 Komplett',
-    title: 'TC-01 · Vollständige Begehung',
+    id: 'TC-06-transcript-contradictions',
+    shortLabel: 'TC-06 Gespräch',
+    title: 'TC-06 · Widersprüche im Gespräch',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-07-photo-contradictions',
+    shortLabel: 'TC-07 Fotos',
+    title: 'TC-07 · Widersprüche zwischen Fotos',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-08-cross-field-and-narrow-access',
+    shortLabel: 'TC-08 Durchgang',
+    title: 'TC-08 · Solarthermie & enger Kellerzugang',
+    hasOfflineSnapshot: false,
+  },
+  {
+    id: 'TC-09-sealed-hak-dark-cellar-uncertain',
+    shortLabel: 'TC-09 Dunkel/HAK',
+    title: 'TC-09 · Dunkler Keller & verplombter HAK',
     hasOfflineSnapshot: false,
   },
 ];
@@ -326,7 +355,7 @@ export function adaptPipelineResultForUi(
         evidenceIds: Array.from(new Set([...preserved.evidenceIds, ...it.evidenceIds])),
         note:
           it.status === 'conflict'
-            ? `${preserved.note} (Hinweis aus Neu-Analyse: ${it.note})`
+            ? `${preserved.note} (Hinweis aus Neu-Analyse: ${sanitizeUiPipelineNote(it.note)})`
             : preserved.note,
       };
     }
@@ -348,7 +377,7 @@ export function adaptPipelineResultForUi(
       evidenceIds: it.evidenceIds,
       photoProposal: it.photoProposal,
       transcriptProposal: it.transcriptProposal,
-      note: it.note,
+      note: sanitizeUiPipelineNote(it.note),
       humanEdited: it.humanEdited,
       required: it.required,
     };
@@ -373,12 +402,19 @@ export function adaptPipelineResultForUi(
     };
   }
 
-  const risks: BrainstormRisk[] = studio.risks.map((r) => ({
+  const infoRiskIds = new Set(
+    (result.risks ?? [])
+      .filter((f) => f.category === 'baseline_ok' || f.costBasis === 'baseline')
+      .map((f) => f.id),
+  );
+  const risks: BrainstormRisk[] = studio.risks
+    .filter((r) => !infoRiskIds.has(r.id))
+    .map((r) => ({
     id: r.id,
     relatedItemId: r.relatedItemId,
     severity: r.severity,
-    title: r.title,
-    explanation: r.explanation,
+    title: sanitizeUiRiskTitle(r.title),
+    explanation: sanitizeUiRiskExplanation(r.explanation),
     costMinEur: r.costMinEur,
     costMaxEur: r.costMaxEur,
     normCode: r.normCode,
@@ -393,7 +429,7 @@ export function adaptPipelineResultForUi(
     risks,
     sourceLabel:
       options?.sourceLabel ??
-      (result.mode === 'live-gemini' ? 'Live · Gemini' : 'Live · Deterministisch'),
+      (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
     mode: result.mode,
     isSnapshot: Boolean(options?.isSnapshot),
   };
@@ -482,7 +518,9 @@ export async function analyzeUploadedPayloadsForUi(params: {
     testCaseId: params.testCaseId && params.testCaseId !== 'demo' ? params.testCaseId : undefined,
     localPhotoUrlsByFileName: params.localUrlsByFileName,
     currentItems: params.currentItems,
-    sourceLabel: params.sourceLabel ?? `Live-Analyse (${result.mode})`,
+    sourceLabel:
+      params.sourceLabel ??
+      (result.mode === 'live-gemini' ? 'Live-Analyse' : 'Lokale Analyse'),
     isSnapshot: false,
   });
 }

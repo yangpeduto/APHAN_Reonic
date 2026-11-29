@@ -165,8 +165,8 @@
 
 .ap-detail-manual-trigger {
   align-self: flex-start;
-  min-height: 34px;
-  padding: 4px 12px;
+  min-height: 40px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--ap-ink) 16%, transparent);
   background: transparent;

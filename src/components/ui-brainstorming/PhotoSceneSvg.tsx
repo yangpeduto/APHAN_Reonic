@@ -493,6 +493,7 @@ export function ZoomablePhotoStage({
   const realImageUnavailable = hasCustomImage && imgFailed;
   const src = usingRealImage ? customImageUrl! : generatedSrc;
   const detectionTag = getDetectionTagLabel(kind, boxLabel, usingRealImage);
+  const localizedCaption = localizePhotoObservation(boxLabel);
 
   // The image is letterboxed (object-fit: contain) inside a fixed-ratio stage. Box coordinates
   // are relative to the photo itself, so the overlay must sit exactly on the drawn photo area.
@@ -573,7 +574,7 @@ export function ZoomablePhotoStage({
                 <img
                   ref={imgRef}
                   src={src}
-                  alt={boxLabel ?? 'Belegaufnahme'}
+                  alt={localizePhotoObservation(boxLabel) ?? 'Belegaufnahme'}
                   className="ap-stage-img"
                   onError={() => {
                     if (hasCustomImage) setImgFailed(true);
@@ -661,8 +662,10 @@ export function ZoomablePhotoStage({
             <div className="ap-stage-bar">
               <span className="ap-stage-caption">
                 {usingRealImage
-                  ? (localizePhotoObservation(boxLabel) ?? 'Originalaufnahme')
-                  : `${localizePhotoObservation(boxLabel) ?? 'Beispielbeleg'} · Demo-Illustration`}
+                  ? box2d && localizedCaption === detectionTag
+                    ? 'Originalaufnahme'
+                    : (localizedCaption ?? 'Originalaufnahme')
+                  : `${localizedCaption ?? 'Beispielbeleg'} · Demo-Illustration`}
               </span>
               <div className="ap-stage-controls">
                 {box2d && (
