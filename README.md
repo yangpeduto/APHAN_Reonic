@@ -1,12 +1,14 @@
-# APHAN – Site Visit Copilot for Reonic
+# APHAN – Site Visit Copilot for Reonic (BBH 2026)
 
 **APHAN turns unsorted site-visit photos, handheld walkthrough videos, and customer conversations into a completed, evidence-grounded Reonic checklist—flagging contradictions between what the homeowner said and what the camera saw, quantifying installation risks in euros, and requesting missing photos before a second site visit is needed.**
 Built for the **Reonic track** at **Big Berlin Hack 2026**, the live extraction, deterministic verifier, and Euro Risk Radar run schema-agnostically across any Reonic checklist template while enforcing strict guardrails so the AI never guesses behind sealed covers or fabricates citations.
 
-### Try It Live — No API Keys Needed
+### Try It — No API Keys Needed
 
-- **Judge link (full live AI, opens directly):** **[aphan-reonic.onrender.com/#access=O_XTZCny4D2lYLQj](https://aphan-reonic.onrender.com/#access=O_XTZCny4D2lYLQj)** — the access code is removed from the address bar right after opening. Without the code, [`aphan-reonic.onrender.com`](https://aphan-reonic.onrender.com) shows labelled offline demo snapshots only. (Code is rotated after judging.) Works on phone and laptop; open it in Safari/Chrome, not inside a messenger's in-app browser.
-- **Judges need no keys of their own:** all partner keys (Gemini, Gradium, Tavily, Vonage, ClickHouse) live only as server-side environment variables on the host. The browser never sees them.
+> Hackathon project from **Big Berlin Hack 2026 (BBH)**, 28–29 November 2026. Judging is over.
+
+- **Public demo:** [`aphan-reonic.onrender.com`](https://aphan-reonic.onrender.com) shows labelled offline demo snapshots. The live-AI judge access used during BBH judging has been switched off. Works on phone and laptop; open it in Safari/Chrome, not inside a messenger's in-app browser.
+- **No keys in the browser:** all partner keys (Gemini, Gradium, Tavily, Vonage, ClickHouse) live only as server-side environment variables on the host. The browser never sees them.
 - **First open can take ~50 s:** the free Render instance sleeps after 15 min idle. After waking, the server pre-warms the five demo cases `TC-01`–`TC-05` so their checklists load fast.
 - **Honest labels:** results analysed by Gemini show **`Live`**. If the AI is unavailable, the UI says **`Demo (ohne KI)`** / `Demo-Modus · ohne KI` and falls back to the rule-based demo matcher. We never present demo output as live AI.
 - **2-minute demo video:** **[youtu.be/_U6mYYKr9IU](https://youtu.be/_U6mYYKr9IU)** · **Aikido report:** see [Aikido Security Report](#aikido-security-report).
