@@ -1,3 +1,10 @@
+**In short:** APHAN turns site-visit photos and customer conversations into a finished, evidence-backed Reonic checklist. It flags contradictions, estimates installation risks in euros and asks for missing photos before a second visit is needed.
+
+**Built at:** Big Berlin Hack 2026 (Reonic track), team with Sascha. **Demo:** [aphan-reonic.onrender.com](https://aphan-reonic.onrender.com) (offline demo snapshots, first load can take about 50 s). **Video (2 min):** [youtu.be/_U6mYYKr9IU](https://youtu.be/_U6mYYKr9IU)
+
+**Core idea:** the AI proposes, a deterministic verifier checks every answer against a photo region or a verbatim quote. Anything unproven stays empty instead of guessed. **Tested on:** 9 synthetic site visits, 171 scored fields. Aikido scan: 0 open findings.
+
+---
 # APHAN – Site Visit Copilot for Reonic (BBH 2026)
 
 **APHAN turns unsorted site-visit photos, handheld walkthrough videos, and customer conversations into a completed, evidence-grounded Reonic checklist—flagging contradictions between what the homeowner said and what the camera saw, quantifying installation risks in euros, and requesting missing photos before a second site visit is needed.**
